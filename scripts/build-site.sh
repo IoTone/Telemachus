@@ -172,6 +172,7 @@ cat > "$OUT/index.html" <<HTML
 
   <h2>Start here</h2>
   <ul class="cards">
+    <li><h3><a href="docs/getting-started.html">Getting started</a></h3><p>From a fresh Mac or a Linux machine with one NVIDIA GPU to a working instance with a local model: which model fits your memory, the context window, and what each error means.</p></li>
     <li><h3><a href="docs/book/index.html">TMach for Developers</a></h3><p>The book: how the platform is built, and the decisions that were expensive to learn. Also as a <a href="docs/book/telemachus-for-developers.pdf">PDF</a>, or in <a href="docs/book/index.ja.html">日本語</a>.</p></li>
     <li><h3><a href="docs/integrators-guide.html">Integrator's guide</a></h3><p>Putting your own product on the platform: theme the console, ship tools, serve your own screens and API.</p></li>
     <li><h3><a href="readme.html">Read me first</a></h3><p>What it is, what runs today, and how to get it running. <a href="README.ja.html">日本語</a></p></li>
