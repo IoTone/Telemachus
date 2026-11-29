@@ -10,6 +10,10 @@ export PLTCOLLECTS="$(pwd)/pkgs:"
 # shell, and an inherited value would put someone else's plugin — and its load
 # failure, since PLTCOLLECTS is reset just above — into this suite's assertions.
 unset TMACH_PLUGINS TMACH_PLUGINS_LINKS TELEMACHUS_PLUGINS TELEMACHUS_PLUGINS_LINKS
+# The MCP and sandboxed-plugin FIXTURES are opt-in (they used to load from
+# mcp.json/oop.json by default, on every instance), and this suite asserts on
+# them, so it names them.
+export TMACH_MCP="$(pwd)/mcp.example.json" TMACH_OOP="$(pwd)/oop.example.json"
 # Refuse a port somebody else is on. Playwright's webServer polls for readiness
 # and would happily attach to a FOREIGN server, running the tour against an
 # instance this script did not boot.

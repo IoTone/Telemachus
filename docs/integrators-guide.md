@@ -490,7 +490,9 @@ imports. To do anything on the platform it asks the host for a **capability**,
 and the host runs it only if the plugin DECLARED the scope in its manifest **and**
 the calling user holds the matching RBAC permission. Both halves, every call.
 
-Register it in `oop.json` (or `TMACH_OOP`):
+Register it in `oop.json` at the implementation root, or in a file `TMACH_OOP`
+names. The repository ships no `oop.json`; `oop.example.json` is the two
+example plugins, and is a starting point to copy:
 
 ```json
 { "plugins": [ { "name": "ocr", "command": "python3", "args": ["oop-plugins/ocr/main.py"] } ] }

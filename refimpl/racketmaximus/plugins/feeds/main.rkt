@@ -388,9 +388,17 @@
           'proposal text 'item id 'acted #f))
 
 (define tools
-  (list (list "feed_queue_put"    queue-put-schema    "files:read" tool-queue-put)
-        (list "feed_queue_status" queue-status-schema "files:read" tool-queue-status)
-        (list "feed_propose"      propose-schema      "chat:use"   propose!)))
+  ;; The fifth element is `agent?` (registry.rkt), and all three are #f. They
+  ;; are the feed-triage and feed-propose workflows' steps, keyed on a pulled
+  ;; item's repository object id (and, for a proposal, the run and step it
+  ;; records provenance against) — nothing a person types into the agent. A
+  ;; person works the queue on its own screen and routes. Offered to the agent,
+  ;; they took 2,000 of the 7,680 characters a 4,096-token window leaves for
+  ;; tools and pushed `inbox_raise` and `translate_text` out of its list on every
+  ;; run. A workflow calls them exactly as before.
+  (list (list "feed_queue_put"    queue-put-schema    "files:read" tool-queue-put #f)
+        (list "feed_queue_status" queue-status-schema "files:read" tool-queue-status #f)
+        (list "feed_propose"      propose-schema      "chat:use"   propose! #f)))
 
 ;; ---- routes ---------------------------------------------------------------------
 ;; Mounted at /api/x/feeds/… — the prefix is platform-fixed, so this can shadow

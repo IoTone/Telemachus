@@ -27,6 +27,9 @@
                                         ; is what makes the log's error kind honest
          "content.rkt"                  ; content->text, response formats (issue #18)
          "../exec/federation.rkt"       ; executor-config — route to a named backend
+         ;; a model server's failure is named, not a 500 (upstream-fault.rkt)
+         (only-in "../tools/faults.rkt" raise-misconfigured)
+         "upstream-fault.rkt"
          ;; #91 req 3: where this request is going, and what that backend has
          ;; been declared to do with it. PURE — no database reaches this module.
          "egress.rkt")
@@ -36,6 +39,9 @@
          ;; so the rule itself is only reachable directly. An export with a test
          ;; behind it is not an over-wide export (#110 r4).
          provider-detail PROVIDER-DETAIL-MAX
+         ;; …and the composer that names a model server's failure, FOR
+         ;; test/model-endpoint-errors-tests.rkt, for the same reason.
+         raise-endpoint-http seam-for
          model-configured? model-info chat-simulated? run-chat run-chat-stream parse-chat-response estimate-tokens
          model-name pull-router
          model-request-logger log-model-request! transport-error-kind
@@ -170,8 +176,90 @@
 ;; provider that put a CRLF and a plausible line in its own `error` string was
 ;; writing into this instance's container log. `mail/transport.rkt` had the
 ;; answer in another subsystem's vocabulary the whole time.
+;;
+;; The OpenAI shape is `{"error": {"message": …, "type": …}}`, which ollama,
+;; llama.cpp and vLLM all answer with, so the MESSAGE is the detail when there is
+;; one. Formatting the whole object printed a Racket hash (`#hasheq((code .
+;; null) (message . …))`) into the sentence an operator reads.
 (define (provider-detail resp)
-  (remote-detail (hash-ref resp 'error #f) #:max PROVIDER-DETAIL-MAX))
+  (define e (hash-ref resp 'error #f))
+  (define said (if (and (hash? e) (string? (hash-ref e 'message #f))) (hash-ref e 'message) e))
+  (remote-detail said #:max PROVIDER-DETAIL-MAX))
+
+;; ---- what a model server's failure is called (upstream-fault.rkt) ----------
+;; One composer for the three seams (chat, embeddings, transcription) and the
+;; stream, so "the server has no model called X" is worded once and names the
+;; right variable for the seam that sent it. `seam` is a hash:
+;;   'what   "model" | "embedding" | "transcription"   (the message's prefix)
+;;   'url    'model  'key   the operator variables that configure it
+;;   'named? did the operator name a model, or was a placeholder sent
+;;   'path   the URL path an OpenAI-compatible server answers on
+;; The prefix "<what> endpoint returned HTTP <n>: <detail>" is kept exactly, and
+;; test/pull-smoke.sh asserts it on a failed job.
+(define (seam-for what)
+  (case what
+    [("model") (hasheq 'what "model" 'url "TMACH_MODEL_URL" 'model "TMACH_MODEL"
+                       'key "TMACH_MODEL_KEY" 'named? (and (tmach-env "MODEL") #t)
+                       'path "/v1/chat/completions")]
+    [("embedding") (hasheq 'what "embedding" 'url "TMACH_EMBED_URL" 'model "TMACH_EMBED_MODEL"
+                           'key "TMACH_EMBED_KEY" 'named? (and (tmach-env "EMBED_MODEL") #t)
+                           'path "/v1/embeddings")]
+    [else (hasheq 'what "transcription" 'url "TMACH_TRANSCRIBE_URL" 'model "TMACH_TRANSCRIBE_MODEL"
+                  'key "TMACH_TRANSCRIBE_KEY" 'named? (and (tmach-env "TRANSCRIBE_MODEL") #t)
+                  'path "/v1/audio/transcriptions")]))
+
+;; A model name is the first thing a server checks, and every OpenAI-compatible
+;; server says so in words: ollama `model 'local' not found`, llama.cpp and vLLM
+;; `The model `x` does not exist`. A 404 WITHOUT that is a wrong path.
+(define (mentions-model? detail) (regexp-match? #rx"(?i:model)" detail))
+
+;; -> never returns. `executor` is a named backend, whose configuration lives on
+;; its executor row rather than in the environment, so the advice names it.
+(define (raise-endpoint-http who seam code detail mdl #:executor [executor #f])
+  (define what (hash-ref seam 'what))
+  (define head (format "~a endpoint returned HTTP ~a: ~a" what code detail))
+  (define (misconfigured hint) (raise-misconfigured who (string-append head ". " hint)))
+  (cond
+    [(and (memv code '(400 404)) (mentions-model? detail))
+     (misconfigured
+      (cond
+        [executor (format "The server behind executor ~a has no model named \"~a\"; check the model that executor is configured with." executor mdl)]
+        [(hash-ref seam 'named?)
+         (format "The server has no model named \"~a\"; set ~a to a model it serves (for ollama, one that `ollama list` shows)." mdl (hash-ref seam 'model))]
+        [else
+         (format "~a is not set, so the placeholder name \"~a\" was sent; set it to a model the server serves (for ollama, one that `ollama list` shows)." (hash-ref seam 'model) mdl)]))]
+    ;; 405 is what a server answers a POST to a path that exists for GET only,
+    ;; which is the base URL — the commonest way to get this setting wrong
+    [(memv code '(404 405))
+     (misconfigured
+      (if executor
+          (format "Nothing answered at executor ~a's endpoint path; it must be the full URL, ending in ~a." executor (hash-ref seam 'path))
+          (format "Nothing answered at that path; ~a must be the full URL, such as http://127.0.0.1:11434~a." (hash-ref seam 'url) (hash-ref seam 'path))))]
+    [(memv code '(401 403))
+     (misconfigured
+      (if executor
+          (format "The server refused executor ~a's credential." executor)
+          (format "The server refused the credential; check ~a." (hash-ref seam 'key))))]
+    [else (raise-upstream who code head)]))
+
+;; A failure that never got a status: refused, unreachable, timed out. Our own
+;; message (llm.rkt's), which names the host and the reason and no content.
+(define (raise-endpoint-transport who seam e #:executor [executor #f])
+  (raise-upstream
+   who #f
+   (format "could not get an answer from the ~a endpoint (~a). ~a"
+           (hash-ref seam 'what)
+           ;; a socket error is several lines of Racket's own layout; one line
+           ;; reads better in a toast and cannot forge a second line in a log
+           (string-normalize-spaces (exn-message e))
+           (if executor
+               (format "Check that executor ~a's server is running." executor)
+               (format "Check ~a and that the model server is running." (hash-ref seam 'url))))))
+
+;; The failures `raise-endpoint-transport` is for. A model-retryable `malformed`
+;; (a 200 that is not JSON) is a server misbehaving and belongs here too.
+(define (transport-failure? e)
+  (or (exn:fail:model-retryable? e) (exn:fail:network? e)))
 
 (define (transport-error-kind e)
   (define r (and (exn:fail:model-retryable? e) (exn:fail:model-retryable-reason e)))
@@ -584,11 +672,15 @@
   ;; auditing a hosted backend came to read, and a log that only recorded
   ;; successes would agree with every happy path.
   (define-values (code resp)
-    (with-handlers ([exn:fail? (lambda (e) (log! "error" #:kind (transport-error-kind e)) (raise e))])
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log! "error" #:kind (transport-error-kind e))
+                                 (if (transport-failure? e)
+                                     (raise-endpoint-transport who (seam-for "model") e #:executor executor)
+                                     (raise e)))])
       (http-post-json url body (headers* key))))
   (unless (= code 200)
     (log! "error" #:kind "http" #:http code)
-    (error who "model endpoint returned HTTP ~a: ~a" code (provider-detail resp)))
+    (raise-endpoint-http who (seam-for "model") code (provider-detail resp) mdl #:executor executor))
   ;; #231 — THE BACKSTOP, and it is here for RED-16's reason: this is the one
   ;; place a push request leaves, so every caller gets it rather than whichever
   ;; one remembered. A silently truncated prompt is a wrong answer for an
@@ -667,11 +759,15 @@
                         #:endpoint url #:messages msgs #:tokens tokens #:status status
                         #:error-kind kind #:http-status http #:ms (ms-since started)))
   (define-values (code resp)
-    (with-handlers ([exn:fail? (lambda (e) (log! "error" #:kind (transport-error-kind e)) (raise e))])
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log! "error" #:kind (transport-error-kind e))
+                                 (if (transport-failure? e)
+                                     (raise-endpoint-transport who (seam-for "embedding") e)
+                                     (raise e)))])
       (http-post-json url body (headers* (embed-key)))))
   (unless (= code 200)
     (log! "error" #:kind "http" #:http code)
-    (error who "embedding endpoint returned HTTP ~a: ~a" code (provider-detail resp)))
+    (raise-endpoint-http who (seam-for "embedding") code (provider-detail resp) mdl))
   (define vecs (embedding-vectors resp (length texts) who))
   (define toks (embedding-tokens resp))
   (log! "ok" #:http 200 #:tokens toks)
@@ -790,11 +886,15 @@
                      (let ([k (transcribe-key)])
                        (if k (list (string-append "Authorization: Bearer " k)) '()))))
   (define-values (code resp)
-    (with-handlers ([exn:fail? (lambda (e) (log! "error" #:kind (transport-error-kind e)) (raise e))])
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log! "error" #:kind (transport-error-kind e))
+                                 (if (transport-failure? e)
+                                     (raise-endpoint-transport who (seam-for "transcription") e)
+                                     (raise e)))])
       (http-post-data url body hs)))
   (unless (= code 200)
     (log! "error" #:kind "http" #:http code)
-    (error who "transcription endpoint returned HTTP ~a: ~a" code (provider-detail resp)))
+    (raise-endpoint-http who (seam-for "transcription") code (provider-detail resp) mdl))
   (define text (transcription-text resp who))
   (log! "ok" #:http 200)
   (values text
@@ -990,7 +1090,15 @@
                                             #:endpoint url #:messages msgs #:status "error"
                                             #:error-kind (transport-error-kind e)
                                             #:ms (ms-since started))
-                        (raise e))])
+                        (cond
+                          [(and (exn:fail:upstream? e) (exn:fail:upstream-status e))
+                           (raise-endpoint-http 'run-chat (seam-for "model")
+                                                (exn:fail:upstream-status e)
+                                                (provider-detail (hasheq 'error (exn-message e)))
+                                                mdl #:executor executor)]
+                          [(transport-failure? e)
+                           (raise-endpoint-transport 'run-chat (seam-for "model") e #:executor executor)]
+                          [else (raise e)]))])
        ((openai-llm-stream #:endpoint url #:model mdl #:api-key key
                            #:temperature temp #:on-content tap #:response-format rf) msgs))
      (define text (get-output-string acc))
