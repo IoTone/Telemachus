@@ -1491,9 +1491,12 @@
   (check-true (and (regexp-match? #px"function noteDraftSeed\\(" tabs) #t))
   ;; THE READ IS BEFORE THE REPLACEMENT, which is the whole fix: reading it after
   ;; `innerHTML=…` would read an empty form and lose exactly what it was saving.
-  (check-true
-   (and (regexp-match? #px"(?s:noteDraftRead\\(\\);\\s*el\\.innerHTML=)" rv) #t)
-   "the form is read before the tab is replaced")
+  ;; #321 put the same-tab check between the two, so this asks for the ORDER
+  ;; rather than for adjacency: the read comes before the first write to the tab.
+  (let ([rd (regexp-match-positions #px"noteDraftRead\\(\\);" rv)]
+        [wr (regexp-match-positions #px"el\\.innerHTML\\s*=" rv)])
+    (check-true (and rd wr (< (caar rd) (caar wr)) #t)
+                "the form is read before the tab is replaced"))
   ;; …AND A DRAFT SOMEBODY REPLACED ON PURPOSE IS NOT READ BACK OVER IT. `noteEdit`
   ;; seeds the note's own title, and the render it triggers reads the form on
   ;; screen — the note you are LEAVING — straight back over the seed, so opening a
@@ -2164,3 +2167,36 @@
                  (format "~a hands t() to a dialog or a toast, which shows text: use tRaw()" f))
     (check-false (regexp-match? #px"textContent\\s*=\\s*t[(]" code)
                  (format "~a assigns t() to textContent: use tRaw()" f))))
+
+(test-case "#321: a write refreshes in place, and a failure can be read"
+  ;; A refresh of the tab already on screen used to blank it to a placeholder
+  ;; and come back scrolled to the top, which is what made every save and
+  ;; delete feel like a page reload.
+  (define rv (console-code "07-render.js"))
+  (define tabs (console-code "03-tabs.js"))
+  (define base (console-code "01-base.js"))
+  ;; The placeholder is painted only when the tab CHANGES.
+  (check-true (and (regexp-match? #px"const sameTab = el\\.dataset\\.tab === S\\.tab;" rv) #t))
+  (check-true (and (regexp-match? #px"else el\\.innerHTML='<p class=\"muted\">…</p>';" rv) #t)
+              "the placeholder is the else-branch of the same-tab test")
+  (check-true (and (regexp-match? #px"el\\.dataset\\.tab = S\\.tab;" rv) #t)
+              "the painted tab is recorded")
+  ;; The stale content is inert while it waits, and the mark clears in the
+  ;; finally, or a thrown view function leaves the tab dead to clicks.
+  (check-true (and (regexp-match? #px"setAttribute\\('aria-busy', 'true'\\)" rv) #t))
+  (check-true (and (regexp-match? #px"(?s:finally \\{ hPassEnd\\(\\);.*?removeAttribute\\('aria-busy'\\))" rv) #t)
+              "aria-busy is cleared in the finally")
+  (check-true (and (regexp-match? #px"#main\\[aria-busy=\"true\"\\]\\{pointer-events:none\\}" shell) #t)
+              "the shell makes busy content ignore clicks")
+  ;; The issue's own example: deleting a note refreshes the list, not the tab,
+  ;; unless the deleted note was open in the card above it.
+  (define del (cadr (regexp-match #px"(?s:async function doDelNote\\(id\\)\\{(.*?)\n\\})" tabs)))
+  (check-true (and (regexp-match? #px"notesListRefresh\\(\\)" del) #t))
+  (check-true (and (regexp-match? #px"if\\(open \\|\\| !\\(await notesListRefresh\\(\\)\\)\\) renderTab\\(\\);" del) #t)
+              "renderTab is only the fallback")
+  ;; A toast owns the slot: the previous timer is cancelled, and a failure
+  ;; stays longer than a success.
+  (check-true (and (regexp-match? #px"clearTimeout\\(toastTimer\\);" base) #t))
+  (check-true (and (regexp-match? #px"ok \\? TOAST_OK_MS : TOAST_FAIL_MS" base) #t))
+  (check-true (and (regexp-match? #px"\\.toast\\{pointer-events:none\\}" shell) #t)
+              "a hidden toast does not eat clicks"))

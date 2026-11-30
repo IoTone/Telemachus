@@ -154,6 +154,20 @@ function nGo(page){
     return r.ok ? notesListHTML(r.json, S.noteMembers||'') : null;
   });
 }
+// #321: AFTER A WRITE, REFRESH THE LIST, NOT THE TAB. Same reasoning as `nGo`.
+// A delete can empty the page being looked at, so an empty page with notes still
+// behind it steps back to the last page that has any. Answers false when the
+// list is not on screen, so the caller can fall back to a tab render.
+function notesListRefresh(){
+  return cardSwap('nlist', async () => {
+    let r = await api('/api/notes'+notesQuery());
+    if (r.ok && !(r.json.notes||[]).length && (S.noteOffset||0) > 0 && (r.json.total||0) > 0) {
+      S.noteOffset = Math.floor((r.json.total - 1) / NPAGE) * NPAGE;
+      r = await api('/api/notes'+notesQuery());
+    }
+    return r.ok ? notesListHTML(r.json, S.noteMembers||'') : null;
+  });
+}
 async function notesView(){
   // #246 slice 2 — the viewed note's edges ride in the SAME round. They are an
   // independent read, and the sign-in slice measured a sequential await as 300ms
@@ -719,9 +733,13 @@ async function doDelNote(id){
   if(!confirm(tRaw('notedelconfirm'))) return;
   const r=await api('/api/notes/'+id,{method:'DELETE'});
   if(r.ok){
+    toast(tRaw('deleted'),true);
+    // #321: only the list changed, unless the deleted note was open in the card
+    // above it, which has to close; that one still re-renders the tab.
+    const open = S.noteEdit===id || S.noteShow===id;
     if(S.noteEdit===id){ S.noteEdit=null; noteFormReset(); edReset('note','', 'nb'); }
     if(S.noteShow===id) S.noteShow=null;
-    toast(tRaw('deleted'),true); renderTab();
+    if(open || !(await notesListRefresh())) renderTab();
   } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 

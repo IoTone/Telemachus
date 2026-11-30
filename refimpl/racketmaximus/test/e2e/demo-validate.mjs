@@ -85,8 +85,20 @@ async function goTab(page, tab, sel, { timeout = 15000 } = {}) {
   return until(page, ([b, s]) => {
     const main = document.getElementById('main');
     const placeholder = main && main.children.length === 1 && main.firstElementChild.tagName === 'P' && main.firstElementChild.textContent === '…';
-    return renderSeq > b && !placeholder && !!document.querySelector(s);
+    // #321: a same-tab render no longer paints the placeholder; it keeps the old
+    // content, marked aria-busy, until the new content lands.
+    const busy = main && main.hasAttribute('aria-busy');
+    return renderSeq > b && !placeholder && !busy && !!document.querySelector(s);
   }, { timeout, arg: [before, sel] });
+}
+
+// #321: a same-tab render keeps the old content on screen, marked aria-busy, so
+// a selector can match the OLD screen. Wait for the render to land. renderTab
+// sets the mark before its first await, so it is already set when a call that
+// started a render returns.
+async function settled(page) {
+  return until(page, () => { const m = document.getElementById('main'); return !m || !m.hasAttribute('aria-busy'); },
+    { label: 'the render settled' });
 }
 
 async function until(page, fn, { timeout = 15000, label = 'condition', arg = undefined } = {}) {
@@ -693,6 +705,7 @@ try {
     // out. The line that is authoritative is named where the field used to be.
     await page.evaluate((id) => noteEdit(id, '* Findings\n', 'Imported survey', 'team', [], 'org'),
                         got.id);
+    await settled(page);
     await page.waitForSelector('#edfmt_note', { timeout: 5000 });
     ok('an org note is offered no tags input',
       (await page.locator('#ntags').count()) === 0);
@@ -875,6 +888,59 @@ try {
   }, pageIds);
   await page.evaluate(() => renderTab());
   await page.waitForSelector('#nlist', { timeout: 5000 });
+
+  // ── 3c5b. a write refreshes in place (#321) ────────────────────────────────
+  // "Deleting a note shouldn't reload the entire page." Two things only a
+  // browser can say: the delete takes the row away WITHOUT a tab render (so a
+  // half-typed note survives it), and a same-tab render no longer blanks the
+  // screen to a placeholder while it reloads.
+  step('notes: a delete refreshes the list in place (#321)');
+  const delIds = await page.evaluate(async () => {
+    const out = [];
+    for (const title of ['in-place keep', 'in-place drop']) {
+      const r = await fetch('/api/notes', { method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + S.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, body: 'x', visibility: 'team' }) });
+      out.push((await r.json()).id);
+    }
+    return out;
+  });
+  await page.evaluate(() => renderTab());
+  ok('both fixture notes are listed',
+    await page.evaluate(() => document.getElementById('nlist').textContent.includes('in-place drop')));
+  await page.fill('#nt', 'typed before the delete');
+  const dseq = await page.evaluate(() => renderSeq);
+  await page.evaluate(async (id) => {
+    const c = window.confirm; window.confirm = () => true;
+    try { await doDelNote(id); } finally { window.confirm = c; }
+  }, delIds[1]);
+  ok('the deleted note left the list',
+    await page.evaluate(() => !document.getElementById('nlist').textContent.includes('in-place drop')));
+  ok('…the other one is still there',
+    await page.evaluate(() => document.getElementById('nlist').textContent.includes('in-place keep')));
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === dseq,
+    `renderSeq ${dseq} -> ${await page.evaluate(() => renderSeq)}`);
+  ok('…so a half-typed note survived the delete',
+    await page.inputValue('#nt') === 'typed before the delete');
+  // A same-tab render keeps the screen: sample #main while the render is in
+  // flight. The old behaviour put a lone "…" paragraph there.
+  const midRender = await page.evaluate(() => {
+    const p = renderTab();
+    const m = document.getElementById('main');
+    const snap = { busy: m.getAttribute('aria-busy'),
+                   placeholder: m.children.length === 1 && m.firstElementChild.textContent === '…',
+                   list: !!document.getElementById('nlist') };
+    return p.then(() => ({ ...snap, busyAfter: m.getAttribute('aria-busy') }));
+  });
+  ok('a same-tab render keeps the content on screen, inert, while it loads',
+    midRender.busy === 'true' && !midRender.placeholder && midRender.list, JSON.stringify(midRender));
+  ok('…and clears the busy mark when it lands', midRender.busyAfter === null, JSON.stringify(midRender));
+  await page.evaluate(async (id) => {
+    await fetch('/api/notes/' + id, { method: 'DELETE',
+      headers: { 'Authorization': 'Bearer ' + S.token } });
+  }, delIds[0]);
+  await page.fill('#nt', '');
+  await page.evaluate(() => renderTab());
 
   // ── 3c6. the note graph, and a node pinned by name (#247, ORG-13/16) ───────
   // 🔑 THE BUILD PLAN ASKS FOR "the e2e assertion that pins a node", AND THAT IS

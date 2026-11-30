@@ -221,8 +221,8 @@ async function doAddTerm(){
 // a stale tab over the one you just asked for. Stamp each render and drop any result that a newer
 // render has superseded.
 let renderSeq = 0;
-async function renderTab(){ hPassStart(); try {
-  const el=document.getElementById('main'); const seq = ++renderSeq;
+async function renderTab(){ hPassStart(); let mySeq = 0; try {
+  const el=document.getElementById('main'); const seq = mySeq = ++renderSeq;
   // A PASS CAN OUTLIVE THE SHELL IT PAINTS INTO. Signing out replaces `#app` with
   // the auth view, and a render already in flight — the jobs poll's tick, a
   // click — then found no `#main` and threw "Cannot set properties of null
@@ -236,10 +236,26 @@ async function renderTab(){ hPassStart(); try {
   // seam every render passes through, and it no-ops when no note form is on
   // screen. See `noteDraftRead` in 03-tabs.js.
   noteDraftRead();
-  el.innerHTML='<p class="muted">…</p>';
+  // #321: A REFRESH OF THE TAB ALREADY ON SCREEN KEEPS ITS CONTENT UNTIL THE NEW
+  // CONTENT ARRIVES. Blanking to a placeholder first is what made every save and
+  // delete feel like a page reload: the screen went empty, then came back
+  // scrolled to the top. The placeholder is for a tab CHANGE, where the old
+  // content is for something else. The painted tab is recorded on `#main`
+  // itself, so a shell repaint (which builds a fresh, empty `#main`) still gets
+  // the placeholder. While the new content loads the old content is inert
+  // (`aria-busy`, styled `pointer-events:none`), or a button pressed twice
+  // would send its request twice.
+  const sameTab = el.dataset.tab === S.tab;
+  const scrollY = window.scrollY;
+  if (sameTab) el.setAttribute('aria-busy', 'true');
+  else el.innerHTML='<p class="muted">…</p>';
   const html = await ({chat:chatView,agent:agentView,translate:translateView,search:searchView,notes:notesView,documents:documentsView,repository:repoView,workflows:workflowsView,reviews:reviewsView,knowledge:knowledgeView,research:researchView,jobs:jobsView,beta:betaTabView,team:teamView,usage:usageView,health:healthView,localize:localizeView,admin:adminView}[S.tab]||chatView)();
   if (seq !== renderSeq) return;                    // superseded mid-flight — discard, don't clobber
   el.innerHTML = html;
+  el.dataset.tab = S.tab;
+  // Same tab: put the reader back where they were. A reveal below (the note
+  // card) still runs after this, so an explicit "show me this" wins.
+  if (sameTab) window.scrollTo(0, scrollY);
   // #230: the URL mirrors the view, and THIS is the one seam every view change
   // passes through — `go()`, `wfOpen`, `repoOpenDetail`, `qSet`, `qGo` and the
   // palette all end here, so none of them had to learn about the address bar.
@@ -258,7 +274,12 @@ async function renderTab(){ hPassStart(); try {
   // #185: the bracket closes in a `finally` because of the early return above —
   // a range left open swallows every registration made after the pass, which is
   // how the first version swept the palette's own input.
-} finally { hPassEnd(); } }
+  // #321: the busy mark is cleared in the `finally` below, however the pass ends
+  // (a thrown view function included), or the old content would stay inert for
+  // ever. Only the NEWEST pass clears it: a superseded pass returning early must
+  // not un-mark a screen that a later pass is still loading.
+} finally { hPassEnd();
+  if (mySeq === renderSeq) { const m = document.getElementById('main'); if (m) m.removeAttribute('aria-busy'); } } }
 // allowlisted font stacks — no CDN, no external fetch (privacy + deterministic deps)
 function fontStack(n){ const m={System:'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
   Serif:'Georgia,Cambria,"Times New Roman",serif',Mono:'ui-monospace,SFMono-Regular,Menlo,monospace',

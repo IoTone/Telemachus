@@ -474,8 +474,19 @@ async function api(path, {method='GET', body=null, raw=null, contentType=null}={
   let json={}; try{ json = await res.json(); }catch(e){}
   return {ok:res.ok, status:res.status, json};
 }
-function toast(msg, ok=false){ const el=document.getElementById('toast'); el.textContent=msg; el.className='toast show'+(ok?' ok':'');
-  setTimeout(()=>el.className='toast',2600); }
+// #321: a FAILURE stays long enough to read and is dismissed by a click; a
+// success is a brief confirmation. Each toast owns the slot: the previous one's
+// timer is cancelled, because a timer left running hid the NEXT message early
+// (a failure shown a second after a success vanished with the success).
+const TOAST_OK_MS = 2600, TOAST_FAIL_MS = 8000;
+let toastTimer = null;
+function toast(msg, ok=false){ const el=document.getElementById('toast');
+  if(!el.dataset.wired){ el.dataset.wired='1';
+    el.addEventListener('click', ()=>{ clearTimeout(toastTimer); el.className='toast'; }); }
+  el.textContent=msg; el.className='toast show'+(ok?' ok':'');
+  el.setAttribute('role', ok ? 'status' : 'alert');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>el.className='toast', ok ? TOAST_OK_MS : TOAST_FAIL_MS); }
 function setLang(l){ if(!S.i18n.enabled) return; if((S.i18n.available||[]).indexOf(l)<0) return;
   S.lang=l; localStorage.setItem('tmx_lang',l); render(); }
 function setTok(tk){ S.token=tk; localStorage.setItem('tmx_token',tk); }
