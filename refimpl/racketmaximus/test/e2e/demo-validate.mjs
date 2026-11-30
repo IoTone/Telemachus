@@ -1648,6 +1648,24 @@ try {
   await goTab(page, 'team', 'table');
   ok('…and changing tab again moves it', await page.evaluate(() => location.hash) === '#/team');
 
+  step('team: a token change refreshes in place (#321)');
+  // #321: a token change swaps the tokens card (and the audit card), not the tab.
+  const tokseq = await page.evaluate(() => renderSeq);
+  await page.fill('#tkn', 'e2e-321');
+  await page.evaluate(() => doCreateToken());
+  ok('a new token is shown once in the tokens card', await until(page, () => {
+    const c = document.getElementById('ttokens'); return !!c && c.innerText.includes('e2e-321') && !!S.newToken && c.innerText.includes(S.newToken); }));
+  ok('…the audit card was refreshed beside it', await until(page, () => {
+    const c = document.getElementById('taudit'); return !!c && c.innerText.includes('token'); }));
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === tokseq,
+    `renderSeq ${tokseq} -> ${await page.evaluate(() => renderSeq)}`);
+  const tokId = ((await apiCall(page, '/api/tokens')).json.tokens || []).find(x => x.name === 'e2e-321' && x.status === 'active').id;
+  await page.evaluate(id => doRevokeToken(id), tokId);
+  ok('revoking it updates the card in place',
+    ((await apiCall(page, '/api/tokens')).json.tokens || []).find(x => x.id === tokId).status !== 'active' &&
+    await page.evaluate(() => renderSeq) === tokseq);
+  await page.evaluate(() => { S.newToken = null; });
+
   // A LIVE POLL MUST NOT FLOOD THE HISTORY. `renderTab()` is the seam that
   // writes the URL and a live run re-renders every 1.5s, so an unconditional
   // push would leave an entry per tick and Back would need a hundred presses.
@@ -2159,6 +2177,20 @@ try {
     await page.evaluate(id => window.trgHistory(id), tid);
     ok('trigger history shows the fire', await until(page, () => { const el = document.getElementById('tg_history');
       return !!el && el.innerText.includes('inbox/auto/scan-001.txt'); }, { timeout: 10000 }));
+    // #321: Disable swaps the Automations card and leaves the tab alone, and it
+    // really disables. The button used to send the STRING 'false', which the
+    // server read as true, so the trigger stayed on behind a 200.
+    const tseq = await page.evaluate(() => renderSeq);
+    await page.evaluate(id => window.trgToggle(id, false), tid);
+    ok('Disable turns the trigger off on the server',
+      (await apiCall(page, '/api/doc-triggers/' + tid)).json.enabled === false);
+    ok('…the card shows it', await until(page, () => {
+      const c = document.getElementById('trgcard'); return !!c && c.innerText.includes(t('disabled')); }));
+    ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === tseq,
+      `renderSeq ${tseq} -> ${await page.evaluate(() => renderSeq)}`);
+    await page.evaluate(id => window.trgToggle(id, true), tid);
+    ok('Enable turns it back on', await until(page, () => {
+      const c = document.getElementById('trgcard'); return !!c && c.innerText.includes(t('enabled')); }));
   }
 
   // ── 6c. a translation is a job, and the form is never held open (#233) ──────
@@ -2494,6 +2526,19 @@ try {
   // the stored one is kept: the field cannot show a credential, and a blank box
   // that silently cleared it is the failure doMailSave's own guard prevents.
   eq('the password box never shows a stored credential', await page.inputValue('#mlw'), '');
+  // #321: saving the categories swaps that card only. Put it back after, since
+  // the next assertions elsewhere depend on nothing being enabled.
+  const mseq = await page.evaluate(() => renderSeq);
+  await page.locator('#mlncard input[type=checkbox][data-cat]').first().check();
+  await page.evaluate(() => doMailNotifySave());
+  ok('a saved category comes back ticked in its card', await until(page, () =>
+    document.querySelectorAll('#mlncard input[type=checkbox][data-cat]:checked').length === 1));
+  ok('…and the Admin tab was not re-rendered', await page.evaluate(() => renderSeq) === mseq,
+    `renderSeq ${mseq} -> ${await page.evaluate(() => renderSeq)}`);
+  await page.locator('#mlncard input[type=checkbox][data-cat]').first().uncheck();
+  await page.evaluate(() => doMailNotifySave());
+  ok('…and unticking it saves too', await until(page, () =>
+    document.querySelectorAll('#mlncard input[type=checkbox][data-cat]:checked').length === 0));
 
   step('usage: a person\'s own notifications');
   ok('the notification card renders on Usage', await goTab(page, 'usage', '#mlminecard'));

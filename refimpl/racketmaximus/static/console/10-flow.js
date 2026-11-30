@@ -30,6 +30,7 @@ function wfOut(st){
 // lands, run that workflow with it". The card shows the team's remaining AI budget
 // because a trigger whose runs sit queued is a team out of tokens, not a broken trigger.
 async function automationsCard(defs){
+  S.wfDefs = defs;                                  // #321: kept for a card-only refresh
   const r=await api('/api/doc-triggers');
   if(!r.ok) return '';
   const trg=r.json.triggers||[], b=r.json.budget||{};
@@ -39,7 +40,7 @@ async function automationsCard(defs){
       <td>${x.enabled?'<span class="badge ok">'+t('enabled')+'</span>':'<span class="badge">'+t('disabled')+'</span>'}</td>
       <td style="white-space:nowrap">
         <button class="btn sm ghost" data-h-click="${H((el,ev)=>trgHistory((x.id)))}">${t('fires')}</button>
-        ${canPerm('workflows:write')?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>trgToggle((x.id),(x.enabled?'false':'true')))}">${x.enabled?t('disable'):t('enable')}</button>
+        ${canPerm('workflows:write')?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>trgToggle((x.id),(!x.enabled)))}">${x.enabled?t('disable'):t('enable')}</button>
         <button class="btn sm bad" data-h-click="${H((el,ev)=>trgDelete((x.id)))}">${t('del')}</button>`:''}
       </td></tr>`).join('');
   const wopts=defs.map(d=>`<option value="${esc(d.slug)}"${d.slug==='process-upload'?' selected':''}>${esc(d.name||d.slug)}</option>`).join('');
@@ -53,7 +54,7 @@ async function automationsCard(defs){
     <label>${t('trigger_input')}</label>
     <textarea id="tg_input" rows="4">${esc(JSON.stringify({schema:PIPELINE_EXAMPLE_SCHEMA,template:'',locales:[]},null,1))}</textarea>
     <div style="margin-top:8px"><button class="btn" data-h-click="${H((el,ev)=>trgCreate())}">${t('addtrigger')}</button></div>`:'';
-  return `<div class="card" style="margin-top:14px">
+  return `<div class="card" id="trgcard" style="margin-top:14px">
     <div class="row" style="justify-content:space-between;align-items:center">
       <h3 style="margin:0">${t('automations')}</h3>
       <div class="muted" style="flex:none;font-size:12px">${t('budget')}: ${budget}</div></div>
@@ -62,6 +63,14 @@ async function automationsCard(defs){
                 :`<p class="muted">${t('notriggers')}</p>`}
     <div id="tg_history"></div>
     ${form}</div>`;
+}
+// #321: a trigger change refreshes the Automations card, not the Workflows tab,
+// whose render also re-reads the definitions and the runs. The card reads its
+// own triggers; the workflow list for its form is the one the tab last read.
+// An empty build means the read failed, which leaves the card alone.
+async function trgRefresh(){
+  const swapped = await cardSwap('trgcard', async () => (await automationsCard(S.wfDefs||[])) || null);
+  if (!swapped) renderTab();
 }
 async function trgCreate(){
   let input={}; const raw=(val('tg_input')||'').trim();
@@ -78,15 +87,17 @@ async function trgCreate(){
   }
   const r=await api('/api/doc-triggers',{method:'POST',body:{workflow_slug:val('tg_wf'),match_prefix:val('tg_prefix'),
     match_types:val('tg_types'),match_attrs,input,fire_on_derived:!!document.getElementById('tg_derived').checked}});
-  if(r.ok){ toast(tRaw('triggeradded'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('triggeradded'),true); trgRefresh(); } else toast(r.json.error||'error');
 }
+// A BOOLEAN, never the string: the button used to send 'false', which the
+// server reads as truthy, so Disable answered 200 and left the trigger enabled.
 async function trgToggle(id,on){
   const r=await api('/api/doc-triggers/'+encodeURIComponent(id),{method:'PATCH',body:{enabled:on}});
-  if(r.ok) renderTab(); else toast(r.json.error||'error');
+  if(r.ok) trgRefresh(); else toast(r.json.error||'error');
 }
 async function trgDelete(id){
   const r=await api('/api/doc-triggers/'+encodeURIComponent(id),{method:'DELETE'});
-  if(r.ok){ toast(tRaw('deleted'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('deleted'),true); trgRefresh(); } else toast(r.json.error||'error');
 }
 async function trgHistory(id){
   const r=await api('/api/doc-triggers/'+encodeURIComponent(id));

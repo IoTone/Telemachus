@@ -8223,9 +8223,28 @@ bash test/e2e/validate.sh          # §3c5b, controlled
   `settled(page)` is the wait for any other call that starts a render without
   awaiting it. `page.evaluate(() => renderTab())` needs neither: it awaits the
   promise.
-- **Still to convert**: the other 55 handlers. Each should remove or replace
-  only what it changed, after the server confirms, never before, because the
-  server refuses some writes (org-note tags, quotas, the last owner).
+- **Second slice: four cards refresh themselves.** Mail (9 handlers,
+  `mailCardRefresh` over `MAIL_CARDS`, one read per card), workers (`wkRefresh`,
+  two reads instead of Admin's eight, plus `qRefresh` after a drain, resume or
+  retire, since those change what the queue can run), Team (`teamRefresh`; the
+  members, tokens and audit cards have ids now, and `teamView`'s three reads go
+  out together) and triggers (`trgRefresh`, `#trgcard`; the workflow list for
+  its form is cached in `S.wfDefs`). Each falls back to `renderTab()` when its
+  card is not on screen.
+- **A builder that reads a LIVE field now sees the old one.** A same-tab render
+  builds the new HTML while the old DOM is still there, so
+  `emailPendingDraft()` (which prefers `#mlad`'s value) typed a just-saved
+  address back into the box. `mailAddressClearDraft()` clears the field with
+  the state. Any builder that reads `document.getElementById(...).value` has
+  the same exposure.
+- **The trigger Disable button never disabled anything.** It sent
+  `enabled: 'false'`, a string, and the server's flag helper reads any
+  non-null value as true. It sends a boolean now, and the e2e gate reads the
+  trigger back from the server.
+- **Left as tab renders on purpose**: note create, save, import and auto-tag
+  change the form, the list and the tag filter together. Still to convert:
+  documents, the repository, S3 keys, research, localization, reviews and the
+  rest of Admin.
 
 ## A PARTIAL UPDATE IS NOT A PASS EITHER (SWEEP‑4‑6, reported from outside)
 

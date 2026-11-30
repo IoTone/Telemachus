@@ -2200,3 +2200,25 @@
   (check-true (and (regexp-match? #px"ok \\? TOAST_OK_MS : TOAST_FAIL_MS" base) #t))
   (check-true (and (regexp-match? #px"\\.toast\\{pointer-events:none\\}" shell) #t)
               "a hidden toast does not eat clicks"))
+
+(test-case "#321: the converted handlers refresh their own card"
+  (define mail (console-code "20-mail.js"))
+  (define fleet (console-code "05-fleet.js"))
+  (define flow (console-code "10-flow.js"))
+  (define tabs (console-code "03-tabs.js"))
+  ;; mail: the only renderTab() left is mailCardRefresh's own fallback
+  (check-equal? (length (regexp-match* #px"renderTab\\(\\)" mail)) 1
+                "20-mail.js renders the tab only as a fallback")
+  ;; workers: the write handlers swap the workers card
+  (for ([f '("wkAdmin" "wkRetire" "wkCreate")])
+    (define body (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?\n\\})" f)) fleet)))
+    (check-true (and (regexp-match? #px"wkRefresh\\(\\)" body) #t) f)
+    (check-false (regexp-match? #px"renderTab\\(\\)" body) f))
+  ;; team: members and tokens swap their card
+  (for ([f '("doCreateToken" "doRevokeToken" "doSetMemberRole" "doRemoveMember" "doAddMember")])
+    (define body (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?\n\\}|function ~a\\(.*?\\} \\})" f f)) tabs)))
+    (check-true (and (regexp-match? #px"teamRefresh\\(" body) #t) f))
+  ;; triggers: the toggle sends a BOOLEAN; the string 'false' is truthy server-side
+  (check-false (regexp-match? #px"trgToggle\\(\\(x\\.id\\),\\(x\\.enabled\\?'false'" flow))
+  (check-true (and (regexp-match? #px"trgToggle\\(\\(x\\.id\\),\\(!x\\.enabled\\)\\)" flow) #t))
+  (check-true (and (regexp-match? #px"id=\"trgcard\"" flow) #t)))
