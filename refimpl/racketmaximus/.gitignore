@@ -1,3 +1,8 @@
 
 # demo-only; the committed default is single-node local
 /executors.json
+
+# A deployment's own MCP servers and sandboxed plugins. The repository ships
+# mcp.example.json and oop.example.json instead, so nothing connects by default.
+/mcp.json
+/oop.json

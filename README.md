@@ -373,9 +373,8 @@ nix develop
 cd refimpl/racketmaximus
 raco make server/main.rkt
 
-export DATABASE_URL="sqlite:///$PWD/data/telemachus.db"
 export TMACH_MODEL_URL=http://127.0.0.1:11434/v1/chat/completions
-export TMACH_MODEL=qwen2.5:7b
+export TMACH_MODEL=qwen2.5:7b      # exactly as `ollama list` shows it
 racket server/main.rkt
 ```
 
@@ -383,12 +382,19 @@ Open <http://127.0.0.1:8835>, create the first operator account, and start a
 chat. Without `TMACH_MODEL_URL` the server still starts, but chat replies are a
 labeled placeholder, not real model output.
 
+Ollama serves a 4,096-token context window by default, which is too small for
+the agent's full tool list. [Getting started](docs/getting-started.md) shows how
+to raise it, which model fits your memory, and the full setup on a Mac with
+Apple Silicon or a Linux machine with one NVIDIA GPU.
+
 To run it in a container with PostgreSQL, see
 [docs/ops/container.md](docs/ops/container.md). Every setting is listed in
 [docs/ops/configuration.md](docs/ops/configuration.md).
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md) on a Mac or a Linux machine with
+  one NVIDIA GPU, from a fresh machine to a working instance.
 - [Using the console](docs/ui/README.md), screen by screen.
 - [The integrator's guide](docs/integrators-guide.md) for building on TMach.
 - [API, tools, permissions, and workflow reference](docs/reference/README.md),

@@ -19,13 +19,16 @@
 ;; tested.
 
 (provide req-header current-request-id request-id-of server-error-response
-         sse-error-event)
+         sse-error-event named-fault-status)
 
 (require web-server/http
          web-kit
          (only-in "../domain/db/id.rkt" new-id)
          (only-in "../domain/authz/authz.rkt" exn:fail:forbidden? exn:fail:forbidden-permission)
-         (only-in "../surface/messages.rkt" msg-forbidden))
+         (only-in "../surface/messages.rkt" msg-forbidden)
+         ;; a model server's failure is named, not a 500 (upstream-fault.rkt)
+         (only-in "../domain/tools/faults.rkt" exn:fail:misconfigured?)
+         (only-in "../domain/ai/upstream-fault.rkt" exn:fail:upstream?))
 
 ;; case-insensitive, and the one place a header is read as a string
 (define (req-header req name-bytes)
@@ -82,6 +85,25 @@
                          'request_id rid)
                  #:code 500))
 
+;; ---- a failure that is not OURS, and says what to change -------------------
+;; Reported against 0.17.1: with `TMACH_MODEL_URL` set and `TMACH_MODEL` unset,
+;; every chat answered "internal error" while the log said `model 'local' not
+;; found`. A model server's refusal is not a fault in this code, and the person
+;; who has to fix it is the one reading the response, so it keeps its message:
+;;   - `exn:fail:misconfigured` (faults.rkt) — an operator must change a setting:
+;;     no such model, no such path, a refused credential, no model configured for
+;;     a tool. 503, Service Unavailable, because nothing the CALLER sends will
+;;     make it work and it is not their mistake either, which is what 400 says.
+;;   - `exn:fail:upstream` (upstream-fault.rkt) — the model server or the
+;;     network failed: a 5xx, unreachable, timed out. 502, Bad Gateway, which is
+;;     what that status is for.
+;; Both messages are composed by this platform from bounded, printable text
+;; (`provider-detail`); neither quotes a document. -> status or #f.
+(define (named-fault-status e)
+  (cond [(exn:fail:misconfigured? e) 503]
+        [(exn:fail:upstream? e) 502]
+        [else #f]))
+
 ;; ---- what an SSE EVENT may say (#186) ---------------------------------------
 ;; #123 closed the 500-body leak and the streaming path kept it. `sse-response`
 ;; emitted `(exn-message e)` verbatim, to the client, for every failure — and by
@@ -107,6 +129,8 @@
     [(exn:fail:forbidden? e)
      (values (hasheq 'error (msg-forbidden (exn:fail:forbidden-permission e))) #f)]
     [(exn:fail:user? e) (values (hasheq 'error (exn-message e)) #f)]
+    ;; the model server's failure, named — see `named-fault-status`
+    [(named-fault-status e) (values (hasheq 'error (exn-message e)) #f)]
     [else
      (values (hasheq 'error "internal error" 'request_id rid)
              (if (exn? e) (exn-message e) (format "~a" e)))]))

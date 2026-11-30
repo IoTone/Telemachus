@@ -80,7 +80,7 @@
                   active-blob-store-name)
          (only-in "../domain/repo/repo.rkt" reap-staged-blobs!)
          (only-in "../domain/flow/spec.rkt" exn:fail:spec?)
-         (only-in "../domain/ai/executor.rkt" estimate-tokens model-configured? model-request-logger
+         (only-in "../domain/ai/executor.rkt" estimate-tokens model-configured? model-name model-request-logger
                   egress-policy pull-router run-chat)
          (only-in "../domain/ai/content.rkt" content->text)
          (only-in "../domain/authz/secretbox.rkt" secret-key-id secrets-enabled?)
@@ -673,6 +673,11 @@
                      ;; `exn:fail?` clause — exn:fail:user is a subtype, and the
                      ;; first matching clause wins (PULL-14's ordering lesson).
                      [exn:fail:user? (lambda (e) (err (exn-message e) 400))]
+                     ;; a model server's failure: 503 if a setting must change,
+                     ;; 502 if the server or the network failed. Both are
+                     ;; subtypes of exn:fail, so this too precedes the clause below.
+                     [named-fault-status
+                      (lambda (e) (err (exn-message e) (named-fault-status e)))]
                      ;; #123: NOT the exception's message. See server-error-response.
                      [exn:fail? (lambda (e) (server-error-response e rid))])
        (route req)))))
@@ -812,6 +817,12 @@
       (when (tmach-env "PLUGINS_STRICT")
         (eprintf "TMACH_PLUGINS_STRICT is set — refusing to start.\n")
         (exit 1))))
+  ;; The default is a file this repository does NOT ship. `mcp.json` and
+  ;; `oop.json` used to sit at the implementation root holding the TEST fixtures
+  ;; (a mock MCP server and two demo sandboxed plugins), so every instance —
+  ;; packaged ones included — connected them, and their tools took room in the
+  ;; agent's window on a default 4,096-token model. They are `*.example.json`
+  ;; now; an operator who wants either creates the file or names one.
   (define mcp-config (let ([e (tmach-env "MCP")]) (if e (string->path e) (build-path impl-root "mcp.json"))))
   (define mcps (connect-mcp-servers! mcp-config #:log (lambda (s) (printf "  mcp: ~a\n" s))))
   (when (pair? mcps) (printf "connected ~a MCP server(s)\n" (length mcps)))
@@ -1354,6 +1365,14 @@
     (printf "  /api/ai/chat answers with a SIMULATED upper-cased echo, flagged `simulated` in\n")
     (printf "  the response; the document tools, the knowledge graph and the agent refuse\n")
     (printf "  outright. Set TMACH_MODEL_URL to an OpenAI-compatible endpoint.\n\n"))
+  ;; …and the half-configuration that was reported as "internal error": a URL
+  ;; with no model named sends the placeholder "local", which no real server
+  ;; has, so every model call is refused. Every call now says so; this says it
+  ;; before the first one.
+  (when (and (model-configured?) (not (tmach-env "MODEL")))
+    (printf "\nWARNING: TMACH_MODEL_URL is set but TMACH_MODEL is not, so model calls send the\n")
+    (printf "  placeholder name \"~a\" and a real model server will refuse them. Set TMACH_MODEL\n" (model-name))
+    (printf "  to a model it serves (for ollama, one that `ollama list` shows).\n\n"))
   ;; #128 job 2: the instance says which variables it is still reading under
   ;; their OLD names, once, in the shape the plugin failures already use. An
   ;; operator migrating a compose file needs the list; one who has already

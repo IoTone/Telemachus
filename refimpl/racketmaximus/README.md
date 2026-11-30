@@ -122,9 +122,9 @@ refimpl/racketmaximus/
   servers at startup, lists their tools, and registers each as `mcp__<server>__<tool>`
   — so **any MCP server's tools become agent tools**, with the same RBAC + activation.
   Configure in `mcp.json` — a `command`+`args` entry (stdio) or a `url` entry (HTTP);
-  `TELEMACHUS_MCP` overrides; `GET /api/mcp`. Ships Racket mock MCP servers
-  (`test/mock-mcp{,-http}.rkt`); the stdio one is wired by default so the agent can
-  call `mcp__mock__add`.
+  `TMACH_MCP` names another file; `GET /api/mcp`. Ships Racket mock MCP servers
+  (`test/mock-mcp{,-http}.rkt`). `mcp.example.json` wires the stdio one; nothing is
+  connected unless you copy it to `mcp.json` or point `TMACH_MCP` at it.
 
 - **Sandboxed out-of-process plugins (slice 16)** — untrusted plugins run as
   **subprocesses with no database handle** (`domain/oop/host.rkt`). A plugin declares
@@ -132,7 +132,8 @@ refimpl/racketmaximus/
   host over the pipe, and the host runs the request through a small **capability API**
   that is **double-gated**: the plugin must have declared the scope **and** the calling
   user must hold the matching RBAC permission (`notes.create` → `notes:write`, etc.).
-  Configure in `oop.json` (`TELEMACHUS_OOP` overrides); `GET /api/oop` lists plugins +
+  Configure in `oop.json` (`TMACH_OOP` names another file; `oop.example.json`
+  registers the two example plugins, and nothing loads until you use it); `GET /api/oop` lists plugins +
   their declared scopes (visible consent); the Tools card shows a 🛡️ badge. Ships a
   `notes-helper` plugin that saves an idea **only** via the mediated `notes.create`
   capability — it never sees the DB.

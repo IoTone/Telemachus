@@ -18,7 +18,10 @@
          json
          "loop.rkt"                 ; assistant-msg
          "../ai/content.rkt"        ; content->text (issue #18)
-         "../tools/convert.rkt")    ; function-call->tool-block
+         "../tools/convert.rkt"     ; function-call->tool-block
+         ;; a non-200 on the stream carries its status and the server's words,
+         ;; so the executor can name what to change (upstream-fault.rkt)
+         "../ai/upstream-fault.rkt")
 
 (provide chat-response->assistant-msg http-post-json http-post-data
          stream-deltas->assistant-msg openai-llm-stream
@@ -180,7 +183,14 @@
               (define code (status-code status))
               (define body (port->string in))
               (close-input-port in)
-              (define j (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr body)))
+              ;; Only an OBJECT is a parsed body. A proxy's plain-text refusal can
+              ;; parse as JSON too — ollama answers a POST to `/` with
+              ;; "405 method not allowed", which reads as the number 405 — and a
+              ;; number handed back as the response made the caller's
+              ;; `(hash-ref resp 'error)` raise a contract violation, i.e. a 500
+              ;; that hid the 405.
+              (define j (let ([v (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr body))])
+                          (and (hash? v) v)))
               ;; A 200 whose body is not JSON is a proxy or a gateway answering for
               ;; the model; it used to raise an opaque read error deep in the parser.
               (when (and (= code 200) (not j))
@@ -315,7 +325,18 @@
     (dynamic-wind
       void
       (lambda ()
-        (unless (= code 200) (error 'openai-llm-stream "endpoint returned HTTP ~a" code))
+        ;; The body of a refusal is a JSON error document (or a line of text
+        ;; from a proxy). Read a bounded prefix of it, never the whole port: a
+        ;; server answering a stream request with a non-200 has nothing to say
+        ;; that needs more than this. The executor bounds and cleans it again.
+        (unless (= code 200)
+          (define raw (let ([b (read-bytes 4096 in)]) (if (eof-object? b) "" (bytes->string/utf-8 b #\?))))
+          (define j (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr raw)))
+          (define err (and (hash? j) (hash-ref j 'error #f)))
+          (define said (cond [(string? err) err]
+                             [(and (hash? err) (string? (hash-ref err 'message #f))) (hash-ref err 'message)]
+                             [else raw]))
+          (raise-upstream #f code said))
         (stream-deltas->assistant-msg (read-sse-deltas in on-content)))
       (lambda ()
         (with-handlers ([(lambda (_) #t) void]) (close-input-port in))
