@@ -8241,10 +8241,17 @@ bash test/e2e/validate.sh          # §3c5b, controlled
   `enabled: 'false'`, a string, and the server's flag helper reads any
   non-null value as true. It sends a boolean now, and the e2e gate reads the
   trigger back from the server.
-- **Left as tab renders on purpose**: note create, save, import and auto-tag
-  change the form, the list and the tag filter together. Still to convert:
-  documents, the repository, S3 keys, research, localization, reviews and the
-  rest of Admin.
+- **Third slice: documents, the repository and research.** A document delete
+  and a page change swap `#dlist` (`docListRefresh`, back to the first page when
+  a delete emptied this one, since that listing reports no total). An upload
+  into the folder on screen and a delete swap the object list and the usage line
+  from one read (`repoRefresh`, `#robjs` and `#rusage`); an upload into another
+  folder is a navigation and still re-renders. S3 key create and revoke swap
+  `#s3card`. A bookmark add, re-fetch or delete swaps `#rslist` and the detail
+  panel (`rsRefresh`), and the add form is cleared in place.
+- **Left as tab renders on purpose**: note create, save, import and auto-tag,
+  and document create and save, change the form, the list and the filters
+  together. Still to convert: localization, reviews and the rest of Admin.
 
 ## A PARTIAL UPDATE IS NOT A PASS EITHER (SWEEP‑4‑6, reported from outside)
 

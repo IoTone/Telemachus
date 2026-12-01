@@ -21,7 +21,25 @@ S.rs = { sel: null, ent: null, hops: 1 };
 async function researchView(){
   const [r, kr] = await Promise.all([api('/api/research'), api('/api/research/refetch')]);
   if(!r.ok) return `<h2>${t('research')}</h2><div class="card"><p class="muted">${esc(r.json.error||'unavailable')}</p></div>`;
-  const src = r.json.sources || [];
+  return `<h2>${t('research')}</h2>
+    <div class="card">
+      <div class="muted" style="font-size:12px;margin-bottom:8px">${t('rs_hint')}</div>
+      <div class="row" style="align-items:end">
+        <div style="flex:2"><label>${t('rs_url')}</label><input id="rsurl" placeholder="https://"
+          data-h-keydown="${H((el, ev) => sendKey(ev, rsCreate))}"></div>
+        <div style="flex:1"><label>${t('rs_title')}</label><input id="rstitle"></div>
+        <div style="flex:1"><label>${t('rs_note')}</label><input id="rsnote"></div>
+        <div style="flex:none"><button class="btn" id="rsadd" data-h-click="${H(() => rsCreate())}">${t('rs_add')}</button></div>
+      </div>
+    </div>
+    ${rsListHTML(r.json.sources || [])}
+    ${kr.ok ? rsKeepCard(kr.json) : ''}
+    <div id="rsdetail">${S.rs.sel ? await rsDetailHtml(S.rs.sel) : ''}</div>`;
+}
+
+// #321: the bookmark list is its own card, so a write swaps it and leaves the
+// form, the keep-current card and the detail panel alone.
+function rsListHTML(src){
   const rows = src.map(s => `<tr>
       <td><b>${esc(s.title && s.title !== 'null' ? s.title : s.url)}</b>
         <div class="muted mono" style="font-size:12px">${esc(s.url)}</div>
@@ -38,22 +56,20 @@ async function researchView(){
         <button class="btn sm ghost" data-h-click="${H(() => rsFetch(s.id))}">${t('rs_refetch')}</button>
         ${s.archived ? `<button class="btn sm ghost" data-h-click="${H(() => kgOpenDoc(s.object_id))}">${t('rs_openpage')}</button>` : ''}
         <button class="btn sm bad" data-h-click="${H(() => rsDelete(s.id))}">${t('del')}</button></td></tr>`).join('');
-  return `<h2>${t('research')}</h2>
-    <div class="card">
-      <div class="muted" style="font-size:12px;margin-bottom:8px">${t('rs_hint')}</div>
-      <div class="row" style="align-items:end">
-        <div style="flex:2"><label>${t('rs_url')}</label><input id="rsurl" placeholder="https://"
-          data-h-keydown="${H((el, ev) => sendKey(ev, rsCreate))}"></div>
-        <div style="flex:1"><label>${t('rs_title')}</label><input id="rstitle"></div>
-        <div style="flex:1"><label>${t('rs_note')}</label><input id="rsnote"></div>
-        <div style="flex:none"><button class="btn" id="rsadd" data-h-click="${H(() => rsCreate())}">${t('rs_add')}</button></div>
-      </div>
-      ${src.length
-        ? `<table style="margin-top:10px"><thead><tr><th>${t('rs_page')}</th><th>${t('rs_state')}</th><th>${t('rs_lastok')}</th><th>${t('rs_notes')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
-        : `<p class="muted" style="margin-top:10px">${t('rs_none')}</p>`}
-    </div>
-    ${kr.ok ? rsKeepCard(kr.json) : ''}
-    <div id="rsdetail">${S.rs.sel ? await rsDetailHtml(S.rs.sel) : ''}</div>`;
+  return `<div class="card" id="rslist" style="margin-top:14px">${src.length
+        ? `<table><thead><tr><th>${t('rs_page')}</th><th>${t('rs_state')}</th><th>${t('rs_lastok')}</th><th>${t('rs_notes')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+        : `<p class="muted">${t('rs_none')}</p>`}</div>`;
+}
+// The list, then the detail panel for the selected bookmark (cleared when there
+// is none). Falls back to a tab render when the list is not on screen.
+async function rsRefresh(){
+  const ok = await cardSwap('rslist', async () => {
+    const r = await api('/api/research');
+    return r.ok ? rsListHTML(r.json.sources || []) : null;
+  });
+  if(!ok) return renderTab();
+  await cardSwap('rsdetail', async () =>
+    `<div id="rsdetail">${S.rs.sel ? await rsDetailHtml(S.rs.sel) : ''}</div>`);
 }
 
 // ---------- keeping bookmarks current (RG-12) ----------
@@ -125,7 +141,8 @@ async function rsCreate(){
     toast(f.ok === false ? tRaw('rs_fetchfailed') : tRaw('created'), f.ok !== false);
     S.rs.sel = r.json.source ? r.json.source.id : (r.json.id || null);
     S.rs.ent = null;
-    renderTab();
+    for (const id of ['rsurl', 'rstitle', 'rsnote']) { const el = document.getElementById(id); if(el) el.value = ''; }
+    await rsRefresh();
   } finally {
     S.rsSending = false;
     const b2 = document.getElementById('rsadd'); if(b2) b2.disabled = false;
@@ -137,7 +154,7 @@ async function rsFetch(id){
   if(!r.ok){ toast(r.json.error || 'error'); return; }
   const f = r.json.fetched || {};
   toast(!f.ok ? tRaw('rs_fetchfailed') : (f.unchanged ? tRaw('rs_unchanged') : tRaw('rs_newversion')), !!f.ok);
-  renderTab();
+  rsRefresh();
 }
 
 async function rsDelete(id){
@@ -146,7 +163,7 @@ async function rsDelete(id){
   if(!r.ok){ toast(r.json.error || 'error'); return; }
   toast(tRaw('deleted'), true);
   if(S.rs.sel === id){ S.rs.sel = null; S.rs.ent = null; }
-  renderTab();
+  rsRefresh();
 }
 
 async function rsOpen(id){

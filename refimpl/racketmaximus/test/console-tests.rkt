@@ -1627,8 +1627,10 @@
   (check-equal? defs 1 "a second definition is how a crumb trail starts to drift")
   ;; …and ASKED by both, each with its own navigator, because each keeps its own
   ;; prefix in `S` and has its own paging to reset
-  (check-true (and (regexp-match? #px"pathNav\\(r\\.json\\.folders, prefix, repoGo\\)" repo*) #t))
-  (check-true (and (regexp-match? #px"pathNav\\(r\\.json\\.folders, prefix, docGo\\)" render*) #t))
+  ;; (#321 moved each list into its own builder, so the folders arrive as that
+  ;; builder's argument — still the server's `folders`, never the page's keys)
+  (check-true (and (regexp-match? #px"pathNav\\((?:json\\.)?folders, prefix, repoGo\\)" repo*) #t))
+  (check-true (and (regexp-match? #px"pathNav\\((?:json\\.)?folders, prefix, docGo\\)" render*) #t))
   (check-true (and (regexp-match? #px"function repoGo\\(" repo*) #t))
   (check-true (and (regexp-match? #px"function docGo\\(" render*) #t))
   ;; THE FOLDERS ARE THE SERVER'S ANSWER, never a tree built from the page: a
@@ -2222,3 +2224,33 @@
   (check-false (regexp-match? #px"trgToggle\\(\\(x\\.id\\),\\(x\\.enabled\\?'false'" flow))
   (check-true (and (regexp-match? #px"trgToggle\\(\\(x\\.id\\),\\(!x\\.enabled\\)\\)" flow) #t))
   (check-true (and (regexp-match? #px"id=\"trgcard\"" flow) #t)))
+
+;; Third slice: documents, the repository and research. Each write names the
+;; refresh it uses and no longer calls renderTab() in its body; the refresh
+;; functions themselves keep renderTab() as the fallback when the card is
+;; not on screen. The swapped element carries its own id, because `cardSwap`
+;; replaces outerHTML and a missing id loses the card after one refresh.
+(test-case "#321: documents, repository and research writes refresh their card"
+  (define render (console-code "07-render.js"))
+  (define repo (console-code "09-repo.js"))
+  (define rs (console-code "22-research.js"))
+  (define (body-of src f)
+    (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?\n\\})" f)) src)))
+  (for ([f+want '(("s3Create" "s3Refresh") ("s3Revoke" "s3Refresh") ("repoDelete" "repoRefresh"))])
+    (define b (body-of repo (car f+want)))
+    (check-true (and (regexp-match? (pregexp (string-append (cadr f+want) "\\(")) b) #t) (car f+want))
+    (check-false (regexp-match? #px"renderTab\\(\\)" b) (car f+want)))
+  ;; an upload refreshes in place, and re-renders only when it navigated
+  (define up (body-of repo "repoUpload"))
+  (check-true (and (regexp-match? #px"if\\(moved\\) return renderTab\\(\\)" up) #t))
+  (check-true (and (regexp-match? #px"repoRefresh\\(\\)" up) #t))
+  (for ([f '("rsCreate" "rsFetch" "rsDelete")])
+    (define b (body-of rs f))
+    (check-true (and (regexp-match? #px"rsRefresh\\(\\)" b) #t) f)
+    (check-false (regexp-match? #px"renderTab\\(\\)" b) f))
+  (check-true (and (regexp-match? #px"doMoreDocs\\(off\\)\\{ S\\.docOffset=off; if\\(!await docListRefresh\\(\\)\\)" render) #t))
+  (check-true (and (regexp-match? #px"docListRefresh\\(\\)" (body-of render "doDelDoc")) #t))
+  (for ([src+id (list (cons render "dlist") (cons repo "robjs") (cons repo "rusage")
+                      (cons repo "s3card") (cons rs "rslist"))])
+    (check-true (and (regexp-match? (pregexp (format "id=\"~a\"" (cdr src+id))) (car src+id)) #t)
+                (cdr src+id))))

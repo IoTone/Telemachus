@@ -441,13 +441,11 @@ async function documentsView(){
   const prefix=S.docPrefix||'';
   const r=await api('/api/documents?offset='+off+(prefix?'&prefix='+encodeURIComponent(prefix):''));
   const docs=r.ok?r.json.documents:[]; const next=r.ok?r.json.next_offset:null;
-  const nav=r.ok?pathNav(r.json.folders, prefix, docGo):'';
   // #180: `PUT /api/documents/:id` has existed as long as the route table and
   // the console called it nowhere, exactly as for notes. Same editor, same
   // edit path — the issue's "three bare textareas becoming three different
   // editors" is avoided by there being one component, not three.
   const editing = S.docEdit ? docs.filter(d=>d.id===S.docEdit)[0] : null;
-  const rows=docs.map(d=>`<tr><td>${esc(d.title||'—')}<div class="muted mono" style="font-size:12px">${esc(d.key||'')}</div></td><td><span class="badge">${esc(d.visibility)}</span></td><td class="muted">${esc((d.content||'').slice(0,60))}</td><td><button class="btn sm ghost" data-h-click="${H((el,ev)=>docEdit((d.id),(d.content)))}">${t('edit')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>doDelDoc((d.id)))}">${t('del')}</button></td></tr>`).join('');
   const card = editing
     ? `<div class="card"><h3>${t('editdoc')} <span class="muted" style="font-size:13px">${esc(editing.title||'')}</span></h3>
       <label>${t('title')}</label><input id="dt" value="${esc(editing.title||'')}">
@@ -471,8 +469,27 @@ async function documentsView(){
         data-h-click="${H(()=>edExport('doc', (document.getElementById('dt')||{}).value||'document'))}">${t('edexport')}</button></div></div></div>`;
   return `<h2>${t('documents')}</h2>
     ${card}
-    <div class="card" style="margin-top:14px">${nav?`<div style="margin-bottom:10px">${nav}</div>`:''}<table><thead><tr><th>${t('title')}</th><th>${t('visibility')}</th><th>${t('content')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    ${docListHTML(docs, next, off, r.ok?r.json.folders:null, prefix)}`;
+}
+// #321: the list is its own card, so a delete or a page change swaps it and
+// leaves the editor above alone. The id is ON the card, because `cardSwap`
+// replaces the element's outerHTML.
+function docListHTML(docs, next, off, folders, prefix){
+  const nav = folders ? pathNav(folders, prefix, docGo) : '';
+  const rows=docs.map(d=>`<tr><td>${esc(d.title||'—')}<div class="muted mono" style="font-size:12px">${esc(d.key||'')}</div></td><td><span class="badge">${esc(d.visibility)}</span></td><td class="muted">${esc((d.content||'').slice(0,60))}</td><td><button class="btn sm ghost" data-h-click="${H((el,ev)=>docEdit((d.id),(d.content)))}">${t('edit')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>doDelDoc((d.id)))}">${t('del')}</button></td></tr>`).join('');
+  return `<div class="card" id="dlist" style="margin-top:14px">${nav?`<div style="margin-bottom:10px">${nav}</div>`:''}<table><thead><tr><th>${t('title')}</th><th>${t('visibility')}</th><th>${t('content')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row" style="margin-top:8px">${off>0?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>doMoreDocs(0))}">« first</button>`:''}${(typeof next==='number')?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>doMoreDocs((next)))}">more »</button>`:''}</div></div>`;
+}
+// Steps back a page when a delete emptied this one, as `notesListRefresh` does;
+// the documents listing reports no total, so "back to the first page" is the
+// honest step rather than an arithmetic guess.
+function docListRefresh(){
+  return cardSwap('dlist', async () => {
+    const q = () => '/api/documents?offset='+(S.docOffset||0)+(S.docPrefix?'&prefix='+encodeURIComponent(S.docPrefix):'');
+    let r = await api(q());
+    if (r.ok && !(r.json.documents||[]).length && (S.docOffset||0) > 0) { S.docOffset = 0; r = await api(q()); }
+    return r.ok ? docListHTML(r.json.documents||[], r.json.next_offset, S.docOffset||0, r.json.folders, S.docPrefix||'') : null;
+  });
 }
 function docEdit(id, content){ S.docEdit=id; edReset('doc', content, 'dc'); renderTab(); }
 function docEditCancel(){ S.docEdit=null; edReset('doc', '', 'dc'); renderTab(); }
@@ -483,10 +500,14 @@ async function doSaveDoc(){
   else toast((r.json&&r.json.error)||'error');
 }
 async function doCreateDoc(){ const r=await api('/api/documents',{method:'POST',body:{title:val('dt'),content:edRead('doc'),key:val('dk'),visibility:val('dv')}});
-  if(r.ok){ S.docOffset=0; edReset('doc','', 'dc'); toast('created',true); renderTab(); } else toast(r.json.error||'error'); }
+  if(r.ok){ S.docOffset=0; edReset('doc','', 'dc'); toast(tRaw('created'),true); renderTab(); } else toast(r.json.error||'error'); }
 async function doDelDoc(id){ const r=await api('/api/documents/'+id,{method:'DELETE'});
-  if(r.ok){ if(S.docEdit===id){ S.docEdit=null; edReset('doc','', 'dc'); } toast('deleted',true); renderTab(); } else toast(r.json.error||'error'); }
-function doMoreDocs(off){ S.docOffset=off; renderTab(); }
+  if(!r.ok) return toast(r.json.error||'error');
+  toast(tRaw('deleted'),true);
+  // the document open in the editor above is the one case the list cannot cover
+  if(S.docEdit===id){ S.docEdit=null; edReset('doc','', 'dc'); return renderTab(); }
+  if(!await docListRefresh()) renderTab(); }
+async function doMoreDocs(off){ S.docOffset=off; if(!await docListRefresh()) renderTab(); }
 function jobStatusBadge(s){ return s==='done'?'<span class="badge ok">done</span>':`<span class="badge">${esc(s)}</span>`; }
 function jobResultText(j){
   if(j.status==='error') return j.error||'';

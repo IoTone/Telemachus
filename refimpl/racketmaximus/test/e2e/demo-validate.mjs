@@ -1121,10 +1121,16 @@ try {
   ok('the Research tab is offered', await goTab(page, 'research', '#rsurl'));
   await page.fill('#rsurl', 'http://169.254.169.254/e2e-research');
   await page.fill('#rstitle', 'E2E bookmark');
+  const rsaddseq = await page.evaluate(() => renderSeq);
   await page.click('#rsadd');
   ok('the bookmark is listed though its fetch was refused',
-    await until(page, () => (document.getElementById('main') || {}).innerHTML?.includes('e2e-research'),
+    await until(page, () => (document.getElementById('rslist') || {}).innerHTML?.includes('e2e-research'),
       { timeout: 10000 }));
+  // #321: the list and the detail panel swap; the form is cleared in place
+  ok('…without re-rendering the tab, and the form is cleared',
+    await until(page, () => document.getElementById('rsurl').value === '' && document.getElementById('rstitle').value === '')
+      && await page.evaluate(() => renderSeq) === rsaddseq,
+    `renderSeq ${rsaddseq} -> ${await page.evaluate(() => renderSeq)}`);
   ok('…and its detail names the remedy instead of an empty list',
     await until(page, () => {
       const n = document.getElementById('rsentnote');
@@ -1822,6 +1828,22 @@ try {
     eq('edited content persisted', after.json && after.json.content, 'EDITED body from demo-validate');
   }
 
+  // #321: a delete swaps the list card, not the tab. `renderSeq` is the proof:
+  // a tab render bumps it, a card swap does not.
+  step('documents: delete refreshes the list in place');
+  const gone = await apiCall(page, '/api/documents', { method: 'POST',
+    body: { title: 'Throwaway doc 321', content: 'to be deleted', visibility: 'team' } });
+  const goneId = gone.json && (gone.json.id || (gone.json.document || {}).id);
+  ok('throwaway document created', !!goneId, JSON.stringify(gone.json || {}).slice(0, 200));
+  await page.evaluate(() => renderTab());
+  ok('…and listed', await until(page, () => (document.getElementById('dlist') || {}).innerText?.includes('Throwaway doc 321')));
+  const delseq = await page.evaluate(() => renderSeq);
+  await page.evaluate((id) => window.doDelDoc(id), goneId);
+  ok('a deleted document leaves the list',
+    await until(page, () => !!document.getElementById('dlist') && !document.getElementById('dlist').innerText.includes('Throwaway doc 321')));
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === delseq,
+    `renderSeq ${delseq} -> ${await page.evaluate(() => renderSeq)}`);
+
   // ── 5. repository: upload a binary, get the same bytes back ─────────────────
   step('repository: upload and byte-identical download');
   await page.evaluate(() => window.go('repository'));
@@ -1832,9 +1854,19 @@ try {
   await page.setInputFiles('#rfile', {
     name: 'validator.png', mimeType: 'image/png', buffer: Buffer.from(pngB64, 'base64')
   });
+  // #321: an upload into the folder on screen refreshes the object list and the
+  // usage line in place; only an upload into ANOTHER folder navigates.
+  const upseq = await page.evaluate(() => renderSeq);
+  const usageBefore = await page.evaluate(() => (document.getElementById('rusage') || {}).textContent || '');
   await page.evaluate(() => window.repoUpload());
   ok('uploaded object appears in the repository',
     await until(page, () => document.body.innerText.includes('validator.png'), { timeout: 20000 }));
+  ok('…without re-rendering the tab', await page.evaluate(() => renderSeq) === upseq,
+    `renderSeq ${upseq} -> ${await page.evaluate(() => renderSeq)}`);
+  ok('…and the usage line moved with it',
+    await until(page, (before) => ((document.getElementById('rusage') || {}).textContent || '') !== before,
+      { arg: usageBefore }),
+    usageBefore);
 
   const roundTrip = await page.evaluate(async (expected) => {
     const tok = localStorage.getItem('tmx_token');
