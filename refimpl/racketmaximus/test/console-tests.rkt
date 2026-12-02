@@ -2254,3 +2254,42 @@
                       (cons repo "s3card") (cons rs "rslist"))])
     (check-true (and (regexp-match? (pregexp (format "id=\"~a\"" (cdr src+id))) (car src+id)) #t)
                 (cdr src+id))))
+
+(test-case "#321: localization, reviews, runs, usage and glossary writes refresh their card"
+  ;; up to the next top-level function: two of these close their brace mid-line
+  (define (body-of src f)
+    (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?)(?=\n(?:async )?function |$)" f)) src)))
+  (define (refreshes file f want)
+    (define b (body-of (console-code file) f))
+    (check-true (and (regexp-match? (pregexp (string-append want "\\(")) b) #t) f)
+    (check-false (regexp-match? #px"(?<![A-Za-z])renderTab\\(\\)" b) f))
+  (for ([f '("l10nSave" "l10nReview" "l10nImport")]) (refreshes "04-localize.js" f "l10nRefresh"))
+  (refreshes "08-reviews.js" "doDecide" "reviewsRefresh")
+  (refreshes "10-flow.js" "wfCancel" "wfRunRefresh")
+  (refreshes "03-tabs.js" "doSetQuota" "usageQuotaRefresh")
+  (refreshes "03-tabs.js" "doToggleTool" "usageToolsRefresh")
+  ;; the live poll swaps the run, not the tab
+  (check-true (and (regexp-match? #px"S\\.wfPoll===gen\\) wfRunRefresh\\(id\\)" (console-code "10-flow.js")) #t))
+  ;; the glossary add swaps the table and keeps the source text above it
+  (check-true (and (regexp-match? #px"cardSwap\\('gltable'" (body-of (console-code "07-render.js") "doAddTerm")) #t))
+  (for ([f+id '(("04-localize.js" . "l10ncov") ("04-localize.js" . "l10nmsgs") ("08-reviews.js" . "revbody")
+                ("10-flow.js" . "wfrun") ("03-tabs.js" . "uquota") ("03-tabs.js" . "utools")
+                ("07-render.js" . "gltable"))])
+    (check-true (and (regexp-match? (pregexp (format "id=\"~a\"" (cdr f+id))) (console-code (car f+id))) #t)
+                (cdr f+id))))
+
+;; Classic scripts share one global scope, so a second `function x` in a later
+;; file silently REPLACES the first. `doDecide` was declared in 08-reviews.js and
+;; again in 10-flow.js for the beta funnel, and every review decision in the
+;; console went to the beta route. Nothing failed: the request 404'd and the
+;; toast said so, which reads as a server problem.
+(test-case "no top-level name is declared twice across the console's files"
+  (define seen (make-hash))
+  (for* ([f (in-list script-files)]
+         [ln (in-list (string-split (console-code f) "\n"))])
+    (define m (regexp-match #px"^(?:async )?function ([A-Za-z0-9_$]+)|^(?:const|let|var) ([A-Za-z0-9_$]+)" ln))
+    (when m
+      (define n (or (cadr m) (caddr m)))
+      (hash-update! seen n (lambda (fs) (cons f fs)) '())))
+  (define dups (for/list ([(n fs) (in-hash seen)] #:when (> (length fs) 1)) (cons n fs)))
+  (check-equal? dups '() (format "declared more than once: ~a" dups)))

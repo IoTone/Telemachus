@@ -8249,9 +8249,26 @@ bash test/e2e/validate.sh          # §3c5b, controlled
   folder is a navigation and still re-renders. S3 key create and revoke swap
   `#s3card`. A bookmark add, re-fetch or delete swaps `#rslist` and the detail
   panel (`rsRefresh`), and the add form is cleared in place.
+- **Fourth slice: localization, reviews, workflow runs, usage and the
+  glossary.** The Localize tab is two cards (`#l10ncov`, `#l10nmsgs`) from one
+  read, and a save, review, import, filter or page swaps both (`l10nRefresh`).
+  A review decision swaps `#revbody`. A run's live poll, Cancel and Refresh swap
+  `#wfrun` instead of rendering the tab every 1.5s. A quota and a tool toggle
+  swap `#uquota` and `#utools`. A glossary term swaps `#gltable`, which keeps the
+  source text a tab render used to throw away.
+- **THE REVIEW QUEUE'S BUTTONS HAD NEVER WORKED FROM THE CONSOLE.** `doDecide`
+  was declared in `08-reviews.js` and again in `10-flow.js` for the beta funnel.
+  Classic scripts share one global scope, so the later file's declaration
+  replaced the earlier, and every Approve, Revise and Reject posted to
+  `/api/beta/prospects/[object Object]/decide`. The beta one is `betaDecide`
+  now, and `console-tests.rkt` fails on any top-level name declared twice across
+  the console's files. Nothing caught it because every review test drives the
+  HTTP API, never the button.
 - **Left as tab renders on purpose**: note create, save, import and auto-tag,
   and document create and save, change the form, the list and the filters
-  together. Still to convert: localization, reviews and the rest of Admin.
+  together. Starting a workflow run and Knowledge > Extract are navigations.
+  Seeding the samples changes several cards at once. Admin's language and
+  session-policy saves call `render()`, because they change the shell.
 
 ## A PARTIAL UPDATE IS NOT A PASS EITHER (SWEEP‑4‑6, reported from outside)
 

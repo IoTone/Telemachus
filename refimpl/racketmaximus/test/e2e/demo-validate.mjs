@@ -2646,6 +2646,66 @@ try {
   }
   pageErrors.length = errMark;   // the refusals above were the point of the test
 
+  // ── #321, fourth slice: these writes swap their own card ───────────────────
+  step('localize, reviews, usage and the glossary refresh in place (#321)');
+  const l10nKeep = await page.evaluate(() => ({ ...S.l10n }));
+  await page.evaluate(async () => { S.l10n.locale = 'qps'; S.l10n.status = 'missing'; S.l10n.offset = 0; await renderTab(); });
+  const lmid = await page.evaluate(() => {
+    const ta = document.querySelector('#l10nmsgs textarea'); if (!ta) return null;
+    ta.value = 'In-place'; return ta.id.replace(/^l10n_/, '');
+  });
+  ok('the messages card lists a missing string', !!lmid);
+  const lseq = await page.evaluate(() => renderSeq);
+  if (lmid) await page.evaluate((m) => l10nSave(m), lmid);
+  ok('a translation save swapped the cards and not the tab',
+    await page.evaluate(() => renderSeq) === lseq && !!(await page.$('#l10nmsgs')) && !!(await page.$('#l10ncov')),
+    `renderSeq ${lseq} -> ${await page.evaluate(() => renderSeq)}`);
+  ok('…and the saved string left the "missing" filter',
+    await page.evaluate((m) => !document.getElementById('l10n_' + m), lmid));
+  await page.evaluate(async (k) => { Object.assign(S.l10n, k); await renderTab(); }, l10nKeep);
+
+  // A review decision reaches the REVIEWS route. It did not: a beta-funnel
+  // handler of the same name in a later file replaced this one, and every
+  // Approve went to /api/beta/prospects/[object Object]/decide. Both routes are
+  // intercepted so the answer cannot depend on what this box has parked.
+  const hits = [];
+  await page.route('**/api/reviews/rv-e2e/decide', (r) => { hits.push('reviews'); r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+  await page.route('**/api/beta/prospects/**', (r) => { hits.push('beta'); r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+  ok('the Reviews tab renders', await goTab(page, 'reviews', '#revbody'));
+  const rvseq = await page.evaluate(() => renderSeq);
+  await page.evaluate(() => doDecide({ id: 'rv-e2e', checklist: [] }, 'approve'));
+  ok('a review decision goes to the reviews route', hits.join(',') === 'reviews', hits.join(','));
+  ok('…and the list swapped in place', await page.evaluate(() => renderSeq) === rvseq && !!(await page.$('#revbody')));
+  await page.unroute('**/api/reviews/rv-e2e/decide');
+  await page.unroute('**/api/beta/prospects/**');
+
+  ok('the Usage tools card renders', await goTab(page, 'usage', '#utools'));
+  const tool = await page.evaluate(async () => {
+    const r = await api('/api/tools'); const x = (r.json.tools || []).find((t) => t.enabled); return x && x.name;
+  });
+  const useq = await page.evaluate(() => renderSeq);
+  if (tool) {
+    await page.evaluate((n) => doToggleTool(n, false), tool);
+    ok('a tool toggle swapped the tools card',
+      await page.evaluate((n) => [...document.querySelectorAll('#utools tr')].some((tr) => tr.textContent.includes(n) && tr.textContent.includes('off')), tool));
+    await page.evaluate((n) => doToggleTool(n, true), tool);
+  }
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === useq,
+    `renderSeq ${useq} -> ${await page.evaluate(() => renderSeq)}`);
+
+  ok('the Translate tab renders', await goTab(page, 'translate', '#gltable'));
+  await page.fill('#trsrc', 'half a paragraph');
+  await page.selectOption('#gltgt', 'de');
+  await page.fill('#glterm', 'levee321');
+  await page.fill('#gltr', 'Deich321');
+  const gseq2 = await page.evaluate(() => renderSeq);
+  await page.evaluate(() => doAddTerm());
+  ok('the new term is in the glossary table',
+    await page.evaluate(() => document.getElementById('gltable').textContent.includes('levee321')));
+  ok('…the source text above it survived', await page.inputValue('#trsrc') === 'half a paragraph');
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === gseq2);
+  await page.fill('#trsrc', '');
+
   // ── a translation cannot be markup (#282 item 3) ────────────────────────────
   // A catalog string is somebody's translation, approved in the Localize tab and
   // exported to disk, and `t()` used to hand it to innerHTML as written. This is

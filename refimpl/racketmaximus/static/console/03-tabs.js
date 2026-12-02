@@ -904,13 +904,26 @@ async function usageView(){
   // can reach. There is no account tab, and inventing one for two controls would
   // be a tab most people never open.
   const mpr=await api('/api/email-prefs'); if(mpr.ok) S.mailP=mpr.json;
-  const manage=canManage();
-  const rows=q.map(d=>`<tr><td class="mono">${esc(d.dimension)}</td><td>${d.used}</td><td>${d.limit}</td><td>${d.remaining}</td>
-      <td class="muted">${d.resets_at?esc(new Date(d.resets_at*1000).toLocaleString()):'—'}</td></tr>`).join('');
   const opForm = S.me.is_operator ? `<div class="card" style="margin-top:14px"><h3>${t('setquota')}</h3>
       <div class="row"><div><label>${t('dimension')}</label><select id="qd"><option>ai.tokens.total</option><option>ai.requests</option><option>ai.concurrency</option></select></div>
       <div><label>${t('limit')}</label><input id="ql" value="50"></div></div>
       <button class="btn" data-h-click="${H((el,ev)=>doSetQuota())}">${t('setquota')}</button></div>` : '';
+  return `<h2>${t('usage')}</h2>
+    ${usageQuotaHTML(q, held)}${opForm}
+    ${usageToolsHTML(tools, plugins, oops)}
+    ${myNotifyCard()}`;
+}
+// #321: setting a quota swaps the figures, toggling a tool swaps the tools card.
+// Neither re-reads the other, and the notification card below keeps whatever a
+// person was typing into it.
+function usageQuotaHTML(q, held){
+  const rows=q.map(d=>`<tr><td class="mono">${esc(d.dimension)}</td><td>${d.used}</td><td>${d.limit}</td><td>${d.remaining}</td>
+      <td class="muted">${d.resets_at?esc(new Date(d.resets_at*1000).toLocaleString()):'—'}</td></tr>`).join('');
+  return `<div id="uquota">${quotaHeldCard(held)}
+    <div class="card"><table><thead><tr><th>${t('dimension')}</th><th>used</th><th>limit</th><th>remaining</th><th>${t('resets')}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+function usageToolsHTML(tools, plugins, oops){
+  const manage=canManage();
   const toolRows=tools.map(x=>`<tr><td class="mono">${esc(x.name)}</td><td class="mono muted">${esc(x.permission)}</td>
       <td>${x.source==='built-in'?'<span class="badge">built-in</span>':`<span class="badge ok">🔌 ${esc(x.source)}</span>`}</td>
       <td>${x.enabled?'<span class="badge ok">on</span>':'<span class="badge">off</span>'}</td>
@@ -922,16 +935,21 @@ async function usageView(){
     p.bundle ? `<a href="#" data-h-click="${H((el,ev)=>{pluginOpen(p.id);return false})}">${esc(p.name)}</a> v${esc(p.version)}`
              : esc(p.name)+' v'+esc(p.version)).join(', ')}</p>` : '';
   const oopLine = oops.length ? `<p class="muted" style="margin:0 0 8px">🛡️ sandboxed: ${oops.map(p=>esc(p.name)+' <span class="mono">['+(p.scopes||[]).map(esc).join(', ')+']</span>').join(' · ')}</p>` : '';
-  return `<h2>${t('usage')}</h2>
-    ${quotaHeldCard(held)}
-    <div class="card"><table><thead><tr><th>${t('dimension')}</th><th>used</th><th>limit</th><th>remaining</th><th>${t('resets')}</th></tr></thead><tbody>${rows}</tbody></table></div>${opForm}
-    <div class="card" style="margin-top:14px"><h3>${t('tools')} <span class="muted" style="font-size:13px">— agent capabilities</span></h3>
+  return `<div class="card" id="utools" style="margin-top:14px"><h3>${t('tools')} <span class="muted" style="font-size:13px">— agent capabilities</span></h3>
       ${plugLine}${oopLine}
-      <table><thead><tr><th>${t('tool')}</th><th>permission</th><th>source</th><th>status</th><th></th></tr></thead><tbody>${toolRows}</tbody></table></div>
-    ${myNotifyCard()}`;
+      <table><thead><tr><th>${t('tool')}</th><th>permission</th><th>source</th><th>status</th><th></th></tr></thead><tbody>${toolRows}</tbody></table></div>`;
+}
+async function usageQuotaRefresh(){
+  if(!await cardSwap('uquota', async()=>{ const r=await api('/api/usage');
+      return r.ok ? usageQuotaHTML(r.json.quota||[], r.json.held) : null; })) renderTab();
+}
+async function usageToolsRefresh(){
+  if(!await cardSwap('utools', async()=>{
+      const [tr,pr,op]=await Promise.all([api('/api/tools'),api('/api/plugins'),api('/api/oop')]);
+      return tr.ok ? usageToolsHTML(tr.json.tools||[], pr.ok?pr.json.plugins:[], op.ok?op.json.plugins:[]) : null; })) renderTab();
 }
 async function doSetQuota(){ const r=await api('/api/quota',{method:'POST',body:{dimension:val('qd'),limit:parseInt(val('ql'),10),window:'day'}});
-  if(r.ok){ toast('updated',true); renderTab(); } else toast(r.json.error||'error'); }
+  if(r.ok){ toast('updated',true); await usageQuotaRefresh(); } else toast(r.json.error||'error'); }
 async function doToggleTool(name,enabled){ const r=await api('/api/tools/'+name,{method:'POST',body:{enabled}});
-  if(r.ok){ toast(name+(enabled?' enabled':' disabled'),true); renderTab(); } else toast(r.json.error||'error'); }
+  if(r.ok){ toast(name+(enabled?' enabled':' disabled'),true); await usageToolsRefresh(); } else toast(r.json.error||'error'); }
 

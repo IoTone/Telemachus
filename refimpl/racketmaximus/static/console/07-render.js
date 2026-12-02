@@ -40,7 +40,6 @@ async function translateView(){
   S.trMax = (hr.ok && hr.json.max_chars) || 0;
   const manage=canManage();
   const opts=langs.map(([c,n])=>`<option value="${c}">${esc(n)}</option>`).join('');
-  const termRows=terms.map(x=>`<tr><td class="mono muted">${esc(x.target_lang)}</td><td>${esc(x.term)}</td><td>${esc(x.translation)}</td></tr>`).join('');
   // THE CARD CAN ONLY BE FILLED ONCE ITS MARKUP IS IN THE DOM, and a view
   // returns a string. So the follow is kicked after this pass paints —
   // `cardSwap` finds no `#trjobs` and does nothing if the pass was superseded
@@ -68,7 +67,7 @@ async function translateView(){
         <div><label>${t('term')}</label><input id="glterm"></div>
         <div><label>${t('translation')}</label><input id="gltr"></div>
         <div><button class="btn sm" data-h-click="${H((el,ev)=>doAddTerm())}">${t('addterm')}</button></div></div>`:''}
-     <table><thead><tr><th>lang</th><th>${t('term')}</th><th>${t('translation')}</th></tr></thead><tbody>${termRows}</tbody></table>
+     ${glTableHTML(terms)}
    </div>
    <div class="card" style="margin-top:14px"><h3>${t('recent')}</h3>
      <table><thead><tr><th>lang</th><th>${t('sourcetext')}</th><th>${t('translation')}</th></tr></thead><tbody>${histRows}</tbody></table></div>`;
@@ -212,9 +211,20 @@ async function doTrCancel(id){
   trFollow();
 }
 
+function glTableHTML(terms){
+  const termRows=terms.map(x=>`<tr><td class="mono muted">${esc(x.target_lang)}</td><td>${esc(x.term)}</td><td>${esc(x.translation)}</td></tr>`).join('');
+  return `<table id="gltable"><thead><tr><th>lang</th><th>${t('term')}</th><th>${t('translation')}</th></tr></thead><tbody>${termRows}</tbody></table>`;
+}
+// #321: adding a term swaps the table. A tab render threw away whatever was in
+// the source-text box above it, which is the one field on this tab somebody is
+// likely to be halfway through.
 async function doAddTerm(){
   const r=await api('/api/glossary',{method:'POST',body:{target_lang:val('gltgt'),term:val('glterm'),translation:val('gltr')}});
-  if(r.ok){ toast('added',true); renderTab(); } else toast(r.json.error||'error');
+  if(!r.ok) return toast(r.json.error||'error');
+  toast('added',true);
+  ['glterm','gltr'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  if(!await cardSwap('gltable', async()=>{ const g=await api('/api/glossary');
+      return g.ok ? glTableHTML(g.json.glossary||[]) : null; })) renderTab();
 }
 // Views are async, and renderTab() is fired from click handlers without being awaited — so two
 // renders can be in flight at once and the SLOWER one would win the innerHTML assignment, painting
