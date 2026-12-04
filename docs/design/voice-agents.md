@@ -1,6 +1,6 @@
 # Voice agents
 
-Status: **DESIGNED, NOT BUILT.** Decisions **VAG‑1…14** are in
+Status: **DESIGNED, NOT BUILT.** Decisions **VAG‑1…18** are in
 `docs/design/decisions.md`. Read this before building any of it.
 
 ## What is being asked for
@@ -89,6 +89,111 @@ talks to the platform through the same turn contract as any other client. The
 Racket server keeps doing turns, tools and the record, and never carries live
 audio. (VAG‑14)
 
+A client that runs speech itself needs none of these four: see placement B
+below, which gets voice-activated barge-in on the half-duplex contract.
+
+## Every approach is supported, and the deployer chooses
+
+Decided 3 Dec 2026 (VAG‑15). The platform does not pick an engine, a place for
+speech to run, or a way of hosting the client. It builds each seam once,
+engine-neutral, and ships the means to measure. What works best depends on the
+hardware, the languages and the latency a deployment can live with, and those
+are the deployer's facts.
+
+### Where speech runs: three placements
+
+| Placement | Speech to text | Text to speech | What the platform sees |
+|---|---|---|---|
+| **A. Server-side** | `transcribe-exchange` to any OpenAI-compatible endpoint | `speak-exchange`, the same | Audio in, audio out. Metered. The default for thin clients: a kiosk, a phone line, an embedded device. |
+| **B. In the client** (WASM / WebGPU, or the device's own speech APIs) | In the page or app | In the page or app | **Text turns only.** Audio never leaves the device. Nothing to meter for speech. |
+| **C. A browser tab as a pull worker** | A tab claims `speech.transcribe` jobs | A tab claims `speech.speak` jobs | An ordinary executor on the fleet view, whose hardware happens to be somebody's GPU behind a browser. |
+
+All three use the same turn contract. A turn arrives as audio (A, C) or as
+`{text}` (B); a reply's `audio` events are sent only when the session asked
+for them.
+
+### Placement B changes the plan for interruption
+
+Speech recognition, voice-activity detection and synthesis all run in a
+browser today on WebGPU with a WASM fallback (Whisper-class models through
+transformers.js, a small VAD model, Kokoro-class TTS). With those in the
+client:
+
+- the microphone stays open **locally**, with the browser's own echo
+  cancellation on the capture;
+- the client detects speech and POSTs the cancel itself.
+
+So **voice-activated barge-in works on the half-duplex contract, with no
+WebSocket and no media worker** (VAG‑16). The media worker of slice 3 is then
+needed only by clients that cannot run models: telephony, embedded devices,
+old hardware. It stops being on the critical path.
+
+What placement B costs, stated:
+
+- a model download on first use (tens to hundreds of megabytes, cached);
+- WebGPU is not on every browser and device, so the WASM path must work and
+  is slower;
+- the platform cannot verify a transcript the client produced. That is the
+  same trust as typed text: it is the user's own input either way;
+- whether a browser's echo cancellation removes the page's own playback well
+  enough, without a WebRTC connection, is **to be measured per browser**, not
+  assumed.
+
+### Placement C: a WASM / WebGPU worker on the pull wire
+
+The worker wire is plain HTTP with a bearer token — claim, heartbeat,
+complete, release — so a page can speak it. A browser worker is a page the
+platform serves (same origin, so no CORS) that loads a model, long-polls
+`POST /api/workers/claim` and posts results. It can serve any remote kind it
+has a model for: speech, and `infer.chat` through an in-browser LLM runtime.
+
+It is built, as the deployer's option, with its limits written down (VAG‑17):
+
+- **A worker receives job payloads.** A browser worker moves a team's content
+  onto whatever device opened the tab. The sensitivity policy (RED‑24) treats
+  a pull executor as hosted, which is the right reading here too.
+- **The worker token lives in a browser.** It is held in memory for the tab's
+  life, never in `localStorage`, so it cannot rotate itself (PULL‑15: a worker
+  that cannot persist a token must not rotate). The operator mints a
+  short-lived one per session.
+- **A background tab is throttled.** Heartbeats slow or stop and the lease
+  expires. The page must hold a wake lock and report `paused` when hidden;
+  PULL‑11 and PULL‑12 already give it the vocabulary.
+- **It is slower than native on the same machine.** On a Mac, a native server
+  behind placement A wins. Placement C is for capacity nobody has to install
+  anything to lend.
+
+A WASM runtime on the **server** side (wasmtime with a neural-network
+extension) is possible and declined: on any box where a native engine runs,
+it is the slower way to run the same model.
+
+### Engines: every candidate, behind one wire
+
+The seams speak OpenAI-compatible `/v1/audio/transcriptions` and
+`/v1/audio/speech` and nothing engine-specific, so every engine with those
+paths is supported by configuration. The platform ships:
+
+- `docs/ops/voice-engines.md`, a recipe per engine that has been run
+  (whisper.cpp, MLX Whisper, Kokoro, Piper to begin with), each marked with
+  the date and box it was verified on. An engine nobody ran is not listed;
+- `test/calibrate-voice.rkt`, the measuring harness, for the deployer to run
+  on their own hardware in their own languages. It reports word error rate,
+  processing speed, time to first audio, and the whole loop from end of
+  speech to first audible word;
+- per-profile engine selection, so one instance can run a fast engine for a
+  kiosk and an accurate one for dictation.
+
+The Mac prototype is where the recipes and the first reference numbers come
+from. Those numbers are published as one box's measurement, not as a
+recommendation.
+
+### Client hosting: both
+
+Same-origin clients (a plugin bundle, or a native app) need nothing new.
+Cross-origin web clients get a per-origin allowlist that permits
+`Authorization`, off unless an operator names an origin (VAG‑12). Both are
+built; neither is the default over the other.
+
 ## The turn contract
 
 One contract for every tier, so a client written against slice 1 keeps
@@ -119,73 +224,28 @@ canceled    {turn_id, stored_chars}
 audio can keep them in step, and a cancel's `played_chars` is counted in the
 same units the server stored.
 
-## The two open questions, and how to answer them
+## The two questions put to the owner
 
-### Question 2: which speech engines, and are recordings kept?
+Both were answered on 3 Dec 2026 with "support every approach".
 
-**The engines are a measurement, not a choice made on paper.** The Mac is the
-right place to make it: Apple Silicon's unified memory runs Whisper-class STT,
-a small TTS model and the chat model side by side, which is the configuration a
-customer will actually run.
-
-The bake-off:
-
-1. Stand up candidate servers behind **OpenAI-compatible endpoints only**, so
-   the platform's seams need no engine-specific code and a later swap is a
-   configuration change (EMB‑1's and VOICE‑1's rule):
-   - STT: whisper.cpp's server (Metal) and an MLX Whisper server, each with
-     `large-v3` and a turbo variant.
-   - TTS: Kokoro (through a server exposing `/v1/audio/speech`) and Piper.
-   Which of these expose the OpenAI paths unmodified, and on which flags, is
-   to be checked during the bake-off — not assumed from this list.
-2. Measure, per engine, in **English and Japanese** (#189's calibration showed
-   the two languages diverge, and this console ships `ja`):
-   - STT: word error rate on a fixed set of recordings, and seconds of audio
-     processed per second.
-   - TTS: time to the first byte of a sentence, and a listening check by a
-     person, recorded as pass/fail per sentence.
-   - The whole loop: from the end of speech to the first audible word of the
-     reply, with `qwen2.5:7b` as the chat model. This number decides whether
-     slice 1 feels like a conversation.
-3. Keep the harness as `test/calibrate-voice.rkt`, not a suite, as
-   `calibrate-retrieval.rkt` is. Record the results under VAG‑5 with the date
-   and the box.
-
-**Recordings** are a policy question, and the recommendation is: keep the
-transcript, drop the audio, by default (VAG‑2). The transcript is what the
-conversation record, search and the knowledge graph read; the audio is a
-biometric of whoever spoke. A team that needs the audio — a training set, a
-compliance requirement — turns it on per profile, and it is stored as an
-ordinary repository document so #86's retention rules and #83's sealing apply
-to it with no new mechanism.
-
-### Question 3: must clients on other websites be able to call the platform?
-
-**Answer it by who the first client team is.** Two shapes:
-
-- **A page the platform serves** (a Tier B plugin bundle). Same origin, so no
-  CORS, and the ticket path already exists. A team writes its client as a
-  bundle and gets the console's authentication for free. Native mobile apps
-  are also unaffected by CORS, which only browsers enforce.
-- **A web app on the team's own domain.** Needs CORS with `Authorization`
-  allowed, per origin, configured by an operator. A wildcard with credentials
-  is not allowed by browsers and would be wrong here anyway.
-
-The recommendation is **same origin first, cross-origin as a later slice**
-(VAG‑12): prototype on the Mac as a plugin bundle, and add the per-origin
-allowlist when a real team needs its own domain. The allowlist is a small,
-well-understood change; the turn contract is the part worth getting right
-first.
+- **Speech engines:** all of them, behind one wire, with a harness the
+  deployer runs (VAG‑5, above).
+- **Recordings:** still the owner's to confirm. The recommendation stands:
+  keep the transcript, drop the audio by default, and let a profile turn audio
+  retention on, stored as a repository document so #86's retention and #83's
+  sealing apply (VAG‑2). Under placement B there is no audio to keep.
+- **Clients on other websites:** both hostings are built (VAG‑12).
 
 ## Slices
 
 | Slice | Contents | Depends on |
 |---|---|---|
-| 0 | The bake-off on the Mac; VAG‑5's numbers | Nothing. Answers question 2. |
-| 1 | `speak-exchange` and `ai.speech.total`; agent profiles; the session resource and its SSE stream; turns from text or a whole recording; push-to-interrupt; session clocks; a reference client as a plugin bundle | Slice 0 for the defaults |
+| 0 | Engine recipes and `calibrate-voice.rkt`, run on the Mac; a browser spike for placement B measuring in-page STT, VAD, TTS and echo cancellation | Nothing |
+| 1 | `speak-exchange` and `ai.speech.total`; agent profiles with per-profile engines; the session resource and its SSE stream; turns from text or a whole recording; cancel with playback position; session clocks; a reference client as a plugin bundle with **both** placement A and placement B, the second with voice-activated barge-in | Slice 0 |
 | 2 | Incremental agent output end to end: the model call, the agent loop, and a streaming remote kind on the pull wire; sentence-sized TTS | Slice 1 |
-| 3 | The media worker: WebSocket or WebRTC, VAD, streaming STT, voice-activated barge-in on the same contract | Slice 2 |
-| — | Per-origin CORS | A team with its own domain |
+| 3 | Remote kinds `speech.transcribe` and `speech.speak`; the native worker serving them; the browser worker page (placement C) | Slice 1 |
+| 4 | Per-origin CORS for cross-origin web clients | Slice 1 |
+| 5 | The media worker for clients that cannot run models: WebSocket and WebRTC, VAD, streaming STT, on the same contract | Slice 2 |
 
 Slice 2 is the one most likely to be underestimated. It touches the agent
 loop's parsing (`parse-agent-response` reads a whole reply), the request log
