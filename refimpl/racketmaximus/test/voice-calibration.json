@@ -1,0 +1,21 @@
+{
+  "note": "Utterances for test/calibrate-voice.rkt. Each is spoken by the TTS engine under test (or read from --recordings), transcribed by the STT engine, and asked of the chat model. Keep the two languages parallel so their figures can be compared.",
+  "utterances": [
+    {"id": "levee",    "en": "The quarterly inspection of the north levee found two cracks near the gate.",
+                       "ja": "北の堤防の定期点検で、門の近くに二つの亀裂が見つかりました。"},
+    {"id": "schedule", "en": "When is the repair crew scheduled to arrive on site?",
+                       "ja": "修理の作業員はいつ現場に到着する予定ですか。"},
+    {"id": "budget",   "en": "How much of this month's budget have we already spent?",
+                       "ja": "今月の予算はすでにどのくらい使いましたか。"},
+    {"id": "note",     "en": "Please create a note that says the pump in building four needs a new filter.",
+                       "ja": "四号棟のポンプに新しいフィルターが必要だというメモを作成してください。"},
+    {"id": "weather",  "en": "If it rains tomorrow, should we postpone the concrete pour?",
+                       "ja": "明日雨が降ったら、コンクリートの打設を延期すべきですか。"},
+    {"id": "summary",  "en": "Give me a short summary of yesterday's safety meeting.",
+                       "ja": "昨日の安全会議の短い要約を教えてください。"},
+    {"id": "contact",  "en": "Who is responsible for approving overtime this week?",
+                       "ja": "今週の残業を承認する責任者は誰ですか。"},
+    {"id": "translate","en": "Translate the inspection report into Japanese and share it with the team.",
+                       "ja": "点検報告書を英語に翻訳して、チームと共有してください。"}
+  ]
+}

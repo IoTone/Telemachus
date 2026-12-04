@@ -187,6 +187,13 @@ The Mac prototype is where the recipes and the first reference numbers come
 from. Those numbers are published as one box's measurement, not as a
 recommendation.
 
+**First measurement, 5 Dec 2026** (Apple M5 Pro, whisper.cpp large-v3-turbo,
+Piper, `qwen2.5:7b-instruct`, all on loopback): from the end of speech to the
+first audible word took **1.1 s in English and 1.3 s in Japanese** on average,
+2.0 s at worst. That is with the chat model streaming and only its first
+sentence spoken, which is what slice 2 has to deliver through the agent and
+the pull wire. The table is in `docs/ops/voice-engines.md`.
+
 ### Client hosting: both
 
 Same-origin clients (a plugin bundle, or a native app) need nothing new.
@@ -240,7 +247,7 @@ Both were answered on 3 Dec 2026 with "support every approach".
 
 | Slice | Contents | Depends on |
 |---|---|---|
-| 0 | Engine recipes and `calibrate-voice.rkt`, run on the Mac; a browser spike for placement B measuring in-page STT, VAD, TTS and echo cancellation | Nothing |
+| 0 | Engine recipes and `calibrate-voice.rkt`, run on the Mac — **done 5 Dec 2026 for whisper.cpp and Piper** (`docs/ops/voice-engines.md`). Still to do: Kokoro and MLX Whisper recipes, and a browser spike for placement B measuring in-page STT, VAD, TTS and echo cancellation | Nothing |
 | 1 | `speak-exchange` and `ai.speech.total`; agent profiles with per-profile engines; the session resource and its SSE stream; turns from text or a whole recording; cancel with playback position; session clocks; a reference client as a plugin bundle with **both** placement A and placement B, the second with voice-activated barge-in | Slice 0 |
 | 2 | Incremental agent output end to end: the model call, the agent loop, and a streaming remote kind on the pull wire; sentence-sized TTS | Slice 1 |
 | 3 | Remote kinds `speech.transcribe` and `speech.speak`; the native worker serving them; the browser worker page (placement C) | Slice 1 |
