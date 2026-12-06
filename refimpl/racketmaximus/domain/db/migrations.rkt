@@ -2831,6 +2831,16 @@
     (lambda (conn)
       (exec* conn "ALTER TABLE notes ADD COLUMN is_template INTEGER NOT NULL DEFAULT 0"))))
 
+;; 0083 — anchor receipts carry a second, post-quantum signature (ANCHOR-11).
+;; Both columns are NULL on every existing receipt and on every receipt an
+;; instance with no TMACH_ANCHOR_PQ_KEY emits, so the upgrade changes nothing.
+;; TEXT, as `signature` and `public_key` are: hex, 9,254 and 5,184 characters.
+(define m-0083-anchor-pq
+  (migration "0083-anchor-pq"
+    (lambda (conn)
+      (exec* conn "ALTER TABLE anchor_receipts ADD COLUMN pq_signature TEXT")
+      (exec* conn "ALTER TABLE anchor_receipts ADD COLUMN pq_public_key TEXT"))))
+
 (define all-migrations (list m-0001-core m-0002-notes m-0003-quota m-0004-tools m-0005-translate m-0006-saas m-0007-features m-0008-documents m-0009-jobs m-0010-prospects m-0011-prospect-signals m-0012-prospect-company m-0013-prospect-attributes m-0014-onboarding-experiences m-0015-onboarding-assets m-0016-orgs
                              m-0017-workflows m-0018-user-locale m-0019-repo m-0020-s3 m-0021-repo-text m-0022-fold-documents
                              m-0023-instance-settings m-0024-l10n m-0025-sharing m-0026-doc-triggers m-0027-kg m-0028-executors m-0029-org-domain m-0030-recovery-codes m-0031-claim-token m-0032-session-policy m-0033-audit-seq m-0034-reviews m-0035-quota-bigint m-0036-object-metadata m-0037-review-chain m-0038-job-runtime m-0039-upload-age
@@ -2845,4 +2855,4 @@
                              m-0074-note-links m-0075-job-progress m-0076-plugin-seals
                              m-0077-email-contacts m-0078-email-external
                              m-0079-inbound-mailbox m-0080-dkim m-0081-inbound-messages
-                             m-0082-note-template))
+                             m-0082-note-template m-0083-anchor-pq))

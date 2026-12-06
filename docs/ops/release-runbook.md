@@ -144,6 +144,51 @@ is also why `flake.nix` passes `self.rev or "dev"` rather than `dirtyRev`.
    bash scripts/container-smoke.sh                       # 24 assertions
    ```
 
+## Signing a release (ML-DSA-87)
+
+NSA PP‑26‑4956 asks for software to be signed with CNSA 2.0 algorithms. A tag
+signed with GPG or SSH would be classical, so a release carries a separate
+ML-DSA-87 (FIPS 204) signature over a `SHA512SUMS` file, checkable with nothing
+but `openssl` 3.5 or later. The scripts are `scripts/release/`.
+
+**Once, by the release owner** (the private key never enters the repository):
+
+```sh
+openssl genpkey -algorithm ML-DSA-87 -out ~/secure/tmach-release-mldsa87.pem
+chmod 600 ~/secure/tmach-release-mldsa87.pem
+mkdir -p keys
+openssl pkey -in ~/secure/tmach-release-mldsa87.pem -pubout -out keys/release-mldsa87.pub.pem
+git add keys/release-mldsa87.pub.pem    # commit it on a branch, through a PR
+```
+
+Publish the public key's SHA-256 somewhere other than this repository too (the
+project site, an announcement), so a downstream can check the key they hold
+came from you.
+
+**Each release**, after the tag exists:
+
+```sh
+nix shell nixpkgs#openssl nixpkgs#git --command \
+  bash scripts/release/sign.sh v0.18.0 ~/secure/tmach-release-mldsa87.pem dist/v0.18.0
+```
+
+`dist/v0.18.0/` then holds the `git archive` tarball, `SHA512SUMS` and
+`SHA512SUMS.mldsa87.sig`. Pass extra files after the directory (an image
+tarball, say) to have them listed and signed too. `sign.sh` refuses a
+lightweight tag, a key that is not ML-DSA-87, a key whose public half is not
+`keys/release-mldsa87.pub.pem`, and a non-empty output directory. Attach the
+three files to the GitHub release by hand.
+
+**A downstream checks it** with:
+
+```sh
+bash scripts/release/verify.sh dist/v0.18.0 keys/release-mldsa87.pub.pem
+```
+
+which exits 0 only when the signature verifies and every listed file matches.
+`scripts/release/smoke.sh` signs and verifies a real tag with a throwaway key,
+and checks the five refusals.
+
 ## What a release does NOT do
 
 - **It does not migrate anything by itself.** Migrations are applied at startup
