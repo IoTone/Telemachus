@@ -41,7 +41,9 @@
          "../domain/kg/kg-tools.rkt"
          "../domain/kg/sources.rkt"
          "../domain/agent/registry.rkt"
-         "../domain/sched/scheduler.rkt")
+         "../domain/sched/scheduler.rkt"
+         ;; the model seam the tool reads, so the answer can be driven without a live model
+         (only-in "../domain/repo/doc-tools.rkt" current-doc-chat))
 
 (define BLOB-ROOT (make-temporary-file "telemachus-kg-src-blobs-~a" 'directory))
 (current-blob-root BLOB-ROOT)
@@ -289,6 +291,47 @@
                  (check-regexp-match #rx"skipped" answer)
                  (check-equal? (query-value conn "SELECT version_id FROM kg_extractions WHERE object_id = ?" id) "v1")
                  (check-equal? (kg-list-unextracted conn alice) '() "not listed again for this version"))))
+
+;; ---- 6b. the answer reports the window -----------------------------------------------------
+;;
+;; The integrator's guide promises that "the answer reports `windows` and `text_truncated`, so the
+;; screen can say what was read and what was not", and the answer is the TOOL's — what a workflow
+;; step binds and what a caller reads back. `extract-document`'s own return was already pinned
+;; ("the window bound is reported rather than hidden"); this pins the shape a caller actually gets,
+;; which is the half a rename or a projection would break silently.
+;;
+;; The window comes from the SOURCE rather than the default, because the default follows the
+;; model's context and the text's script — a test that leaned on it would pass or fail with an
+;; operator's `TMACH_MODEL_CONTEXT` instead of with the code.
+(test-case "the extraction answer reports the window and whether the text was cut"
+  (define conn (fresh))
+  (define-values (uid tid) (bootstrap! conn #:username "alice"))
+  (define alice (user-principal conn uid tid))
+  (define id (kg-source-id "rcnt" "d1"))
+  (define (reply text #:system [s #f])
+    (values (jsexpr->string (hasheq 'entities (list (hasheq 'type "organization" 'name "Acme Robotics"
+                                                           'description "" 'snippet "Acme Robotics"))
+                                   'relations '()))
+            1))
+  (define (answer-for text)
+    (with-source "rcnt"
+                 (hasheq 'list (lambda (c p team limit) '("d1"))
+                         'see (lambda (c p team id) (hasheq 'key "src:d1"))
+                         'version (lambda (c p team id) "v1")
+                         'text (lambda (c p team id) text)
+                         'window (lambda (c p team id) 1000))
+                 (lambda ()
+                   (parameterize ([current-doc-chat reply])
+                     ((tool-handler (tool-by-name "kg_extract")) conn alice (hasheq 'object id))))))
+  ;; a text inside one window is read in one, and nothing was cut
+  (define short (answer-for "Acme Robotics hired Ada Lovelace."))
+  (check-equal? (hash-ref short 'windows) 1)
+  (check-false (hash-ref short 'text_truncated) "a document read whole is not reported as cut")
+  ;; a text past the per-document bound says so, rather than under-reading silently
+  (define long (answer-for (apply string-append
+                                  (make-list 6000 "Acme Robotics hired Ada Lovelace.\n"))))
+  (check-equal? (hash-ref long 'windows) 24 "the per-document bound, reported")
+  (check-true (hash-ref long 'text_truncated) "and the answer says the rest was not read"))
 
 ;; ---- 7. kg-entities-on -------------------------------------------------------------------
 (test-case "kg-entities-on says extracted false when the version moved and true when it matches"
