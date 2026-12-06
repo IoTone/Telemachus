@@ -500,7 +500,10 @@ function setTok(tk){ S.token=tk; localStorage.setItem('tmx_token',tk); }
 async function logout(){
   const tok = S.token;
   if (tok) { try { await api('/api/logout', {method:'POST'}); } catch (e) {} }
-  S.token=null; localStorage.removeItem('tmx_token'); S.me=null; S.forceLogin=false; render();
+  S.token=null; localStorage.removeItem('tmx_token'); S.me=null; S.forceLogin=false;
+  // The sign-in screen is where a sign-out lands, so it says which it was: a deliberate
+  // sign-out and a session that ended are different things to the person reading it.
+  S.authNote='signedout'; render();
 }
 const val = id => document.getElementById(id).value.trim();
 

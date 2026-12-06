@@ -27,6 +27,7 @@
          (all-from-out "errors.rkt"))
 
 (require racket/string
+         racket/hash
          racket/file
          racket/system
          racket/port
@@ -222,6 +223,9 @@
                  #:loopback? (loopback-trust-on? (tmach-env "LOOPBACK_TRUST"))))
 
 (define (current-principal req)
+  ;; Reset per request: a parameter is per thread and a pooled thread serves many
+  ;; requests, so a stale reason would be reported for a request that never had a bearer.
+  (current-auth-failure #f)
   (define auth (req-header req #"authorization"))
   (cond
     [(and auth (string-prefix? auth "Bearer ")) (resolve-token db-conn (substring auth 7))]
@@ -240,12 +244,20 @@
 ;; ---- responses --------------------------------------------------------------
 (define (err msg code) (json-response (hasheq 'error msg) #:code code))
 
+;; The same refusal with the facts a client can act on beside the sentence: a 403 names
+;; the permission it wanted, a 401 names why the bearer did not resolve. The sentence is
+;; for the person and never carries an identifier; these fields are for the code.
+(define (err* msg code fields)
+  (json-response (hash-union (hasheq 'error msg) fields) #:code code))
+
 ;; #123's error rule, the request id and `req-header` live in server/errors.rkt
 ;; — a module with NO DATABASE in it, so a unit test can require them. Putting
 ;; them here was wrong for a reason worth keeping: requiring THIS module
 ;; instantiates the pool, and CI's SQLite leg sets DATABASE_URL to the empty
 ;; string, so the test failed there and nowhere else.
-(define (unauthorized) (err (msg-unauthorized) 401))
+(define (unauthorized)
+  (define why (current-auth-failure))
+  (err* (msg-unauthorized) 401 (if why (hasheq 'code (symbol->string why)) (hasheq))))
 
 ;; CORS for the public beta API: a Tier-C template renders in a SANDBOXED, opaque-
 ;; origin iframe, so its fetches to these already-public endpoints are cross-origin.

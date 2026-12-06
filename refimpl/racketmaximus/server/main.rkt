@@ -659,7 +659,8 @@
                  [current-request-id rid])
     (with-security-headers
      (with-handlers ([exn:fail:forbidden?
-                      (lambda (e) (err (msg-forbidden (exn:fail:forbidden-permission e)) 403))]
+                      (lambda (e) (err* (msg-forbidden) 403
+                                        (hasheq 'permission (exn:fail:forbidden-permission e))))]
                      ;; a refused workflow spec is the caller's mistake — and the
                      ;; detail is the whole point of rejecting rather than ignoring
                      [exn:fail:spec? (lambda (e) (err (exn-message e) 400))]

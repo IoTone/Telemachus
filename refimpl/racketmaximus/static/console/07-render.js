@@ -1,7 +1,12 @@
 // ---------- render ----------
 async function refreshMe(){ if(!S.token){S.me=null;S.sessionPolicy=null;return;} const r=await api('/api/whoami');
-  if(r.ok){ S.me=r.json; S.sessionPolicy=r.json.session_policy||null; }
-  else { S.token=null; localStorage.removeItem('tmx_token'); S.me=null; S.sessionPolicy=null; } }
+  if(r.ok){ S.me=r.json; S.sessionPolicy=r.json.session_policy||null; S.authNote=null; }
+  else {
+    // The server says WHY the bearer did not resolve (`code`: expired, revoked, …), so
+    // the sign-in screen can say it rather than appearing with no explanation. A 401
+    // with no code is a request that carried no bearer, which needs no line.
+    if(r.status===401 && r.json && r.json.code) S.authNote='sessionended';
+    S.token=null; localStorage.removeItem('tmx_token'); S.me=null; S.sessionPolicy=null; } }
 
 // ---------- inactivity (issue #38, OWASP) ----------
 // The SERVER enforces the timeout in resolve-token; this is the courtesy half
@@ -18,8 +23,12 @@ function idleBar(show, msg){
 async function idleStay(){ idleBar(false); await api('/api/whoami'); }
 function idleSignOut(){
   idleBar(false);
+  // Revoke the row as well as the browser's copy: the server has already refused this
+  // token on its idle clock, so the request is a bookkeeping one, and `list-tokens` then
+  // shows the session as ended rather than leaving it to be swept.
+  if(S.token){ try{ api('/api/logout', {method:'POST'}); }catch(e){} }
   S.token=null; localStorage.removeItem('tmx_token'); S.me=null; S.sessionPolicy=null;
-  S.forceLogin=true; toast(tRaw('idleout')); render();
+  S.forceLogin=true; S.authNote='idleout'; toast(tRaw('idleout')); render();
 }
 function idleTick(){
   const pol=S.sessionPolicy;

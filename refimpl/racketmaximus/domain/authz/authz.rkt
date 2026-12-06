@@ -57,6 +57,8 @@
          login-delay-for login-lock-after
          ;; issue #38: callers name the kind of credential they are minting
          (all-from-out "session-policy.rkt")
+         ;; why a bearer did not resolve, so a 401 can say which it was
+         current-auth-failure
          hash-token legacy-hash-token token-pepper-is-default?
          grant! revoke!
          audit! audit-list
@@ -1048,16 +1050,26 @@
   (query-exec conn "DELETE FROM login_throttle WHERE username = ?" username))
 
 ;; bearer token -> principal (capped by scopes), or #f if unknown/inactive.
+;; WHY A BEARER DID NOT RESOLVE. `resolve-token` answers #f for five different
+;; things — no such token, a token that does not match, a revoked one, an expired one,
+;; and a session past its idle or absolute clock — and every one of them became the same
+;; bare 401. A client could not tell "sign in" from "your session ended", so it guessed,
+;; and the guess was shown to a person. This is a parameter rather than a second return
+;; value because `resolve-token` is called by tests and plugins that want the principal
+;; and nothing else; a parameter is invisible to them.
+(define current-auth-failure (make-parameter #f))
+
 (define (resolve-token conn bearer)
   (define row (token-row conn bearer))
+  (current-auth-failure #f)
   (cond
-    [(not row) #f]
+    [(not row) (current-auth-failure 'no_session) #f]
     ;; the database matched by equality; recheck in constant time so nothing in
     ;; THIS process compares a secret byte by byte with an early exit
-    [(not (constant-time=? (vector-ref row 5) (hash-token bearer))) #f]
-    [(not (equal? (vector-ref row 3) "active")) #f]
+    [(not (constant-time=? (vector-ref row 5) (hash-token bearer))) (current-auth-failure 'bad_token) #f]
+    [(not (equal? (vector-ref row 3) "active")) (current-auth-failure 'revoked) #f]
     ;; issue #13: enforced here, at the one place a bearer becomes a principal
-    [(token-expired? (vector-ref row 4)) #f]
+    [(token-expired? (vector-ref row 4)) (current-auth-failure 'expired) #f]
     [else
      (define user-id (vector-ref row 0))
      (define team-id (vector-ref row 1))
@@ -1083,6 +1095,7 @@
         (query-exec conn "UPDATE api_tokens SET status = ? WHERE token_hash = ?"
                     (if (eq? reason 'idle) "expired-idle" "expired-absolute")
                     (vector-ref row 5))
+        (current-auth-failure 'expired)
         #f]
        [else
         (query-exec conn

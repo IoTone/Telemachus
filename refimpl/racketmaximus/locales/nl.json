@@ -341,8 +341,8 @@
       "hash": "c8d1650c41717eab582e6d326f7036c1060d88b5"
     },
     "authz.forbidden": {
-      "text": "Verboden: {perm}",
-      "hash": "55300596a09f48634bde05b8d4d93ff0dcbf9b1b"
+      "text": "Je kunt dit niet doen. Vraag een teambeheerder.",
+      "hash": "ff6f7384e11183df0d1515679cffb8627d9ee29e"
     },
     "ui.sharedwith": {
       "text": "Gedeeld met",
