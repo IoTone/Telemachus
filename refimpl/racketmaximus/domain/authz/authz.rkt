@@ -43,7 +43,7 @@
          create-user! create-team! add-member!
          create-org! team-org user-org set-user-org-role!
          seed-builtin-roles! bootstrap!
-         user-permissions
+         user-permissions principal-permissions
          can? require-perm
          ;; the visibility vocabulary, and its one refusal — the writers and the
          ;; reachability rule above read the same set
@@ -552,6 +552,34 @@
     [else
      (define rid (query-maybe-value conn "SELECT id FROM roles WHERE key = ? AND team_id IS NULL" rk))
      (if rid (query-list conn "SELECT permission FROM role_permissions WHERE role_id = ?" rid) '())]))
+
+;; THE PERMISSIONS A PRINCIPAL EFFECTIVELY HOLDS, as a list, for a surface that has to decide what
+;; to SHOW. `can?` stays the authority: this enumerates the GRANTS, and two of the things `can?`
+;; admits are not grants at all — a resource owner and a per-resource share — so a caller must
+;; never read an absence here as a refusal.
+;;
+;; What it must not do is UNDER-report, and it did, twice. The org role was left out, so an
+;; org_owner was shown their team role alone and every company-plane control looked unavailable to
+;; the one role that runs the company. And token scopes were ignored, so a token issued with
+;; `files:read` was shown everything its issuer could do — a screen offering work the token will be
+;; refused, which is the failure `canPerm`'s own comment says it exists to avoid.
+;;
+;; The scope cap is `can?`'s rule asked the other way round: there, a REQUIRED permission must be
+;; covered by some scope; here, a HELD permission is kept only when some scope covers it. One
+;; predicate, so the two cannot disagree about what a scope means.
+(define (principal-permissions conn p)
+  (cond
+    [(principal-is-operator p) '("*:*")]
+    [else
+     (define granted (remove-duplicates
+                      (append (user-permissions conn (principal-user-id p) (principal-team-id p))
+                              (user-org-permissions conn p))))
+     (define scopes (principal-token-scopes p))
+     (cond
+       [(not scopes) granted]
+       [else (for/list ([g (in-list granted)]
+                        #:when (for/or ([s (in-list scopes)]) (perm-matches? s g)))
+               g)])]))
 
 ;; The org this check happens in: the resource's team's org, else the principal's
 ;; acting team's org, else their home org.

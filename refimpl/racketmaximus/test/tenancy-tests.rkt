@@ -413,3 +413,33 @@
   ;; and one company's list never names the other's people
   (define other (map (lambda (r) (hash-ref r 'username)) (org-members conn (hash-ref globex 'org))))
   (check-false (member (hash-ref after 'username) other)))
+
+;; #113's shape, on the surface that decides what to SHOW. `GET /api/whoami` publishes this list and
+;; the console's `canPerm` reads it to hide a control, so a list that is too SHORT offers work the
+;; caller will be refused and a list that is too LONG hides work they could do. It was wrong in
+;; both directions: the org role was left out, so an org owner was shown their team role alone and
+;; every company-plane control looked unavailable to the one role that runs the company; and token
+;; scopes were ignored, so a token issued with `files:read` was shown everything its issuer could do.
+(test-case "the permissions a screen is shown are the ones the caller holds"
+  (define-values (conn root-p acme _globex) (instance))
+  (define (has? ps x) (and (member x ps) #t))
+  ;; an operator holds everything, in the one spelling `can?` understands
+  (check-equal? (principal-permissions conn root-p) '("*:*"))
+  ;; an org owner: the company role is IN the list, not only the team role beside it
+  (define owner-ps (principal-permissions conn (hash-ref acme 'owner-p)))
+  (check-true (has? owner-ps "org:*") "the org role is reported")
+  (check-true (has? owner-ps "members:manage") "and so is the team role")
+  ;; a plain team member: their own role, and nothing from the company tier
+  (define dev-ps (principal-permissions conn (hash-ref acme 'dev-p)))
+  (check-true (has? dev-ps "files:read"))
+  (check-true (has? dev-ps "notes:write"))
+  (check-false (has? dev-ps "org:*") "a team role does not reach the company tier")
+  (check-false (has? dev-ps "org:read"))
+  ;; a token caps its issuer, and the list is what the token can actually do
+  (define scoped (struct-copy principal (hash-ref acme 'dev-p) [token-scopes (list "files:read")]))
+  (check-equal? (principal-permissions conn scoped) '("files:read")
+                "a token scoped to one permission is shown one permission")
+  ;; a wildcard scope caps nothing, which is the same rule from the other side
+  (define wide (struct-copy principal (hash-ref acme 'dev-p) [token-scopes (list "*:*")]))
+  (check-equal? (sort (principal-permissions conn wide) string<?) (sort dev-ps string<?))
+  (close-db! conn))

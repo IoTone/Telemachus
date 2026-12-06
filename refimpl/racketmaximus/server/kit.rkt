@@ -231,9 +231,11 @@
      (define team (req-header req #"x-telemachus-team"))
      (and u team (principal-for db-conn u team))]))
 
-(define (perms-of p)
-  (if (principal-is-operator p) '("*:*")
-      (user-permissions db-conn (principal-user-id p) (principal-team-id p))))
+;; The rule lives in authz.rkt beside `can?`, because it is the same rule asked the other way
+;; round: the team role UNION the org role, capped by the token's scopes. Spelling it here left
+;; the org role out and ignored scopes, so an org owner was shown their team role alone and a
+;; scoped token was shown everything its issuer could do.
+(define (perms-of p) (principal-permissions db-conn p))
 
 ;; ---- responses --------------------------------------------------------------
 (define (err msg code) (json-response (hasheq 'error msg) #:code code))
