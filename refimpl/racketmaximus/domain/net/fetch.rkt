@@ -2,7 +2,8 @@
 
 ;; #128 job 2: operator-facing variables are read through ONE accessor,
 ;; which tries TMACH_<name> and falls back to TELEMACHUS_<name>.
-(require (only-in "../../config.rkt" tmach-env))
+(require (only-in "../../config.rkt" tmach-env)
+         (only-in "tls.rkt" tls-connect))
 
 ;; domain/net/fetch.rkt — the ONE outbound HTTP request (#142).
 ;;
@@ -199,7 +200,9 @@
     ;; peer would refuse healthy traffic. RSCH-3's recorded mechanism ("resolve
     ;; once and pin the connection") is wrong on both counts; the property it
     ;; wanted is enforced in step 3 below instead.
-    (if ssl? (ssl-connect host port 'auto) (tcp-connect host port)))
+    ;; VERIFIED: chain and name (domain/net/tls.rkt). `'auto` here accepted
+    ;; any certificate at all.
+    (if ssl? (tls-connect host port) (tcp-connect host port)))
   (define (bail! e) (close-ports in out) (raise e))
   (with-handlers ([(lambda (_) #t) bail!])
     ;; STEP 3: the address we are ACTUALLY talking to, vetted before a single

@@ -3,6 +3,7 @@
 ;; #128 job 2: operator-facing variables are read through ONE accessor,
 ;; which tries TMACH_<name> and falls back to TELEMACHUS_<name>.
 (require (only-in "../../config.rkt" tmach-env))
+(require (only-in sha2-kit sha256-verifying-port))
 
 ;; s3blobs — the object-storage backing store for the document repository (#82).
 ;;
@@ -118,7 +119,13 @@
 
 (define (s3-get ns digest)
   (define cfg (s3-blob-config))
-  (s3-get-stream cfg (s3-blob-key cfg ns digest)))
+  (define in (s3-get-stream cfg (s3-blob-key cfg ns digest)))
+  ;; The name IS the content, so the bytes are checked against it on the way
+  ;; out. TLS keeps an attacker on the path from substituting them; this keeps
+  ;; a bucket somebody else can write to from doing so. Only here, not in
+  ;; blobs.rkt: the S3 listener seeks inside a LOCAL blob's port to serve a
+  ;; Range, and a hashing port cannot seek.
+  (and in (sha256-verifying-port in digest #:name 's3blobs)))
 
 (define (s3-delete! ns digest)
   (define cfg (s3-blob-config))

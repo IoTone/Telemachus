@@ -6849,3 +6849,22 @@ later, and it is valid for thirty minutes.
 | **TICKET‑1** | Where the ticket may travel | **The cookie, after ONE 302** · vs the URL for the page's lifetime · vs a `Referrer-Policy` header instead | A header would stop the Referer leak and nothing else: history and a shared link still carry a live credential. The 302 removes it from all three at once, and the cookie it sets is already `HttpOnly; SameSite=Strict` and scoped to that one plugin's bundle path. |
 | **TICKET‑2** | What the 302 covers | **The ENTRY document only** (`/bundle/` or `/bundle/index.html`) · vs every request carrying `?ticket=` | A script, a rehearsal probe or any other client with no cookie jar fetches a sub-resource with `?ticket=` and must keep working; that is the contract the route has always had and the readiness rehearsal depends on it. Only a browser navigation is a document, so only that is redirected. |
 | **TICKET‑3** | When it does not redirect | **An invalid ticket keeps its refusal (401), and a cookie-only request is served as it was** | A redirect for a bad ticket would answer 302 and then 401 with nothing to say why. The page's own 401 is the honest answer, and `a ticket for one plugin is not another's` stays a 401. |
+
+## TLS — outbound HTTPS verifies the server (built 6 Dec 2026)
+
+Every outbound HTTPS path opened its connection with `ssl-connect … 'auto` or `http-conn-open #:ssl? #t`. In
+Racket's binding both build a client context with verification off. Tested against a local server presenting a
+self-signed certificate for another name: both completed the handshake, and only a verifying context refused it.
+Model API keys, worker tokens, feed credentials, webhook deliveries and every document sent to an S3 blob store
+crossed those connections. `domain/net/tls.rkt` is the fix.
+
+| # | Decision | Recommendation · alternatives | Why it matters |
+|---|---|---|---|
+| **TLS‑1** | What is verified | **The chain and the host name, on every outbound HTTPS connection except SMTP** · vs the chain alone | MAIL‑30's reasoning: a chain-only check accepts any certificate a public CA issued for any host. |
+| **TLS‑2** | Whether it can be turned off | **No switch** · vs a global opt-out | A private CA is the case an opt-out would be for, and `TMACH_TLS_CA_BUNDLE` answers it while keeping public endpoints verified. A global switch would undo every connection at once. |
+| **TLS‑3** | Where a private CA comes from | **`TMACH_TLS_CA_BUNDLE`, in addition to the host's defaults; `SSL_CERT_FILE` as a fallback; a named missing file is a refusal** | MAIL‑29's rule. Falling back to the defaults would verify against a different store than the operator configured. |
+| **TLS‑4** | One builder | **`tls-client-context`, cached per (bundle, floor), used by all five call sites; a source scan fails on any new unverified connection** | Five copies would drift, and the copy that stopped verifying would keep working. |
+| **TLS‑5** | A certificate refusal | **Named, with the remedy, and not retried** | openssl's text is the same for an untrusted issuer and a wrong name; a retry of a certificate failure fails the same way and spends the retry budget. |
+| **TLS‑6** | The version floor | **`TMACH_TLS_MIN_VERSION`, `1.2` by default, `1.3` on request; any other value refused** | NSA PP‑26‑4956 asks for TLS 1.3 where possible. The default stays 1.2 because an upgrade must not cut off an endpoint that works today. |
+| **TLS‑7** | Bytes read from a remote blob store | **Hashed as they stream and compared with the digest at the end (`sha256-verifying-port`, s3blobs only)** · vs trusting the bucket | The name is the content. A local store is exempt because the S3 listener seeks inside its port to serve a Range. |
+| **TLS‑8** | SMTP | **Unchanged** (MAIL‑26…31) | Its verification is a recorded operator switch defaulting off, for self-signed internal relays. |

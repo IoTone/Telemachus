@@ -2,7 +2,8 @@
 
 ;; #128 job 2: operator-facing variables are read through ONE accessor,
 ;; which tries TMACH_<name> and falls back to TELEMACHUS_<name>.
-(require (only-in "../config.rkt" tmach-env))
+(require (only-in "../config.rkt" tmach-env)
+         (only-in "../domain/net/tls.rkt" tls-client-context))
 
 ;; cli/telemachus-worker.rkt — the reference pull worker (slice 66, PULL-7).
 ;;
@@ -158,7 +159,7 @@
                          ch
                          (with-handlers ([(lambda (_) #t) (lambda (_) (cons 0 ""))])
                            (define-values (host port ssl? prefix) (url-bits url))
-                           (define hc (http-conn-open host #:ssl? ssl? #:port port))
+                           (define hc (http-conn-open host #:ssl? (and ssl? (tls-client-context)) #:port port))
                            (dynamic-wind
                              void
                              (lambda ()
@@ -274,7 +275,7 @@
                      (lambda (e) (unavailable! "laya could not be reached: ~a" (exn-message e)))])
       (http-sendrecv host path
                      #:port port
-                     #:ssl? ssl?
+                     #:ssl? (and ssl? (tls-client-context))
                      #:method #"POST"
                      #:data (string->bytes/utf-8 rq)
                      #:headers '("Content-Type: application/json"))))
