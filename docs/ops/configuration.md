@@ -60,7 +60,7 @@ Two consequences worth knowing:
 | `PORT` | `8835` | The HTTP port. The common convention, read when `TMACH_PORT` is unset. |
 | `TMACH_PORT` | — | The HTTP port; wins over `PORT`. |
 | `TMACH_BIND` | `127.0.0.1` | Listen address. **A container must set `0.0.0.0`** or it is unreachable from outside itself; the shipped image does. A non-loopback bind with no TLS is a startup warning (see *Startup checks*). |
-| `TMACH_TLS` | off | Boolean. Terminate TLS in this process, and send HSTS. With no cert configured a self-signed one is generated into the data dir. |
+| `TMACH_TLS` | off | Boolean. Terminate TLS in this process, and send HSTS. With no cert configured a self-signed one is generated into the data dir. The protocol version and key-exchange groups are OpenSSL's defaults, which include the hybrid post-quantum `X25519MLKEM768` in OpenSSL 3.5 and later; to require TLS 1.3 or choose the groups, as NSA PP‑26‑4956 advises, terminate TLS in a reverse proxy instead (SEC‑16). |
 | `TMACH_TLS_CERT` | `<data dir>/cert.pem` | PEM certificate path. |
 | `TMACH_TLS_KEY` | `<data dir>/key.pem` | PEM private key path. |
 | `TMACH_PUBLIC_URL` | derived from bind/port | The URL this instance is reached at, for links it generates. Set it behind a proxy, where the bind address is not what anyone types. |
@@ -88,7 +88,7 @@ Two consequences worth knowing:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `TMACH_SECRET_KEY` | — | Seals the stored credentials that cannot be hashed (the mail relay password, S3 and executor keys, webhook and feed secrets, TOTP seeds, redaction maps) with AES-256-GCM. 64 hex characters is the key itself; anything else is a passphrase, stretched with PBKDF2. **Unset means plaintext at rest** — the server accepts and stores those credentials unencrypted without complaint — which is supported and reported at boot and on `GET /api/admin/status`; set it before entering a live credential — see `docs/ops/secrets-at-rest-runbook.md`. Not the same variable as `TMACH_SECRET`. |
+| `TMACH_SECRET_KEY` | — | Seals the stored credentials that cannot be hashed (the mail relay password, S3 and executor keys, webhook and feed secrets, TOTP seeds, redaction maps) with AES-256-GCM. 64 hex characters is the key itself; anything else is a passphrase, stretched with PBKDF2-HMAC-SHA512 (values sealed under the SHA-1 derivation used before Dec 2026 still open; `telemachus-secrets rewrap` moves them to the new key). **Unset means plaintext at rest** — the server accepts and stores those credentials unencrypted without complaint — which is supported and reported at boot and on `GET /api/admin/status`; set it before entering a live credential — see `docs/ops/secrets-at-rest-runbook.md`. Not the same variable as `TMACH_SECRET`. |
 | `TMACH_SECRET_KEY_OLD` | — | A previous key, read but never written, for `telemachus-secrets rewrap`. |
 | `TMACH_SECRET` | unset | The general-purpose secret: the fallback pepper for API-token hashes, and the key the sign-up funnel's challenge is signed with. Unset, the pepper falls back to a development value that is in the public source (warned about at boot), and the funnel signs with a key made at startup — sound on one process, so **set it when running more than one replica**. **Rotating it signs everyone out**, which is why it is deliberately not the key that seals secrets at rest. |
 | `TMACH_TOKEN_PEPPER` | `TMACH_SECRET`, else a dev default | Peppers the HMAC-SHA-256 token hashes specifically. |

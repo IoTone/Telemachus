@@ -10337,6 +10337,25 @@ raco test test/agent-tests.rkt   # 8 cases; three positive controls, all biting
   there are plain English in both locales, so the column needed no `doc.*` string
   and the localization gate was unaffected — only `render` + `render --locale ja`.
 
+## Crypto hygiene from the Dec 2026 audit (SEC‑14…16)
+
+```sh
+raco test test/crypto-hygiene-tests.rkt test/secretbox-tests.rkt test/antispam-tests.rkt
+```
+
+- **A `TMACH_SECRET_KEY` passphrase is PBKDF2-HMAC-SHA512 now, and the SHA-1
+  derivation stays as a READ key** (`parse-legacy-secret-key`, `reading-keys`
+  in `secretbox.rkt`). The two give different keys from one passphrase, so
+  dropping the old one would lock every passphrase instance out of its sealed
+  data. Writes use only the new key; `telemachus-secrets rewrap` moves old
+  rows. A hex key has no legacy derivation. The test seals a value the OLD way,
+  by hand, and requires it to open.
+- **The oracle for the new derivation is `openssl kdf … PBKDF2`.**
+- **The beta challenge MAC is HMAC-SHA256 with `constant-time=?`**, which takes
+  STRINGS, not bytes.
+- **Inbound TLS 1.3 and group choice belong in a reverse proxy**: `serve/servlet`
+  does not expose the protocol version.
+
 ## Pull-model executors (slice 66)
 
 Inference hosts that claim work instead of being called. Design:

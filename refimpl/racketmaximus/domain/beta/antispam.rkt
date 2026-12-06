@@ -15,7 +15,8 @@
 ;; Every function takes an explicit `now` (seconds) so it's testable without a clock.
 
 (require racket/string
-         file/sha1
+         (only-in sha2-kit hmac-sha256 bytes->hex-lower)
+         (only-in "../authz/crypto.rkt" constant-time=?)
          "../db/id.rkt")     ; random-token
 
 (provide make-limiter limiter-allow?
@@ -35,9 +36,17 @@
     [else (set-box! lim (hash-set h key (cons now recent))) #t]))
 
 ;; ---- signed, aged, single-use challenge -------------------------------------
-;; token = "nonce.issued.mac"  ; mac = sha1(secret ":" nonce ":" issued)  (keyed digest)
+;; token = "nonce.issued.mac"  ; mac = HMAC-SHA256(secret, nonce ":" issued)
+;;
+;; An HMAC, not a hash with the secret in front (SEC-15). `sha1(secret || msg)`
+;; is the construction length extension is about; here the padding bytes could
+;; not be smuggled through a UTF-8 token, so it was not forgeable in practice,
+;; but it was the wrong primitive, and its comparison was not constant-time.
+;; Changing it invalidates challenges in flight once; they live 30 minutes.
 (define (mac secret nonce issued)
-  (sha1 (open-input-string (string-append secret ":" nonce ":" (number->string issued)))))
+  (bytes->hex-lower
+   (hmac-sha256 (string->bytes/utf-8 secret)
+                (string->bytes/utf-8 (string-append nonce ":" (number->string issued))))))
 
 (define (issue-challenge #:secret secret #:now now #:difficulty [difficulty 16])
   (define nonce (random-token))
@@ -58,7 +67,7 @@
      (define sig (list-ref parts 2))
      (cond
        [(not issued) 'malformed]
-       [(not (string=? sig (mac secret nonce issued))) 'bad-sig]
+       [(not (constant-time=? sig (mac secret nonce issued))) 'bad-sig]
        [(> now (+ issued max-age)) 'expired]
        [(< now (+ issued min-age)) 'too-fast]
        [(hash-has-key? (unbox used) nonce) 'replay]

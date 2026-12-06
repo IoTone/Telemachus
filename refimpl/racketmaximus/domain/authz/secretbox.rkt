@@ -50,7 +50,7 @@
 
 (provide aes-256-gcm-encrypt aes-256-gcm-decrypt
          secrets-enabled? secret-key-id secret-wrap secret-unwrap wrapped-secret?
-         current-previous-secret-key parse-secret-key
+         current-previous-secret-key parse-secret-key parse-legacy-secret-key
          secret-digest
          secret-wrap/bytes secret-unwrap/bytes wrapped-bytes? wrapped-bytes-key-id
          KEY-BYTES NONCE-BYTES)
@@ -64,6 +64,8 @@
 (define-ffi-definer defcrypto libcrypto #:default-make-fail make-not-available)
 
 (defcrypto EVP_aes_256_gcm        (_fun -> _pointer))
+(defcrypto EVP_sha512             (_fun -> _pointer))
+(defcrypto PKCS5_PBKDF2_HMAC      (_fun _bytes _int _bytes _int _int _pointer _int _bytes -> _int))
 (defcrypto EVP_CIPHER_CTX_new     (_fun -> _pointer))
 (defcrypto EVP_CIPHER_CTX_free    (_fun _pointer -> _void))
 (defcrypto EVP_CIPHER_CTX_ctrl    (_fun _pointer _int _int _pointer -> _int))
@@ -147,15 +149,45 @@
 ;; 64 hex characters are the key itself; anything else is a passphrase, stretched.
 ;; Operators reach for a passphrase, and silently truncating one to 32 bytes would
 ;; hand them a key with far less entropy than it looks like it has.
-(define KDF-SALT #"telemachus.secretbox.v1")
+;;
+;; A passphrase is stretched with PBKDF2-HMAC-SHA512 (SEC-14). It was SHA-1
+;; until Dec 2026: not broken for key derivation, but outside CNSA 2.0, which
+;; NSA's PP-26-4956 asks for. The two derivations give DIFFERENT keys from the
+;; same passphrase, so the SHA-1 one is kept as a READ-ONLY fallback
+;; (`parse-legacy-secret-key`): a value sealed before the change still opens,
+;; nothing new is sealed with it, and `telemachus-secrets rewrap` reseals the
+;; old rows under the new key. A 64-hex key is the key itself and is unchanged.
+(define KDF-SALT #"telemachus.secretbox.v1")      ; the legacy SHA-1 derivation
 (define KDF-ITERS 200000)
+(define KDF2-SALT #"telemachus.secretbox.v2")     ; PBKDF2-HMAC-SHA512
+(define KDF2-ITERS 210000)                        ; OWASP's figure for SHA-512
+
+(define (hex-key s)
+  (and (regexp-match? #px"^[0-9a-fA-F]{64}$" (string-trim s))
+       (let ([h (string-trim s)])
+         (list->bytes (for/list ([i (in-range 0 64 2)])
+                        (string->number (substring h i (+ i 2)) 16))))))
+
+(define (pbkdf2-hmac-sha512 pass salt iters len)
+  (unless libcrypto (error 'secretbox "libcrypto is unavailable, so a passphrase cannot be stretched"))
+  (define out (make-bytes len))
+  (unless (= 1 (PKCS5_PBKDF2_HMAC pass (bytes-length pass) salt (bytes-length salt)
+                                  iters (EVP_sha512) len out))
+    (error 'secretbox "PKCS5_PBKDF2_HMAC failed"))
+  out)
+
 (define (parse-secret-key s)
   (cond
     [(or (not s) (string=? (string-trim s) "")) #f]
-    [(regexp-match? #px"^[0-9a-fA-F]{64}$" (string-trim s))
-     (let ([h (string-trim s)])
-       (list->bytes (for/list ([i (in-range 0 64 2)])
-                      (string->number (substring h i (+ i 2)) 16))))]
+    [(hex-key s) => values]
+    [else (pbkdf2-hmac-sha512 (string->bytes/utf-8 s) KDF2-SALT KDF2-ITERS KEY-BYTES)]))
+
+;; The key a passphrase gave before SEC-14, for READING only. #f for a hex key,
+;; which never had a second derivation.
+(define (parse-legacy-secret-key s)
+  (cond
+    [(or (not s) (string=? (string-trim s) "")) #f]
+    [(hex-key s) #f]
     [else (pbkdf2-hmac-sha1 (string->bytes/utf-8 s) KDF-SALT KDF-ITERS KEY-BYTES)]))
 
 ;; Stretching a passphrase costs ~200k HMACs, so the parsed key is memoized — it is
@@ -178,6 +210,17 @@
 (define (current-secret-key) (key-for "SECRET_KEY"))
 ;; the previous key, during a rotation: read with either, write with the current
 (define (current-previous-secret-key) (key-for "SECRET_KEY_OLD"))
+
+;; Every key a stored value may have been sealed with, for READING: the
+;; current and previous keys, and the legacy SHA-1 derivations of either when
+;; it is a passphrase. Writing always uses `current-secret-key`.
+(define *legacy-keys* (make-hash))
+(define (legacy-key-for suffix)
+  (define raw (tmach-env suffix))
+  (hash-ref! *legacy-keys* (cons suffix raw) (lambda () (parse-legacy-secret-key raw))))
+(define (reading-keys)
+  (filter values (list (current-secret-key) (current-previous-secret-key)
+                       (legacy-key-for "SECRET_KEY") (legacy-key-for "SECRET_KEY_OLD"))))
 
 (define (secrets-enabled?) (and (current-secret-key) #t))
 
@@ -252,8 +295,8 @@
      (define nonce (unb64 (cadr parts)))
      (define ct (unb64 (caddr parts)))
      (define candidates
-       (for/list ([k (in-list (list (current-secret-key) (current-previous-secret-key)))]
-                  #:when (and k (equal? (key-id k) kid)))
+       (for/list ([k (in-list (reading-keys))]
+                  #:when (equal? (key-id k) kid))
          k))
      (when (null? candidates)
        (error 'secretbox
@@ -366,8 +409,8 @@
      (define nonce (subbytes stored (+ m KID-BYTES) BYTES-HEADER))
      (define ct (subbytes stored BYTES-HEADER))
      (define candidates
-       (for/list ([k (in-list (list (current-secret-key) (current-previous-secret-key)))]
-                  #:when (and k (equal? (key-id k) kid)))
+       (for/list ([k (in-list (reading-keys))]
+                  #:when (equal? (key-id k) kid))
          k))
      (when (null? candidates)
        (error 'secretbox
