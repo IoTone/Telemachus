@@ -144,6 +144,22 @@ is also why `flake.nix` passes `self.rev or "dev"` rather than `dirtyRev`.
    bash scripts/container-smoke.sh                       # 24 assertions
    ```
 
+## The dependency SBOM
+
+The repository's source SBOM cannot see TMach's real dependencies: Racket,
+OpenSSL and the document toolchain come from the Nix closure, not a lockfile.
+`scripts/sbom-nix.sh` writes a CycloneDX SBOM of that closure, with CPEs, for
+each release:
+
+```sh
+nix shell nixpkgs#sbomnix nixpkgs#git --command bash scripts/sbom-nix.sh dist/v0.18.0/telemachus-0.18.0-x86_64-linux.cdx.json
+```
+
+Run it on Linux for what the image and a Linux install run. Scan it before
+tagging; a known-exploited finding in the closure means bumping `flake.lock`
+first. If the release is signed, put the SBOM in the directory before
+`sign.sh` runs so it is listed in `SHA512SUMS`.
+
 ## What a release does NOT do
 
 - **It does not migrate anything by itself.** Migrations are applied at startup
