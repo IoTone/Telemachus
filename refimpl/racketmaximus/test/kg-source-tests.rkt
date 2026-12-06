@@ -250,6 +250,45 @@
      (unregister-extraction-source! "good")
      (unregister-extraction-source! "bad"))))
 
+;; A DOCUMENT THAT YIELDED MORE THAN ONE FACT IS EXTRACTED, NOT AN ERROR. `kg-extracted-for-team?` asked
+;; with `query-maybe-value`, which raises on more than one row, and `kg_mentions` has no uniqueness on
+;; (object_id, version_id, team_id), so a document with N entities had N rows and the read raised
+;; "query returned wrong number of rows" for any N above one. `kg-entities-on` asks it once per source
+;; document, so one such document failed a whole team's index-knowledge pass and every product on the
+;; team showed an empty graph. Found on a local stack 2026-12-06: a product with three read documents
+;; answered `readable: false` with `expected: 1 got: 3`.
+(test-case "a document that yielded two facts is read as extracted, not as an error"
+  (define conn (fresh))
+  (define-values (uid tid) (bootstrap! conn #:username "alice"))
+  (define alice (user-principal conn uid tid))
+  (define id (kg-source-id "rcnt" "d1"))
+  ;; A source written out rather than `make-source`, because this case is about the number of
+  ;; mentions and nothing else.
+  (register-extraction-source! "rcnt"
+                               (hasheq 'list (lambda (c p team limit) '("d1"))
+                                       'see (lambda (c p team doc) (hasheq 'key "src:d1"))
+                                       'version (lambda (c p team doc) "v1")
+                                       'text (lambda (c p team doc) "x")))
+  (dynamic-wind
+   void
+   (lambda ()
+     (check-equal? (kg-list-unextracted conn alice) (list id)
+                   "before the read, the lister offers the document")
+     (kg-upsert! conn tid id "v1"
+                 (hasheq 'entities (list (hasheq 'type "organization" 'name "Acme Robotics" 'snippet "x")
+                                         (hasheq 'type "person" 'name "Ada Lovelace" 'snippet "x"))
+                         'relations '()))
+     (check-equal? (query-value conn "SELECT COUNT(*) FROM kg_mentions WHERE object_id = ? AND version_id = ? AND team_id = ?"
+                                id "v1" tid)
+                   2 "the document really has two mentions, which is the shape that raised")
+     ;; `take-from-source` asks `kg-extracted-for-team?` once per document it is offered, with no
+     ;; handler, so a raise there is a raise here. Answering is the assertion.
+     (check-equal? (kg-list-unextracted conn alice) '()
+                   "the lister answers and does not offer an extracted document again")
+     (check-equal? (length (hash-ref (kg-entities-on conn alice id) 'entities)) 2
+                   "and the read the graph view makes answers with both facts"))
+   (lambda () (unregister-extraction-source! "rcnt"))))
+
 (test-case "a source that offers what its own see refuses contributes nothing, so the run has nothing to fail on"
   (define conn (fresh))
   (define-values (uid tid) (bootstrap! conn #:username "alice"))
