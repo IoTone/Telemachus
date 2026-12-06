@@ -185,9 +185,17 @@
 ;; for one team and text for another has recorded that version as empty for everybody. The guide
 ;; says so. Enforcing it here would need a per-team marker, which is a schema change and a
 ;; per-team re-extraction of a document that cannot produce anything.
+;; THE QUESTION IS "IS THERE AT LEAST ONE", AND THE STATEMENT HAS TO SAY SO. `kg_mentions` carries no
+;; uniqueness on (object_id, version_id, team_id), so a document that yielded N entities has N rows here and
+;; `query-maybe-value` raises `query returned wrong number of rows` for any N above one. That is the exact
+;; read this function exists for: it is asked once per source document, so a document that produced two facts
+;; failed the whole team's extraction pass and every product on the team showed an empty graph. `LIMIT 1`
+;; answers the question the caller is asking, keeps the empty case (`#f`, so the second arm is tried) exactly
+;; as it was, and bounds the scan on a document with many mentions. The same idiom is already used for the
+;; same shape in `migrations.rkt` and `beta.rkt`.
 (define (kg-extracted-for-team? conn object-id version-id team)
   (or (and (query-maybe-value conn
-             "SELECT 1 FROM kg_mentions WHERE object_id = ? AND version_id = ? AND team_id = ?"
+             "SELECT 1 FROM kg_mentions WHERE object_id = ? AND version_id = ? AND team_id = ? LIMIT 1"
              object-id version-id team)
            #t)
       (and (query-maybe-value conn
