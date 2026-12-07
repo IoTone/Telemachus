@@ -10472,6 +10472,23 @@ nix shell nixpkgs#openssl nixpkgs#git --command bash scripts/release/smoke.sh
 - **The owner generates the release key**; tooling here never does. Until
   `keys/release-mldsa87.pub.pem` is committed, `sign.sh` cannot check the key.
 
+## The dependency SBOM and pinned example images (SBOM‑1…3)
+
+```sh
+nix shell nixpkgs#sbomnix nixpkgs#git --command bash scripts/sbom-nix.sh
+```
+
+- **The repository SBOM cannot see the Nix closure**, which is where Racket,
+  OpenSSL and every document parser come from. `scripts/sbom-nix.sh` writes a
+  CycloneDX SBOM of it. **Give sbomnix the FLAKE reference, not the store
+  path**: with a store path it skips nixpkgs metadata and no component gets a
+  CPE, so a scanner matches nothing.
+- **The first scan of it found a CISA KEV entry** (brotli 1.2.0,
+  CVE‑2026‑111497), fixed by bumping `flake.lock`. Scan the closure before
+  every release.
+- **compose.yaml pins its images by digest**; refresh with `crane digest` and
+  re-scan. `postgres:16-alpine` cannot open a volume the Debian image created.
+
 ## Pull-model executors (slice 66)
 
 Inference hosts that claim work instead of being called. Design:

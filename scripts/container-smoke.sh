@@ -52,6 +52,7 @@ cleanup(){
 trap cleanup EXIT
 
 command -v docker >/dev/null || { echo "docker is required"; exit 1; }
+command -v curl >/dev/null || { echo "curl is required"; exit 1; }
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "== building $IMAGE from the flake =="
@@ -59,6 +60,10 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   nix build .#container || exit 1
   docker load < result || exit 1
 fi
+# The flake builds telemachus:<VERSION>. An IMAGE naming anything else is not
+# made by that build, and would otherwise surface as a `docker run` failure later.
+docker image inspect "$IMAGE" >/dev/null 2>&1 \
+  || { echo "$IMAGE is not present, and the flake build does not produce it"; exit 1; }
 
 echo "== 0. what the image promises about itself =="
 CFG=$(docker image inspect "$IMAGE" --format '{{json .Config}}')
@@ -122,7 +127,7 @@ else
   docker network create "$NET" >/dev/null
   docker run -d --name "$PGNAME" --network "$NET" \
     -e POSTGRES_USER=telemachus -e POSTGRES_PASSWORD=telemachus -e POSTGRES_DB=telemachus \
-    postgres:16 >/dev/null
+    "${PG_IMAGE:-postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d}" >/dev/null
   echo "  (started $PGNAME)"
   for _ in $(seq 1 60); do
     docker exec "$PGNAME" pg_isready -U telemachus -d telemachus >/dev/null 2>&1 && break
