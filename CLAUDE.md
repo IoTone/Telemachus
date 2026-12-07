@@ -8188,6 +8188,88 @@ bash test/e2e/validate.sh          # §3j — 12 behaviour assertions in a brows
   CALLS (the seam, and the put-the-bar-back path). Third appearance of that trap;
   the check now strips comment lines and asserts WHICH file calls it.
 
+## A write updates the screen in place (issue #321, first slice)
+
+"Deleting a note shouldn't reload the entire page." The browser never reloaded.
+`renderTab()` blanked the tab to a `…` placeholder, refetched everything and came
+back scrolled to the top, and 56 of the console's 84 write handlers end in it.
+
+```sh
+raco test test/console-tests.rkt   # the "#321" case, two controls
+bash test/e2e/validate.sh          # §3c5b, controlled
+```
+
+- **A same-tab render keeps the old content until the new content lands.** The
+  placeholder is only for a tab change. The painted tab is recorded on
+  `#main` (`data-tab`), so a shell repaint, which builds a fresh `#main`, still
+  gets the placeholder. The scroll position is put back afterwards.
+- **The old content is inert while it waits** (`aria-busy`, styled
+  `pointer-events:none` in the shell), or a button pressed twice sends its
+  request twice. The mark is cleared in the `finally`, by the newest pass only:
+  a thrown view function must not leave the tab dead to clicks, and a superseded
+  pass must not un-mark a screen a later pass is still loading.
+- **Note delete refreshes the list, not the tab** (`notesListRefresh`, a
+  `cardSwap` of `#nlist` that steps back a page when the delete emptied this
+  one). It still re-renders the tab when the deleted note was open in the card
+  above the list. The tag filter is not refreshed by it, so a tag that only the
+  deleted note carried stays offered until the next tab render.
+- **A failure toast stays 8 seconds and a click dismisses it**; a success stays
+  2.6. Each toast cancels the previous one's timer, which used to hide a failure
+  shown just after a success. A hidden toast no longer catches clicks in its
+  corner (`.toast{pointer-events:none}`).
+- **An e2e wait can now match the OLD screen.** Before, the placeholder removed
+  the element, so `waitForSelector` after an un-awaited render waited for the new
+  one. Now the element may already be there. `goTab` checks `aria-busy`, and
+  `settled(page)` is the wait for any other call that starts a render without
+  awaiting it. `page.evaluate(() => renderTab())` needs neither: it awaits the
+  promise.
+- **Second slice: four cards refresh themselves.** Mail (9 handlers,
+  `mailCardRefresh` over `MAIL_CARDS`, one read per card), workers (`wkRefresh`,
+  two reads instead of Admin's eight, plus `qRefresh` after a drain, resume or
+  retire, since those change what the queue can run), Team (`teamRefresh`; the
+  members, tokens and audit cards have ids now, and `teamView`'s three reads go
+  out together) and triggers (`trgRefresh`, `#trgcard`; the workflow list for
+  its form is cached in `S.wfDefs`). Each falls back to `renderTab()` when its
+  card is not on screen.
+- **A builder that reads a LIVE field now sees the old one.** A same-tab render
+  builds the new HTML while the old DOM is still there, so
+  `emailPendingDraft()` (which prefers `#mlad`'s value) typed a just-saved
+  address back into the box. `mailAddressClearDraft()` clears the field with
+  the state. Any builder that reads `document.getElementById(...).value` has
+  the same exposure.
+- **The trigger Disable button never disabled anything.** It sent
+  `enabled: 'false'`, a string, and the server's flag helper reads any
+  non-null value as true. It sends a boolean now, and the e2e gate reads the
+  trigger back from the server.
+- **Third slice: documents, the repository and research.** A document delete
+  and a page change swap `#dlist` (`docListRefresh`, back to the first page when
+  a delete emptied this one, since that listing reports no total). An upload
+  into the folder on screen and a delete swap the object list and the usage line
+  from one read (`repoRefresh`, `#robjs` and `#rusage`); an upload into another
+  folder is a navigation and still re-renders. S3 key create and revoke swap
+  `#s3card`. A bookmark add, re-fetch or delete swaps `#rslist` and the detail
+  panel (`rsRefresh`), and the add form is cleared in place.
+- **Fourth slice: localization, reviews, workflow runs, usage and the
+  glossary.** The Localize tab is two cards (`#l10ncov`, `#l10nmsgs`) from one
+  read, and a save, review, import, filter or page swaps both (`l10nRefresh`).
+  A review decision swaps `#revbody`. A run's live poll, Cancel and Refresh swap
+  `#wfrun` instead of rendering the tab every 1.5s. A quota and a tool toggle
+  swap `#uquota` and `#utools`. A glossary term swaps `#gltable`, which keeps the
+  source text a tab render used to throw away.
+- **THE REVIEW QUEUE'S BUTTONS HAD NEVER WORKED FROM THE CONSOLE.** `doDecide`
+  was declared in `08-reviews.js` and again in `10-flow.js` for the beta funnel.
+  Classic scripts share one global scope, so the later file's declaration
+  replaced the earlier, and every Approve, Revise and Reject posted to
+  `/api/beta/prospects/[object Object]/decide`. The beta one is `betaDecide`
+  now, and `console-tests.rkt` fails on any top-level name declared twice across
+  the console's files. Nothing caught it because every review test drives the
+  HTTP API, never the button.
+- **Left as tab renders on purpose**: note create, save, import and auto-tag,
+  and document create and save, change the form, the list and the filters
+  together. Starting a workflow run and Knowledge > Extract are navigations.
+  Seeding the samples changes several cards at once. Admin's language and
+  session-policy saves call `render()`, because they change the shell.
+
 ## A PARTIAL UPDATE IS NOT A PASS EITHER (SWEEP‑4‑6, reported from outside)
 
 "If I click on refresh, I can no longer submit a chat from the jobs page."

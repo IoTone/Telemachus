@@ -154,6 +154,20 @@ function nGo(page){
     return r.ok ? notesListHTML(r.json, S.noteMembers||'') : null;
   });
 }
+// #321: AFTER A WRITE, REFRESH THE LIST, NOT THE TAB. Same reasoning as `nGo`.
+// A delete can empty the page being looked at, so an empty page with notes still
+// behind it steps back to the last page that has any. Answers false when the
+// list is not on screen, so the caller can fall back to a tab render.
+function notesListRefresh(){
+  return cardSwap('nlist', async () => {
+    let r = await api('/api/notes'+notesQuery());
+    if (r.ok && !(r.json.notes||[]).length && (S.noteOffset||0) > 0 && (r.json.total||0) > 0) {
+      S.noteOffset = Math.floor((r.json.total - 1) / NPAGE) * NPAGE;
+      r = await api('/api/notes'+notesQuery());
+    }
+    return r.ok ? notesListHTML(r.json, S.noteMembers||'') : null;
+  });
+}
 async function notesView(){
   // #246 slice 2 — the viewed note's edges ride in the SAME round. They are an
   // independent read, and the sign-in slice measured a sequential await as 300ms
@@ -719,14 +733,20 @@ async function doDelNote(id){
   if(!confirm(tRaw('notedelconfirm'))) return;
   const r=await api('/api/notes/'+id,{method:'DELETE'});
   if(r.ok){
+    toast(tRaw('deleted'),true);
+    // #321: only the list changed, unless the deleted note was open in the card
+    // above it, which has to close; that one still re-renders the tab.
+    const open = S.noteEdit===id || S.noteShow===id;
     if(S.noteEdit===id){ S.noteEdit=null; noteFormReset(); edReset('note','', 'nb'); }
     if(S.noteShow===id) S.noteShow=null;
-    toast(tRaw('deleted'),true); renderTab();
+    if(open || !(await notesListRefresh())) renderTab();
   } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 
-async function teamView(){
-  const r=await api('/api/members'); const members=r.ok?r.json.members:[];
+// #321: each card on this tab has its own id and builder, so a member or token
+// change swaps that card (and the audit card, which every one of those writes
+// adds to) instead of re-reading the whole tab.
+function teamMembersCard(members){
   const manage=canManage();
   const me = S.me ? S.me.user_id : null;
   const ROLES=['owner','admin','member','viewer'];
@@ -741,20 +761,34 @@ async function teamView(){
       : '';
     return `<tr><td>${esc(m.username)}</td><td>${roleCell}</td><td class="mono muted">${esc(m.user_id.slice(0,8))}…</td><td>${act}</td></tr>`;
   }).join('');
-  const tks = manage ? await api('/api/tokens') : {ok:false};
-  const tokens = tks.ok ? tks.json.tokens : [];
-  const aud = manage ? await api('/api/audit') : {ok:false};
-  const audits = aud.ok ? aud.json.audit : [];
+  return `<div class="card" id="tmembers"><table><thead><tr><th>${t('user')}</th><th>${t('role')}</th><th>id</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function teamTokensCard(tokens){
+  if(!canManage()) return '';
   const tokRows = tokens.map(x=>`<tr><td>${esc(x.name||'—')}</td><td class="mono muted">${esc(x.prefix)}…</td><td class="mono muted">${(x.scopes||[]).map(esc).join(' ')}</td><td>${x.status==='active'?'<span class="badge ok">active</span>':'<span class="badge">'+esc(x.status)+'</span>'}</td><td>${x.status==='active'?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>doRevokeToken((x.id)))}">${t('revoke')}</button>`:''}</td></tr>`).join('');
   const newTokBox = S.newToken ? `<div class="card" style="border-color:var(--ok);margin:0 0 10px"><b>New token — copy now, shown once:</b><br><span class="mono" style="word-break:break-all">${esc(S.newToken)}</span></div>` : '';
-  const tokCard = manage ? `<div class="card" style="margin-top:14px"><h3>${t('apitokens')}</h3>${newTokBox}
+  return `<div class="card" id="ttokens" style="margin-top:14px"><h3>${t('apitokens')}</h3>${newTokBox}
       <div class="row" style="align-items:end;margin-bottom:8px"><div><label>${t('name')||'name'}</label><input id="tkn"></div>
       <div><label>scopes</label><input id="tks" value="*:read"></div>
       <div><button class="btn sm" data-h-click="${H((el,ev)=>doCreateToken())}">${t('createtoken')}</button></div></div>
-      <table><thead><tr><th>name</th><th>prefix</th><th>scopes</th><th>status</th><th></th></tr></thead><tbody>${tokRows}</tbody></table></div>` : '';
+      <table><thead><tr><th>name</th><th>prefix</th><th>scopes</th><th>status</th><th></th></tr></thead><tbody>${tokRows}</tbody></table></div>`;
+}
+function teamAuditCard(audits){
+  if(!canManage()) return '';
   const audRows = audits.slice(0,20).map(a=>`<tr><td class="mono muted">${esc((a.at||'').replace('T',' ').slice(0,19))}</td><td>${esc(a.action)}</td><td class="mono muted">${esc((a.actor_id||'').slice(0,8))}</td><td class="mono muted">${a.resource_type?esc(a.resource_type)+' '+esc((a.resource_id||'').slice(0,8)):''}</td></tr>`).join('');
-  const audCard = manage ? `<div class="card" style="margin-top:14px"><h3>${t('audit')} <span class="muted" style="font-size:13px">— recent activity</span></h3>
-      <table><thead><tr><th>time</th><th>action</th><th>actor</th><th>resource</th></tr></thead><tbody>${audRows}</tbody></table></div>` : '';
+  return `<div class="card" id="taudit" style="margin-top:14px"><h3>${t('audit')} <span class="muted" style="font-size:13px">— recent activity</span></h3>
+      <table><thead><tr><th>time</th><th>action</th><th>actor</th><th>resource</th></tr></thead><tbody>${audRows}</tbody></table></div>`;
+}
+// The three reads go out together; they depend on none of each other, and they
+// used to be three sequential round trips.
+async function teamView(){
+  const manage=canManage();
+  const none = Promise.resolve({ok:false});
+  const [r, tks, aud] = await Promise.all([api('/api/members'),
+    manage ? api('/api/tokens') : none, manage ? api('/api/audit') : none]);
+  const members = r.ok ? r.json.members : [];
+  const tokens = tks.ok ? tks.json.tokens : [];
+  const audits = aud.ok ? aud.json.audit : [];
   // #177: THREE statuses, not two. A feature is on; or this team turned it off;
   // or a layer ABOVE this team did, which a team cannot undo — the attempt is a
   // 409 naming the layer (FEAT-1's tighten-only rule). So where `disabled_by` is
@@ -774,7 +808,7 @@ async function teamView(){
   const featCard = manage ? `<div class="card" style="margin-top:14px"><h3>${t('features')} <span class="muted" style="font-size:13px">— activate / deactivate</span></h3>
       <table><thead><tr><th>feature</th><th>status</th><th>${t('featdecided')}</th><th></th></tr></thead><tbody>${featRows}</tbody></table></div>` : '';
   return `<h2>${t('team')}</h2>
-    <div class="card"><table><thead><tr><th>${t('user')}</th><th>${t('role')}</th><th>id</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${teamMembersCard(members)}
     <div class="card" style="margin-top:14px"><h3>${t('addmember')}</h3>
       <div class="row"><div><label>${t('user')}</label><input id="mu"></div><div><label>${t('pass')}</label><input id="mp" type="password"></div>
       <div><label>${t('role')}</label><select id="mr"><option>member</option><option>admin</option><option>viewer</option></select></div></div>
@@ -784,7 +818,23 @@ async function teamView(){
       <label>${t('curpw')}</label><input id="pc" type="password">
       <label>${t('newpw')}</label><input id="pn" type="password">
       <button class="btn" data-h-click="${H((el,ev)=>doChangePw())}">${t('updpw')}</button>
-    </div>${featCard}${tokCard}${audCard}`;
+    </div>${featCard}${teamTokensCard(tokens)}${teamAuditCard(audits)}`;
+}
+// Swap one Team card from its own read; fall back to a tab render if it is not
+// on screen. The audit card is refreshed beside it, because the write it follows
+// is an audited action.
+const TEAM_CARDS = {
+  tmembers: ['/api/members', j => teamMembersCard(j.members||[])],
+  ttokens:  ['/api/tokens',  j => teamTokensCard(j.tokens||[])],
+  taudit:   ['/api/audit',   j => teamAuditCard(j.audit||[])],
+};
+async function teamRefresh(id){
+  const one = async (k) => cardSwap(k, async () => {
+    const r = await api(TEAM_CARDS[k][0]);
+    return r.ok ? TEAM_CARDS[k][1](r.json) : null;
+  });
+  const [swapped] = await Promise.all([one(id), one('taudit')]);
+  if (!swapped) renderTab();
 }
 async function doToggleFeature(name,on){
   const r=await api('/api/features/'+name,{method:'POST',body:{enabled:on}});
@@ -793,11 +843,11 @@ async function doToggleFeature(name,on){
 async function doCreateToken(){
   const scopes=val('tks').split(/\s+/).filter(Boolean);
   const r=await api('/api/tokens',{method:'POST',body:{name:val('tkn'),scopes}});
-  if(r.ok){ S.newToken=r.json.token; toast('token created',true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ S.newToken=r.json.token; toast('token created',true); teamRefresh('ttokens'); } else toast(r.json.error||'error');
 }
 async function doRevokeToken(id){
   const r=await api('/api/tokens/'+id,{method:'DELETE'});
-  if(r.ok){ toast('revoked',true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast('revoked',true); teamRefresh('ttokens'); } else toast(r.json.error||'error');
 }
 async function doChangePw(){
   const r=await api('/api/password',{method:'POST',body:{current_password:val('pc'),new_password:val('pn')}});
@@ -809,15 +859,17 @@ async function doChangePw(){
 }
 async function doSetMemberRole(uid, role){
   const r=await api('/api/members/'+uid,{method:'PATCH',body:{role}});
-  if(r.ok){ toast(tRaw('rolechanged'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('rolechanged'),true); teamRefresh('tmembers'); } else toast(r.json.error||'error');
 }
 async function doRemoveMember(uid, name){
   if(!confirm(tRaw('removeconfirm').replace('{name}', name))) return;
   const r=await api('/api/members/'+uid,{method:'DELETE'});
-  if(r.ok){ toast(tRaw('memberremoved'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('memberremoved'),true); teamRefresh('tmembers'); } else toast(r.json.error||'error');
 }
 async function doAddMember(){ const r=await api('/api/members',{method:'POST',body:{username:val('mu'),password:val('mp'),role:val('mr')}});
-  if(r.ok){ toast('added',true); renderTab(); } else toast(r.json.error||'error'); }
+  // the add form is outside the members card, so the swap does not clear it
+  if(r.ok){ for(const id of ['mu','mp']){ const el=document.getElementById(id); if(el) el.value=''; }
+    toast('added',true); teamRefresh('tmembers'); } else toast(r.json.error||'error'); }
 
 function canManage(){ if(!S.me) return false; if(S.me.is_operator) return true;
   return (S.me.permissions||[]).some(p=>p==='*:*'||p==='settings:manage'||p==='*:manage'); }
@@ -852,13 +904,26 @@ async function usageView(){
   // can reach. There is no account tab, and inventing one for two controls would
   // be a tab most people never open.
   const mpr=await api('/api/email-prefs'); if(mpr.ok) S.mailP=mpr.json;
-  const manage=canManage();
-  const rows=q.map(d=>`<tr><td class="mono">${esc(d.dimension)}</td><td>${d.used}</td><td>${d.limit}</td><td>${d.remaining}</td>
-      <td class="muted">${d.resets_at?esc(new Date(d.resets_at*1000).toLocaleString()):'—'}</td></tr>`).join('');
   const opForm = S.me.is_operator ? `<div class="card" style="margin-top:14px"><h3>${t('setquota')}</h3>
       <div class="row"><div><label>${t('dimension')}</label><select id="qd"><option>ai.tokens.total</option><option>ai.requests</option><option>ai.concurrency</option></select></div>
       <div><label>${t('limit')}</label><input id="ql" value="50"></div></div>
       <button class="btn" data-h-click="${H((el,ev)=>doSetQuota())}">${t('setquota')}</button></div>` : '';
+  return `<h2>${t('usage')}</h2>
+    ${usageQuotaHTML(q, held)}${opForm}
+    ${usageToolsHTML(tools, plugins, oops)}
+    ${myNotifyCard()}`;
+}
+// #321: setting a quota swaps the figures, toggling a tool swaps the tools card.
+// Neither re-reads the other, and the notification card below keeps whatever a
+// person was typing into it.
+function usageQuotaHTML(q, held){
+  const rows=q.map(d=>`<tr><td class="mono">${esc(d.dimension)}</td><td>${d.used}</td><td>${d.limit}</td><td>${d.remaining}</td>
+      <td class="muted">${d.resets_at?esc(new Date(d.resets_at*1000).toLocaleString()):'—'}</td></tr>`).join('');
+  return `<div id="uquota">${quotaHeldCard(held)}
+    <div class="card"><table><thead><tr><th>${t('dimension')}</th><th>used</th><th>limit</th><th>remaining</th><th>${t('resets')}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+function usageToolsHTML(tools, plugins, oops){
+  const manage=canManage();
   const toolRows=tools.map(x=>`<tr><td class="mono">${esc(x.name)}</td><td class="mono muted">${esc(x.permission)}</td>
       <td>${x.source==='built-in'?'<span class="badge">built-in</span>':`<span class="badge ok">🔌 ${esc(x.source)}</span>`}</td>
       <td>${x.enabled?'<span class="badge ok">on</span>':'<span class="badge">off</span>'}</td>
@@ -870,16 +935,21 @@ async function usageView(){
     p.bundle ? `<a href="#" data-h-click="${H((el,ev)=>{pluginOpen(p.id);return false})}">${esc(p.name)}</a> v${esc(p.version)}`
              : esc(p.name)+' v'+esc(p.version)).join(', ')}</p>` : '';
   const oopLine = oops.length ? `<p class="muted" style="margin:0 0 8px">🛡️ sandboxed: ${oops.map(p=>esc(p.name)+' <span class="mono">['+(p.scopes||[]).map(esc).join(', ')+']</span>').join(' · ')}</p>` : '';
-  return `<h2>${t('usage')}</h2>
-    ${quotaHeldCard(held)}
-    <div class="card"><table><thead><tr><th>${t('dimension')}</th><th>used</th><th>limit</th><th>remaining</th><th>${t('resets')}</th></tr></thead><tbody>${rows}</tbody></table></div>${opForm}
-    <div class="card" style="margin-top:14px"><h3>${t('tools')} <span class="muted" style="font-size:13px">— agent capabilities</span></h3>
+  return `<div class="card" id="utools" style="margin-top:14px"><h3>${t('tools')} <span class="muted" style="font-size:13px">— agent capabilities</span></h3>
       ${plugLine}${oopLine}
-      <table><thead><tr><th>${t('tool')}</th><th>permission</th><th>source</th><th>status</th><th></th></tr></thead><tbody>${toolRows}</tbody></table></div>
-    ${myNotifyCard()}`;
+      <table><thead><tr><th>${t('tool')}</th><th>permission</th><th>source</th><th>status</th><th></th></tr></thead><tbody>${toolRows}</tbody></table></div>`;
+}
+async function usageQuotaRefresh(){
+  if(!await cardSwap('uquota', async()=>{ const r=await api('/api/usage');
+      return r.ok ? usageQuotaHTML(r.json.quota||[], r.json.held) : null; })) renderTab();
+}
+async function usageToolsRefresh(){
+  if(!await cardSwap('utools', async()=>{
+      const [tr,pr,op]=await Promise.all([api('/api/tools'),api('/api/plugins'),api('/api/oop')]);
+      return tr.ok ? usageToolsHTML(tr.json.tools||[], pr.ok?pr.json.plugins:[], op.ok?op.json.plugins:[]) : null; })) renderTab();
 }
 async function doSetQuota(){ const r=await api('/api/quota',{method:'POST',body:{dimension:val('qd'),limit:parseInt(val('ql'),10),window:'day'}});
-  if(r.ok){ toast('updated',true); renderTab(); } else toast(r.json.error||'error'); }
+  if(r.ok){ toast('updated',true); await usageQuotaRefresh(); } else toast(r.json.error||'error'); }
 async function doToggleTool(name,enabled){ const r=await api('/api/tools/'+name,{method:'POST',body:{enabled}});
-  if(r.ok){ toast(name+(enabled?' enabled':' disabled'),true); renderTab(); } else toast(r.json.error||'error'); }
+  if(r.ok){ toast(name+(enabled?' enabled':' disabled'),true); await usageToolsRefresh(); } else toast(r.json.error||'error'); }
 
