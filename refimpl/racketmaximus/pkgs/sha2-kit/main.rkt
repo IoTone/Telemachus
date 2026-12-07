@@ -27,6 +27,7 @@
 (require ffi/unsafe ffi/unsafe/define openssl/libcrypto racket/port)
 
 (provide sha256 sha256-hex sha256-port sha256-port-hex hmac-sha256
+         sha256-verifying-port
          bytes->hex-lower DIGEST-BYTES)
 
 (define DIGEST-BYTES 32)
@@ -108,3 +109,53 @@
   (define r (HMAC (EVP_sha256) key (bytes-length key) msg (bytes-length msg) out))
   (unless r (error 'sha2 "HMAC failed"))
   out)
+
+;; A port that passes `in` through unchanged and hashes it as it goes. At end
+;; of input the digest is compared with `expected` (64 lowercase hex), and a
+;; mismatch RAISES on the read that would have returned eof — so a consumer
+;; that reads to the end can never take substituted bytes for the real ones.
+;;
+;; What it cannot do, stated: bytes already handed to the consumer before the
+;; end are not taken back. A caller streaming them onward sends a body that
+;; then ends in an error rather than a clean close, which every HTTP client
+;; reads as a failed download. A consumer that stops early never gets a
+;; verdict, which is right: it never claimed to have the whole object.
+;;
+;; The digest context lives across reads, so it is freed at the verdict and on
+;; close, whichever comes first.
+(define (sha256-verifying-port in expected #:name [name 'sha256-verifying-port])
+  (need-libcrypto!)
+  (define ctx (EVP_MD_CTX_new))
+  (unless ctx (error 'sha2 "EVP_MD_CTX_new failed"))
+  (unless (= 1 (EVP_DigestInit_ex ctx (EVP_sha256) #f))
+    (EVP_MD_CTX_free ctx) (error 'sha2 "EVP_DigestInit_ex failed"))
+  (define live? #t)
+  (define (free!) (when live? (set! live? #f) (EVP_MD_CTX_free ctx)))
+  (define verdict #f)                       ; #f, 'ok
+  (define (finish!)
+    (define out (make-bytes DIGEST-BYTES))
+    (define ok? (= 1 (EVP_DigestFinal_ex ctx out)))
+    (free!)
+    (define got (and ok? (bytes->hex-lower out)))
+    (unless (equal? got expected)
+      (error name "the bytes read do not match their digest (expected ~a, got ~a); refusing them"
+             expected (or got "nothing")))
+    (set! verdict 'ok))
+  (define buf (make-bytes CHUNK))
+  (make-input-port
+   name
+   (lambda (dest)
+     (cond
+       [verdict eof]
+       [else
+        (define want (min (bytes-length dest) CHUNK))
+        (define n (read-bytes-avail! buf in 0 want))
+        (cond
+          [(eof-object? n) (finish!) eof]
+          [(and (exact-integer? n) (positive? n))
+           (EVP_DigestUpdate ctx (if (= n CHUNK) buf (subbytes buf 0 n)) n)
+           (bytes-copy! dest 0 buf 0 n)
+           n]
+          [else 0])]))
+   #f
+   (lambda () (free!) (close-input-port in))))
