@@ -22,6 +22,7 @@
          json
          web-kit
          (only-in "../../config.rkt" app-version app-build)
+         (only-in "../../domain/net/tls.rkt" tls-posture)
          "../../domain/authz/authz.rkt"
          (only-in "../startup.rkt" strict-startup? well-known-secret-key?)
          (only-in "../../domain/authz/passwords.rkt" kdf-name password-problem)
@@ -339,6 +340,8 @@
       ;; issue #11: what /health used to say, now behind instance:read
       'service "telemachus" 'version app-version 'build (app-build)
                             'tls (tls-on?) 'kdf (kdf-name)
+                            ;; outbound HTTPS: always verified; the floor and any extra CA
+                            'outbound_tls (tls-posture)
                             ;; issue #19: is a dump of this database replayable?
                             'secrets (if (secrets-enabled?) "sealed" "plaintext")
                             'secret_key_id (or (secret-key-id) 'null)

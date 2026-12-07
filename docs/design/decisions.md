@@ -6876,6 +6876,25 @@ recommendation until confirmed.
 | **VAG‑17** | A browser tab as a pull worker | **Built as an option: a same-origin page that claims `speech.*` and `infer.chat` jobs over the existing worker wire** · vs native workers only | The wire is plain HTTP, so nothing new is needed on the server but the page. Its limits are stated: job content reaches that device, the token is memory-only and short-lived and does not rotate, a hidden tab must report `paused`, and it is slower than native. |
 | **VAG‑18** | A WASM runtime as a server-side worker | **Declined** · vs wasmtime with a neural-network extension | Where a native engine runs, WASM is the slower way to run the same model. Nothing is lost: placement C covers the case where nothing can be installed. |
 
+## TLS — outbound HTTPS verifies the server (built 6 Dec 2026)
+
+Every outbound HTTPS path opened its connection with `ssl-connect … 'auto` or `http-conn-open #:ssl? #t`. In
+Racket's binding both build a client context with verification off. Tested against a local server presenting a
+self-signed certificate for another name: both completed the handshake, and only a verifying context refused it.
+Model API keys, worker tokens, feed credentials, webhook deliveries and every document sent to an S3 blob store
+crossed those connections. `domain/net/tls.rkt` is the fix.
+
+| # | Decision | Recommendation · alternatives | Why it matters |
+|---|---|---|---|
+| **TLS‑1** | What is verified | **The chain and the host name, on every outbound HTTPS connection except SMTP** · vs the chain alone | MAIL‑30's reasoning: a chain-only check accepts any certificate a public CA issued for any host. |
+| **TLS‑2** | Whether it can be turned off | **No switch** · vs a global opt-out | A private CA is the case an opt-out would be for, and `TMACH_TLS_CA_BUNDLE` answers it while keeping public endpoints verified. A global switch would undo every connection at once. |
+| **TLS‑3** | Where a private CA comes from | **`TMACH_TLS_CA_BUNDLE`, in addition to the host's defaults; `SSL_CERT_FILE` as a fallback; a named missing file is a refusal** | MAIL‑29's rule. Falling back to the defaults would verify against a different store than the operator configured. |
+| **TLS‑4** | One builder | **`tls-client-context`, cached per (bundle, floor), used by all five call sites; a source scan fails on any new unverified connection** | Five copies would drift, and the copy that stopped verifying would keep working. |
+| **TLS‑5** | A certificate refusal | **Named, with the remedy, and not retried** | openssl's text is the same for an untrusted issuer and a wrong name; a retry of a certificate failure fails the same way and spends the retry budget. |
+| **TLS‑6** | The version floor | **`TMACH_TLS_MIN_VERSION`, `1.2` by default, `1.3` on request; any other value refused** | NSA PP‑26‑4956 asks for TLS 1.3 where possible. The default stays 1.2 because an upgrade must not cut off an endpoint that works today. |
+| **TLS‑7** | Bytes read from a remote blob store | **Hashed as they stream and compared with the digest at the end (`sha256-verifying-port`, s3blobs only)** · vs trusting the bucket | The name is the content. A local store is exempt because the S3 listener seeks inside its port to serve a Range. |
+| **TLS‑8** | SMTP | **Unchanged** (MAIL‑26…31) | Its verification is a recorded operator switch defaulting off, for self-signed internal relays. |
+
 ## PQ — post-quantum signatures for receipts and releases (built 6 Dec 2026)
 
 NSA's PP‑26‑4956 (Dec 2026) names EdDSA as not approved under CNSA 2.0 and asks for ML-DSA-87 for
