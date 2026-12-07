@@ -6928,3 +6928,20 @@ ANCHOR‑4) and, from now, releases. Both use the ML-DSA-87 in the OpenSSL 3.6 a
 | **SEC‑14** | Stretching a `TMACH_SECRET_KEY` passphrase | **PBKDF2-HMAC-SHA512, 210,000 rounds; the SHA-1 derivation kept as a READ-only key; `rewrap` moves old rows** · vs leaving SHA-1 · vs switching with no fallback | SHA-1 was not broken for key derivation, but CNSA 2.0 (NSA PP‑26‑4956) excludes it. The two derivations give different keys, so switching without the read fallback would lock every passphrase instance out of its own sealed data. A hex key is unchanged. |
 | **SEC‑15** | The beta funnel's challenge MAC | **HMAC-SHA256, compared in constant time** · vs `sha1(secret ":" msg)` | A secret-prefix hash is the construction length extension attacks. It was not forgeable here (the padding cannot pass through a UTF-8 token), but it was the wrong primitive and its compare was not constant-time. Challenges in flight fail once; they live 30 minutes. |
 | **SEC‑16** | Inbound TLS version and groups | **Documented, not coded: terminate TLS 1.3 in the reverse proxy** | `TMACH_TLS` serves through `serve/servlet`, which does not expose the protocol version. OpenSSL 3.5+ servers already offer the hybrid `X25519MLKEM768` group by default. The all-zero compose key was already fatal under `TMACH_STRICT_STARTUP=1`, so nothing was changed there. |
+
+## The Dec 2026 security audit: what was left after the four fixes (7 Dec 2026)
+
+The audit of 6 Dec 2026 was fixed in #324 (outbound TLS), #325 (ML-DSA-87 receipts
+and signed releases), #326 (closure SBOM, nixpkgs, image pins) and #327 (KDF and
+challenge hashes). These are the items that needed a decision rather than a fix.
+
+| # | Decision | Recommendation · alternatives | Why it matters |
+|---|---|---|---|
+| **TLS‑9** | How a deployment chooses its key-exchange groups | **OpenSSL's own configuration file (`OPENSSL_CONF`, a `Groups` line under `system_default`); no `TMACH_*` setting** · vs a variable applied through FFI | Racket's `openssl` library has no call for the group list, but it initialises libssl with the default configuration loaded, so the file governs every context the process makes: outbound, the worker, SMTP and in-process inbound TLS. Measured: a client given `Groups = X25519` was refused by a server offering only `X25519MLKEM768`, and connected with no file. `test/tls-groups-tests.rkt` keeps that true. A variable would be a second place the same setting could live and disagree with the first. |
+| **TLS‑10** | Recording which group each outbound connection negotiated | **Not built** · vs a field on every model request log row | The binding exposes no accessor for the negotiated group, so this would be FFI on a live `SSL*` on every request path for a report. TLS‑9's file is the control; `openssl s_client -connect host:443 -groups …` answers the question for one endpoint on demand. Revisit if Racket's binding gains the accessor. |
+| **CNSA‑1** | SHA-256 in content addressing, the audit chain and the review chain, where CNSA 2.0 names SHA-384/512 | **Kept** · vs moving to SHA-384 | No known quantum attack makes SHA-256 collisions practical; Grover leaves preimage resistance at about 128 bits. Changing it rewrites every blob address (the digest IS the key), every chain link and every retained anchor receipt, and `CHAIN-VERSION` is frozen for that reason. The receipts that make the chains verifiable years later now carry ML-DSA-87 (#325), which is the long-lived part. A deployment that must meet CNSA 2.0 to the letter needs this revisited as its own versioned migration, not a silent change. |
+| **DKIM‑1** | DKIM key size | **3072-bit RSA recommended, reported not refused** · vs refusing keys under 3072 | A 2048-bit key works with every receiver; refusing it would stop an instance's mail on upgrade. `telemachus-secrets dkim` prints the size on stderr when it is under 3072. There is no post-quantum DKIM standard yet. |
+
+Still open and tracked rather than decided: two critical CVEs in the Nix closure,
+libssh2 1.11.1 and perl 5.42.3, have no fixed release. Re-scan the closure SBOM
+(`scripts/sbom-nix.sh`, from #326) after each `flake.lock` bump.

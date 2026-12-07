@@ -311,6 +311,13 @@
     (die "the transport stores no dkim_selector, so the record has no name"))
   (unless (and (string? dom) (not (string=? dom "")))
     (die "the transport's From address has no domain, so the record has no home"))
+  ;; The size goes to stderr, so stdout stays exactly the record somebody pastes
+  ;; into their DNS. A small key is reported, never refused (see dkim-key-bits).
+  (define bits (dkim-key-bits key))
+  (when (< bits DKIM-RECOMMENDED-BITS)
+    (eprintf (string-append "note: the DKIM key is ~a bits. ~a or more is recommended; "
+                            "a new key means a new selector, published before it is stored.\n")
+             bits DKIM-RECOMMENDED-BITS))
   (dkim-public-record key #:selector sel #:domain dom))
 
 (define (keygen)

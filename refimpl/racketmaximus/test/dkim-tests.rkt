@@ -162,3 +162,13 @@
   (check-true (string-prefix? rec "tmach._domainkey.example.test. IN TXT \"v=DKIM1; k=rsa; p="))
   (check-false (string-contains? rec "-----") "the PEM armour is not part of the record")
   (delete-directory/files dir))
+
+;; ---- the key's size -------------------------------------------------------------
+;; Read off the public half; the 2048-bit fixture must report 2048, which is under
+;; the recommendation `telemachus-secrets dkim` reports against.
+(test-case "the key size is read from the key, and 2048 is under the recommendation"
+  (define dir (tmpdir))
+  (define-values (priv pub) (keypair dir))
+  (check-equal? (dkim-key-bits priv) 2048)
+  (check-true (< (dkim-key-bits priv) DKIM-RECOMMENDED-BITS))
+  (check-exn #rx"could not read the key" (lambda () (dkim-key-bits "not a key"))))
