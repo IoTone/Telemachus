@@ -16,10 +16,29 @@
 ;; test cannot leak into the next.
 (define next-port (let ([n (box PORT)]) (lambda () (set-box! n (add1 (unbox n))) (unbox n))))
 
+;; A PORT THIS TEST NEEDS IS NOT A PORT THIS TEST OWNS. The base is fixed, so anything else
+;; bound inside the range makes a case fail with `tcp-listen: listen failed ... Address already
+;; in use` for a reason that has nothing to do with what it tests. Found 2026-12-07: the RCNT
+;; local stack publishes 18836 as its S3 data plane, so the suite passed with the stack down and
+;; failed with it up, and both of those are normal states of the machine.
+;;
+;; A busy port is skipped rather than asserted. Fifty attempts is far more than the sixteen
+;; cases here need, and running out of them still raises the listener's own error, so a genuine
+;; inability to bind is not hidden.
+(define PORT-ATTEMPTS 50)
+
 (define (with-server handler proc #:quiet? [quiet? #f])
-  (define port (next-port))
-  (define stop (http1-listen handler #:port port #:listen-ip "127.0.0.1"
-                             #:on-error (if quiet? void (lambda (e) ((error-display-handler) (exn-message e) e)))))
+  (define-values (port stop)
+    (let loop ([attempts PORT-ATTEMPTS])
+      (define candidate (next-port))
+      (with-handlers ([exn:fail?
+                       (lambda (e)
+                         (if (> attempts 1)
+                             (loop (sub1 attempts))
+                             (raise e)))])
+        (values candidate
+                (http1-listen handler #:port candidate #:listen-ip "127.0.0.1"
+                              #:on-error (if quiet? void (lambda (e) ((error-display-handler) (exn-message e) e))))))))
   (dynamic-wind void (lambda () (proc port)) (lambda () (stop))))
 
 (define (connect port)
