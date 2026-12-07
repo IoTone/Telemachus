@@ -28,25 +28,9 @@ async function repoView(){
           : '?immediate=1'+(prefix?'&prefix='+encodeURIComponent(prefix):'');
   const r=await api('/api/repo'+q);
   if(!r.ok) return `<h2>${t('repository')}</h2><div class="card"><p class="muted">${esc(r.json.error||'unavailable')}</p></div>`;
-  const objs=r.json.objects||[], usage=r.json.usage||{};
-  S.repoKeys = objs.map(o=>o.key);
-  // Folders are absent in "shared with me": a grant is not tree-shaped, so the
-  // server does not compute them and the strip is not drawn.
-  const nav = S.repoShared ? '' : pathNav(r.json.folders, prefix, repoGo);
-  const rows=objs.map(o=>`<tr>
-      <td><b class="mono" title="${esc(o.key)}">${esc(prefix&&o.key.indexOf(prefix)===0?o.key.slice(prefix.length):o.key)}</b>
-          <div class="muted" style="font-size:12px">${esc(o.content_type)}${o.version>1?` · v${esc(o.version)}`:''}</div></td>
-      <td>${visBadge(o.visibility)}</td>
-      <td class="muted" style="font-variant-numeric:tabular-nums">${esc(humanBytes(o.size))}</td>
-      <td class="muted" style="font-size:12px">${esc(o.updated_at)}</td>
-      <td style="white-space:nowrap">
-        <button class="btn sm" data-h-click="${H((el,ev)=>repoDownload((o.id),(o.key)))}">${t('download')}</button>
-        <button class="btn sm ghost" data-h-click="${H((el,ev)=>repoLink((o.id)))}">${t('link')}</button>
-        <button class="btn sm ghost" data-h-click="${H((el,ev)=>repoOpenDetail((o.id)))}">${t('details')}</button>
-      </td></tr>`).join('');
-  const limit = (usage.limit===null||usage.limit===undefined) ? tRaw('nolimit') : humanBytes(usage.limit);
+  const usage=r.json.usage||{};
   return `<h2>${t('repository')}
-      <span class="muted" style="font-size:14px">${esc(usage.objects||0)} ${t('objects')} · ${esc(humanBytes(usage.used||0))} / ${esc(limit)} · ${t('store')}: ${esc(usage.store||'?')}</span></h2>
+      ${repoUsageHTML(usage)}</h2>
     <div class="card">
       <h3 style="margin:0 0 10px">${t('upload')}</h3>
       <div class="row" style="align-items:end">
@@ -64,20 +48,57 @@ async function repoView(){
       <div class="muted" style="font-size:12px">${t('uploadhint')}</div>
       <div id="rprog"></div>
     </div>
-    <div class="card" style="margin-top:14px">
+    ${repoObjectsHTML(r.json, prefix)}
+    <div id="rdetail"></div>
+    ${await s3Card()}`;
+}
+
+// #321: the usage line and the object list are their own elements, so a write
+// refreshes them from ONE read and leaves the upload form, the detail panel and
+// the S3 card alone. Both ids sit ON the swapped element (`cardSwap` replaces
+// its outerHTML).
+function repoUsageHTML(usage){
+  const limit = (usage.limit===null||usage.limit===undefined) ? tRaw('nolimit') : humanBytes(usage.limit);
+  return `<span id="rusage" class="muted" style="font-size:14px">${esc(usage.objects||0)} ${t('objects')} · ${esc(humanBytes(usage.used||0))} / ${esc(limit)} · ${t('store')}: ${esc(usage.store||'?')}</span>`;
+}
+function repoObjectsHTML(json, prefix){
+  const objs=json.objects||[];
+  S.repoKeys = objs.map(o=>o.key);
+  // Folders are absent in "shared with me": a grant is not tree-shaped, so the
+  // server does not compute them and the strip is not drawn.
+  const nav = S.repoShared ? '' : pathNav(json.folders, prefix, repoGo);
+  const rows=objs.map(o=>`<tr>
+      <td><b class="mono" title="${esc(o.key)}">${esc(prefix&&o.key.indexOf(prefix)===0?o.key.slice(prefix.length):o.key)}</b>
+          <div class="muted" style="font-size:12px">${esc(o.content_type)}${o.version>1?` · v${esc(o.version)}`:''}</div></td>
+      <td>${visBadge(o.visibility)}</td>
+      <td class="muted" style="font-variant-numeric:tabular-nums">${esc(humanBytes(o.size))}</td>
+      <td class="muted" style="font-size:12px">${esc(o.updated_at)}</td>
+      <td style="white-space:nowrap">
+        <button class="btn sm" data-h-click="${H((el,ev)=>repoDownload((o.id),(o.key)))}">${t('download')}</button>
+        <button class="btn sm ghost" data-h-click="${H((el,ev)=>repoLink((o.id)))}">${t('link')}</button>
+        <button class="btn sm ghost" data-h-click="${H((el,ev)=>repoOpenDetail((o.id)))}">${t('details')}</button>
+      </td></tr>`).join('');
+  return `<div class="card" id="robjs" style="margin-top:14px">
       <div class="row" style="justify-content:space-between;align-items:center">
         <h3 style="margin:0">${t('objects')}</h3>
         <div style="flex:none">
           <button class="btn sm${S.repoShared?' ghost':''}" id="rf_all" data-h-click="${H((el,ev)=>repoFilter(false))}">${t('all')}</button>
           <button class="btn sm${S.repoShared?'':' ghost'}" id="rf_shared" data-h-click="${H((el,ev)=>repoFilter(true))}">${t('sharedwithme')}</button>
-          <button class="btn sm ghost" data-h-click="${H((el,ev)=>renderTab())}">${t('refresh')}</button></div></div>
+          <button class="btn sm ghost" data-h-click="${H((el,ev)=>repoRefresh())}">${t('refresh')}</button></div></div>
       ${nav?`<div style="margin-top:8px">${nav}</div>`:''}
       ${objs.length
         ? `<table style="margin-top:8px"><thead><tr><th>${t('key')}</th><th>${t('visibility')}</th><th>${t('size')}</th><th>${t('updated')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
         : `<p class="muted" style="margin-top:8px">${S.repoShared?t('nosharedwithme'):(prefix?t('nohereobjects'):t('norepoobjects'))}</p>`}
-    </div>
-    <div id="rdetail"></div>
-    ${await s3Card()}`;
+    </div>`;
+}
+// Falls back to a tab render when the list is not on screen.
+async function repoRefresh(){
+  const prefix=S.repoPrefix||'';
+  const q = S.repoShared ? '?shared=1' : '?immediate=1'+(prefix?'&prefix='+encodeURIComponent(prefix):'');
+  const r=await api('/api/repo'+q);
+  if(!r.ok) return renderTab();
+  if(!await cardSwap('robjs', async () => repoObjectsHTML(r.json, prefix))) return renderTab();
+  await cardSwap('rusage', async () => repoUsageHTML(r.json.usage||{}));
 }
 
 // S3 access keys live beside the documents they reach, not in Team with the bearer
@@ -102,7 +123,7 @@ AWS_SECRET_ACCESS_KEY=${esc(S.s3New.secret_access_key)}</pre></div>` : '';
     ? `<pre class="wfjson">aws --endpoint-url ${esc(ep)} s3 ls s3://${esc(bucket)}/
 aws --endpoint-url ${esc(ep)} s3 cp report.pdf s3://${esc(bucket)}/reports/</pre>`
     : `<p class="muted">${t('s3off')}</p>`;
-  return `<div class="card" style="margin-top:14px">
+  return `<div class="card" id="s3card" style="margin-top:14px">
     <h3 style="margin:0 0 4px">${t('s3keys')}</h3>
     <div class="muted" style="font-size:12px;margin-bottom:10px">${t('s3hint')}</div>
     ${usage}
@@ -116,11 +137,16 @@ aws --endpoint-url ${esc(ep)} s3 cp report.pdf s3://${esc(bucket)}/reports/</pre
 }
 async function s3Create(){
   const r=await api('/api/s3/credentials',{method:'POST',body:{name:val('s3name')}});
-  if(r.ok){ S.s3New=r.json; toast(tRaw('s3created'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ S.s3New=r.json; toast(tRaw('s3created'),true); s3Refresh(); } else toast(r.json.error||'error');
+}
+// #321: a key write swaps this card and nothing else. An empty answer (the
+// read failed) leaves the card as it was rather than removing it.
+async function s3Refresh(){
+  if(!await cardSwap('s3card', async () => (await s3Card()) || null)) renderTab();
 }
 async function s3Revoke(id){
   const r=await api('/api/s3/credentials/'+encodeURIComponent(id),{method:'DELETE'});
-  if(r.ok){ S.s3New=null; toast(tRaw('revoked'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ S.s3New=null; toast(tRaw('revoked'),true); s3Refresh(); } else toast(r.json.error||'error');
 }
 
 // default the key to the filename, so the common case needs no typing
@@ -171,9 +197,17 @@ async function repoUpload(){
               // `templates/approval.md` from the top left the object stored
               // perfectly well and NOT LISTED — "Uploaded", and then nothing on
               // screen. The e2e gate is what reported it, two screens later.
-              S.repoPrefix = key.indexOf('/')>=0 ? key.slice(0, key.lastIndexOf('/')+1) : '';
-              S.repoShared = false;
-              toast(overwrite ? tRaw('newversion') : tRaw('uploaded'), true); renderTab(); }
+              const dest = key.indexOf('/')>=0 ? key.slice(0, key.lastIndexOf('/')+1) : '';
+              const moved = dest !== (S.repoPrefix||'') || S.repoShared;
+              S.repoPrefix = dest; S.repoShared = false;
+              toast(overwrite ? tRaw('newversion') : tRaw('uploaded'), true);
+              // #321: an upload into the folder on screen refreshes the list;
+              // one into another folder is a navigation, so the tab re-renders.
+              if(moved) return renderTab();
+              const k=document.getElementById('rkey'); if(k) k.value=dest;
+              const o=document.getElementById('rovr'); if(o) o.innerHTML='';
+              const v=document.getElementById('rvis'); if(v) v.disabled=false;
+              repoRefresh(); }
   else toast(j.error||('upload failed ('+res.status+')'));
 }
 
@@ -349,7 +383,7 @@ async function repoUnshare(id,ptype,pid){
 }
 async function repoDelete(id){
   const r=await api('/api/repo-obj/'+encodeURIComponent(id),{method:'DELETE'});
-  if(r.ok){ document.getElementById('rdetail').innerHTML=''; toast(tRaw('deleted'),true); renderTab(); }
+  if(r.ok){ const d=document.getElementById('rdetail'); if(d) d.innerHTML=''; toast(tRaw('deleted'),true); repoRefresh(); }
   else toast(r.json.error||'error');
 }
 
