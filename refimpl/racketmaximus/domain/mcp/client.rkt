@@ -10,7 +10,8 @@
 ;; teardown. Calls on one connection are serialized so concurrent agent requests
 ;; don't interleave.
 
-(require (only-in "../net/remote-detail.rkt" remote-detail))
+(require (only-in "../net/remote-detail.rkt" remote-detail)
+         (only-in "../net/tls.rkt" tls-client-context))
 
 (require (only-in "../../config.rkt" impl-root app-version) json
          racket/string
@@ -147,7 +148,7 @@
     ;; Open and close the connection here, as the LLM client helpers do. http-sendrecv abandons the
     ;; socket underneath the port and collection does not reclaim it, so every MCP call would leak a
     ;; descriptor for the life of the process.
-    (define hc (http-conn-open host #:ssl? ssl? #:port port))
+    (define hc (http-conn-open host #:ssl? (and ssl? (tls-client-context)) #:port port))
     (dynamic-wind
       void
       (lambda ()
