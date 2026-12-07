@@ -40,7 +40,7 @@
          json
          (only-in "../i18n/i18n.rkt" no-i18n))
 
-(provide dkim-configured? dkim-public-record
+(provide dkim-configured? dkim-public-record dkim-key-bits DKIM-RECOMMENDED-BITS
          dkim-body-hash dkim-signing-input dkim-sign-header
          dkim-relaxed-header dkim-relaxed-body dkim-parse-headers)
 
@@ -221,6 +221,36 @@
                      (no-i18n "")))
       (format (no-i18n "~a._domainkey.~a. IN TXT \"v=DKIM1; k=rsa; p=~a\"") selector domain body))
     (lambda () (with-handlers ([exn:fail? void]) (delete-directory/files dir #:must-exist? #f)))))
+
+;; THE KEY'S SIZE, read off the PUBLIC half only. The private PEM goes into
+;; `openssl rsa -pubout` on stdin and the size comes from `openssl rsa -pubin
+;; -text`, so no private parameter is ever printed into a pipe. Nothing refuses a
+;; small key: a stored 2048-bit key works with every receiver and refusing it
+;; would stop mail on an upgrade. `telemachus-secrets dkim` reports it instead,
+;; against DKIM-RECOMMENDED-BITS (CNSA 1.0's interim RSA floor, PP-26-4956;
+;; there is no post-quantum DKIM to move to yet).
+(define DKIM-RECOMMENDED-BITS 3072)
+
+(define (openssl-pipe openssl input . args)
+  (define-values (proc out in err) (apply subprocess #f #f #f openssl args))
+  (write-string input in)
+  (close-output-port in)
+  (define o (port->string out))
+  (define e (port->string err))
+  (subprocess-wait proc)
+  (unless (equal? (subprocess-status proc) 0)
+    (error 'dkim "openssl could not read the key: ~a" (string-trim e)))
+  o)
+
+(define (dkim-key-bits pem)
+  (define openssl (or (find-executable-path "openssl")
+                      (error 'dkim "openssl is not on PATH")))
+  (define pub (openssl-pipe openssl pem (no-i18n "rsa") (no-i18n "-pubout")))
+  (define text (openssl-pipe openssl pub (no-i18n "rsa") (no-i18n "-pubin")
+                             (no-i18n "-noout") (no-i18n "-text")))
+  (define m (regexp-match #px"\\((\\d+) bit\\)" text))
+  (unless m (error 'dkim "openssl did not report a key size"))
+  (string->number (cadr m)))
 
 ;; "Is there a selector AND the key we were handed?" — the two things a signature
 ;; needs.

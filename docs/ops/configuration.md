@@ -454,6 +454,55 @@ not accepted is a **permanent** failure, not retried on the backoff curve, and
 the dead letter names the switch and this variable rather than only quoting
 openssl.
 
+### The DKIM key's size
+
+The DKIM private key is part of the same transport row (`dkim_key`, sealed). Use
+an RSA key of **3072 bits or more**, which is the interim RSA floor NSA's
+PP-26-4956 points to (CNSA 1.0). There is no post-quantum DKIM standard to move to
+yet. A 2048-bit key still works with every receiver, so a smaller key is not
+refused. `telemachus-secrets dkim` prints the key's size on stderr when it is
+under 3072, beside the DNS record it prints on stdout.
+
+```sh
+openssl genrsa -out dkim-2026.pem 3072
+```
+
+Replacing a key means a new selector: publish the new record first, then store
+the key and the selector together, and remove the old record once mail signed
+with it has been delivered.
+
+## Outbound TLS: key-exchange groups
+
+Outbound HTTPS (model endpoints, webhooks, feeds, the S3 blob store) offers
+OpenSSL's default groups. With the OpenSSL in the Nix closure that includes the
+hybrid post-quantum group `X25519MLKEM768`, and it is used whenever the far end
+supports it. There is no `TMACH_*` setting for the group list. OpenSSL's own
+configuration file sets it for every connection this process makes, and
+`test/tls-groups-tests.rkt` checks that the file is honoured.
+
+To require a post-quantum group, for example on a deployment held to CNSA 2.0
+(ML-KEM-1024), point `OPENSSL_CONF` at a file like this before the server starts:
+
+```ini
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+Groups = SecP384r1MLKEM1024:X25519MLKEM768
+```
+
+A connection to an endpoint that offers none of the listed groups then fails at
+the handshake. Leave a classical group (`X25519`) at the end of the list if some
+endpoints you call are not post-quantum yet. The same file reaches the reference
+worker, and the SMTP transport, because they use the same OpenSSL. It applies to
+inbound TLS terminated in this process (`TMACH_TLS`) too, though only the outbound
+case is tested; behind a proxy, set the groups there.
+
 ## Multi-tenancy and hosted mode
 
 | Variable | Default | What it does |

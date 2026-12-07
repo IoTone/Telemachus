@@ -6875,3 +6875,20 @@ recommendation until confirmed.
 | **VAG‑16** | Speech in the client (WASM / WebGPU, or device speech APIs) | **A first-class placement: the client sends text turns, and its own voice detection POSTs the cancel** · vs server-side speech only | Audio never leaves the device, speech costs the server nothing, and voice-activated barge-in works on the half-duplex contract with no media worker. A client-made transcript is trusted as typed text is. Echo cancellation quality is measured per browser, not assumed. |
 | **VAG‑17** | A browser tab as a pull worker | **Built as an option: a same-origin page that claims `speech.*` and `infer.chat` jobs over the existing worker wire** · vs native workers only | The wire is plain HTTP, so nothing new is needed on the server but the page. Its limits are stated: job content reaches that device, the token is memory-only and short-lived and does not rotate, a hidden tab must report `paused`, and it is slower than native. |
 | **VAG‑18** | A WASM runtime as a server-side worker | **Declined** · vs wasmtime with a neural-network extension | Where a native engine runs, WASM is the slower way to run the same model. Nothing is lost: placement C covers the case where nothing can be installed. |
+
+## The Dec 2026 security audit: what was left after the four fixes (7 Dec 2026)
+
+The audit of 6 Dec 2026 was fixed in #324 (outbound TLS), #325 (ML-DSA-87 receipts
+and signed releases), #326 (closure SBOM, nixpkgs, image pins) and #327 (KDF and
+challenge hashes). These are the items that needed a decision rather than a fix.
+
+| # | Decision | Recommendation · alternatives | Why it matters |
+|---|---|---|---|
+| **TLS‑7** | How a deployment chooses its key-exchange groups | **OpenSSL's own configuration file (`OPENSSL_CONF`, a `Groups` line under `system_default`); no `TMACH_*` setting** · vs a variable applied through FFI | Racket's `openssl` library has no call for the group list, but it initialises libssl with the default configuration loaded, so the file governs every context the process makes: outbound, the worker, SMTP and in-process inbound TLS. Measured: a client given `Groups = X25519` was refused by a server offering only `X25519MLKEM768`, and connected with no file. `test/tls-groups-tests.rkt` keeps that true. A variable would be a second place the same setting could live and disagree with the first. |
+| **TLS‑8** | Recording which group each outbound connection negotiated | **Not built** · vs a field on every model request log row | The binding exposes no accessor for the negotiated group, so this would be FFI on a live `SSL*` on every request path for a report. TLS‑7's file is the control; `openssl s_client -connect host:443 -groups …` answers the question for one endpoint on demand. Revisit if Racket's binding gains the accessor. |
+| **CNSA‑1** | SHA-256 in content addressing, the audit chain and the review chain, where CNSA 2.0 names SHA-384/512 | **Kept** · vs moving to SHA-384 | No known quantum attack makes SHA-256 collisions practical; Grover leaves preimage resistance at about 128 bits. Changing it rewrites every blob address (the digest IS the key), every chain link and every retained anchor receipt, and `CHAIN-VERSION` is frozen for that reason. The receipts that make the chains verifiable years later now carry ML-DSA-87 (#325), which is the long-lived part. A deployment that must meet CNSA 2.0 to the letter needs this revisited as its own versioned migration, not a silent change. |
+| **DKIM‑1** | DKIM key size | **3072-bit RSA recommended, reported not refused** · vs refusing keys under 3072 | A 2048-bit key works with every receiver; refusing it would stop an instance's mail on upgrade. `telemachus-secrets dkim` prints the size on stderr when it is under 3072. There is no post-quantum DKIM standard yet. |
+
+Still open and tracked rather than decided: two critical CVEs in the Nix closure,
+libssh2 1.11.1 and perl 5.42.3, have no fixed release. Re-scan the closure SBOM
+(`scripts/sbom-nix.sh`, from #326) after each `flake.lock` bump.
