@@ -3,7 +3,7 @@
 ;; test/tls-groups-tests.rkt — which key-exchange groups an outbound connection
 ;; offers is set by OpenSSL's own configuration file, and this is the proof.
 ;;
-;; There is no TMACH_* setting for TLS groups (TLS-7 in docs/design/decisions.md):
+;; There is no TMACH_* setting for TLS groups (TLS-9 in docs/design/decisions.md):
 ;; Racket's `openssl` library has no call for SSL_CTX_set1_groups_list, but it
 ;; initialises libssl with the default configuration loaded, so a `Groups` line
 ;; under `system_default` in the file OPENSSL_CONF names governs every context
