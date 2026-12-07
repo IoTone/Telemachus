@@ -557,7 +557,14 @@ try {
   ok('…and the export label follows the format',
     /\.org/.test(await page.textContent('#edexp_note')), await page.textContent('#edexp_note'));
   await page.evaluate(() => window.doCreateNote());
-  await page.waitForTimeout(600);
+  // Poll for the stored note rather than sleeping a fixed 600 ms: the write is
+  // async, and on a slow runner the single read came back before it landed.
+  // A wait cannot create a note that was never written, so this still fails
+  // when the write does.
+  await until(page, async () => {
+    const r = await fetch('/api/notes', { headers: { Authorization: 'Bearer ' + S.token } });
+    return (await r.json()).notes.some(x => x.title === 'Org note');
+  });
   {
     const got = await page.evaluate(async () => {
       const r = await fetch('/api/notes', { headers: { Authorization: 'Bearer ' + S.token } });
