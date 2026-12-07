@@ -78,6 +78,12 @@ required, but the image is built to run under all three and
 - **An SBOM at `/share/telemachus/sbom.json`**, a flat inventory of the image's
   Nix runtime closure. Verify it against the source with
   `nix path-info -r .#telemachus`.
+  It carries names, versions and store paths, not the CPE identifiers a
+  vulnerability scanner matches on. For a scan, generate a CycloneDX SBOM of
+  the same closure on the build host with
+  `nix shell nixpkgs#sbomnix nixpkgs#git --command bash scripts/sbom-nix.sh`
+  (on Linux for the image), and give it to grype (`grype sbom:<file>`) or
+  any scanner that reads CycloneDX.
 - **`/data` declared as a VOLUME**, so a plain `docker run` with no `-v` still
   keeps documents across a restart instead of losing them with the container.
 
