@@ -135,7 +135,15 @@ the key in its environment (either order works — a plaintext row reads with or
 without a key; a sealed row needs it).
 
 A passphrase is accepted in place of 64 hex characters and is stretched with
-PBKDF2; it is not truncated. `keygen` is still the better answer.
+PBKDF2-HMAC-SHA512; it is not truncated. `keygen` is still the better answer.
+
+**Upgrading an instance that uses a passphrase** (SEC-14, Dec 2026). Before
+then a passphrase was stretched with PBKDF2-HMAC-SHA1, which gives a different
+key from the same passphrase. Nothing to do at upgrade time: every value sealed
+under the old derivation still opens, and new values use the new one. The key
+id on the boot line and `GET /api/admin/status` changes. To move the old rows
+over, run `racket cli/telemachus-secrets.rkt rewrap` once; afterwards `status`
+reports every row under the new id. A 64-hex key is unaffected.
 
 > **Losing the key loses the secrets it sealed.** Every TOTP seed and S3 secret
 > becomes unreadable — users re-enrol their second factor (§6) and re-issue their
