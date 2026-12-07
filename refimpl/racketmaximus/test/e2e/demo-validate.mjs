@@ -530,6 +530,11 @@ try {
   // visibility are all plain inputs); what this block is about is that the
   // FORMAT switch does not do the same thing.
   await page.evaluate(() => edToggle('note', 'preview', 'side'));
+  // The toggle's render keeps the old screen up, marked aria-busy, until it
+  // lands (#321), so the selector can match before the form is repainted. A
+  // title typed in that window is wiped by the repaint and the note is never
+  // created; it failed this way in CI on #325 and #327. Wait for the render.
+  await settled(page);
   await page.waitForSelector('#edprev_note', { timeout: 5000 });
   await page.fill('#nt', 'Org note');
   await page.fill('#nb', '* A headline\n\nwith *bold* text');
@@ -552,7 +557,14 @@ try {
   ok('…and the export label follows the format',
     /\.org/.test(await page.textContent('#edexp_note')), await page.textContent('#edexp_note'));
   await page.evaluate(() => window.doCreateNote());
-  await page.waitForTimeout(600);
+  // Poll for the stored note rather than sleeping a fixed 600 ms: the write is
+  // async, and on a slow runner the single read came back before it landed.
+  // A wait cannot create a note that was never written, so this still fails
+  // when the write does.
+  await until(page, async () => {
+    const r = await fetch('/api/notes', { headers: { Authorization: 'Bearer ' + S.token } });
+    return (await r.json()).notes.some(x => x.title === 'Org note');
+  });
   {
     const got = await page.evaluate(async () => {
       const r = await fetch('/api/notes', { headers: { Authorization: 'Bearer ' + S.token } });

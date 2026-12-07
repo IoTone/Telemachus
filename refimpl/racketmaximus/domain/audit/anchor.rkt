@@ -49,15 +49,21 @@
          (only-in "../authz/signing.rkt"
                   anchor-key-seed anchor-signing-enabled? ed25519-public-key
                   ed25519-sign ed25519-verify? bytes->hex hex->bytes)
+         (only-in "../authz/pq-signing.rkt"
+                  anchor-pq-seed mldsa87-public-key mldsa87-sign mldsa87-verify?)
          (only-in "../settings/settings.rkt" setting-ref setting-set!)
          (only-in "./chain.rkt" audit-chain-heads)
          (only-in "../review/review.rkt" review-chain-heads))
 
 (provide anchor-emit! anchor-receipts anchor-receipt-count anchor-status
          anchor-export-jsonl anchor-verify-series anchor-public-key-hex
-         ANCHOR-VERSION)
+         ANCHOR-VERSION ANCHOR-VERSION-PQ)
 
 (define ANCHOR-VERSION "telemachus.anchor.v1")
+;; v2 (ANCHOR-11): the same payload with the ML-DSA-87 public key inserted
+;; after the Ed25519 one, signed by BOTH keys. The first six fields keep their
+;; positions, so everything that reads a v1 payload by index reads a v2 one.
+(define ANCHOR-VERSION-PQ "telemachus.anchor.v2")
 
 ;; The instance's own name for its receipt series. It NAMES the series rather than
 ;; authenticating it — seq and prev_hash are what make a receipt hard to replay —
@@ -90,10 +96,11 @@
         (let ([h (hash-ref r 'head)]) (if (string? h) h ""))
         (hash-ref r 'entries)))
 
-(define (receipt-payload iid seq prev emitted pubkey rows)
+(define (receipt-payload iid seq prev emitted pubkey rows #:pq-pubkey [pq #f])
   (jsexpr->string
-   (list ANCHOR-VERSION iid seq (or prev "") emitted pubkey
-         (map chain-row->list rows))))
+   (if pq
+       (list ANCHOR-VERSION-PQ iid seq (or prev "") emitted pubkey pq (map chain-row->list rows))
+       (list ANCHOR-VERSION iid seq (or prev "") emitted pubkey (map chain-row->list rows)))))
 
 ;; ---- emitting -----------------------------------------------------------------
 
@@ -122,6 +129,11 @@
                     "Generate one with `racket cli/telemachus-anchor.rkt keygen` and set "
                     "TMACH_ANCHOR_KEY.")))
   (define pubkey (bytes->hex (ed25519-public-key seed)))
+  ;; A second, post-quantum signature when a key for it is configured
+  ;; (ANCHOR-11). Read before anything is written: a malformed key is refused
+  ;; here rather than after a receipt row exists.
+  (define pq-seed (anchor-pq-seed))
+  (define pq-pubkey (and pq-seed (bytes->hex (mldsa87-public-key pq-seed))))
   (define iid (instance-id conn))
   (define rows (append (audit-chain-heads conn) (review-chain-heads conn)))
   (define prev-row (newest conn))
@@ -130,17 +142,18 @@
                                     (and (not (sql-null? h)) h))))
   (define seq (add1 prev-seq))
   (define emitted (current-seconds))
-  (define payload (receipt-payload iid seq prev-hash emitted pubkey rows))
+  (define payload (receipt-payload iid seq prev-hash emitted pubkey rows #:pq-pubkey pq-pubkey))
   (define hash (sha256-hex (string->bytes/utf-8 payload)))
   (define sig (bytes->hex (ed25519-sign seed (string->bytes/utf-8 payload))))
+  (define pq-sig (and pq-seed (bytes->hex (mldsa87-sign pq-seed (string->bytes/utf-8 payload)))))
   (define id (new-id))
   (query-exec conn
     (string-append "INSERT INTO anchor_receipts "
                    "(id, seq, prev_hash, hash, payload, signature, public_key, instance_id, "
-                   " emitted_epoch, chains, created_by) "
-                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                   " emitted_epoch, chains, created_by, pq_signature, pq_public_key) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
     id seq (or prev-hash sql-null) hash payload sig pubkey iid emitted (length rows)
-    (or actor-id sql-null))
+    (or actor-id sql-null) (or pq-sig sql-null) (or pq-pubkey sql-null))
   ;; Taking a measurement of the log and sending it off the box is exactly the
   ;; event a later reader wants to find — `audit.exported` audits itself for the
   ;; same reason. The meta carries the sequence and the hash and no head: a head
@@ -157,16 +170,18 @@
           #:team-id (or team-id sql-null)
           #:resource-type "anchor_receipt" #:resource-id id
           #:result "ok"
-          #:meta (jsexpr->string (hasheq 'seq seq 'hash hash 'chains (length rows))))
+          #:meta (jsexpr->string (hasheq 'seq seq 'hash hash 'chains (length rows)
+                                         'post_quantum (and pq-sig #t))))
   (row->receipt
    (vector id seq (or prev-hash sql-null) hash payload sig pubkey iid emitted (length rows)
-           (or actor-id sql-null))))
+           (or actor-id sql-null) (or pq-sig sql-null) (or pq-pubkey sql-null))))
 
 ;; ---- reading ------------------------------------------------------------------
 
 (define RSELECT
   (string-append "SELECT id, seq, prev_hash, hash, payload, signature, public_key, "
-                 "instance_id, emitted_epoch, chains, created_by FROM anchor_receipts "))
+                 "instance_id, emitted_epoch, chains, created_by, pq_signature, pq_public_key "
+                 "FROM anchor_receipts "))
 
 (define (nzs v) (if (sql-null? v) 'null v))
 
@@ -185,7 +200,9 @@
           'instance_id (vector-ref r 7)
           'emitted_epoch (vector-ref r 8)
           'chains (vector-ref r 9)
-          'created_by (nzs (vector-ref r 10))))
+          'created_by (nzs (vector-ref r 10))
+          'pq_signature (nzs (vector-ref r 11))
+          'pq_public_key (nzs (vector-ref r 12))))
 
 (define (anchor-receipts conn #:limit [lim 100] #:since-seq [since #f])
   (define rows
@@ -211,7 +228,11 @@
           'receipts (anchor-receipt-count conn)
           'latest_seq (if r (vector-ref r 0) 'null)
           'latest_hash (if r (vector-ref r 1) 'null)
-          'anchor_version ANCHOR-VERSION))
+          'anchor_version (if (anchor-pq-seed) ANCHOR-VERSION-PQ ANCHOR-VERSION)
+          'post_quantum (and (anchor-pq-seed) #t)
+          ;; the 2,592-byte key is long; a fingerprint is what a person compares
+          'pq_public_key_sha256 (let ([s (anchor-pq-seed)])
+                                  (if s (sha256-hex (mldsa87-public-key s)) 'null))))
 
 ;; JSONL, newest LAST, so a retention system appends and the file reads in
 ;; sequence order — the shape `audit-export-jsonl` chose, for the same reason.
@@ -235,10 +256,19 @@
 ;; nothing — a forger supplies both — so without an expected key this reports
 ;; what it could check and declines to say "verified". Saying what was NOT checked
 ;; is the honest failure; implying a check that could not happen is not.
-(define (anchor-verify-series receipts #:public-key [expected-pubkey-hex #f])
+(define (anchor-verify-series receipts #:public-key [expected-pubkey-hex #f]
+                              #:pq-public-key [expected-pq-hex #f])
   (define expected (and expected-pubkey-hex
                         (with-handlers ([exn:fail? (lambda (_) #f)])
                           (hex->bytes (string-trim expected-pubkey-hex)))))
+  (define expected-pq (and expected-pq-hex
+                           (with-handlers ([exn:fail? (lambda (_) #f)])
+                             (hex->bytes (string-trim expected-pq-hex)))))
+  ;; the first receipt carrying the second signature, or #f
+  (define first-pq
+    (for/first ([r (in-list receipts)]
+                #:when (equal? (parsed-field (hash-ref r 'payload "") 0) ANCHOR-VERSION-PQ))
+      (hash-ref r 'seq #f)))
   ;; Every key the OK branch reports, so a caller can print one shape whichever
   ;; way the answer went — the CLI printed `last_seq` unconditionally and a
   ;; failure turned into `hash-ref: no value found for key`, i.e. a verdict
@@ -253,6 +283,8 @@
   (cond
     [(and expected-pubkey-hex (not expected))
      (fail #f "the expected public key is not hex")]
+    [(and expected-pq-hex (not expected-pq))
+     (fail #f "the expected post-quantum public key is not hex")]
     [(null? receipts) (hasheq 'ok #t 'checked 0 'broken_at 'null 'problem 'null
                               'verified #f 'self_consistent #t 'complete #f
                               'signed_by 'null 'instance_id 'null
@@ -279,6 +311,10 @@
           ;; earlier ones were suppressed" happened, and it says that too.
           (hasheq 'ok #t 'checked n 'broken_at 'null 'problem 'null
                   'verified (and expected #t) 'self_consistent #t
+                  ;; from which receipt the series carries ML-DSA-87, and whether
+                  ;; that was checked against a key supplied out of band
+                  'post_quantum_from (or first-pq 'null)
+                  'pq_verified (and expected-pq first-pq #t)
                   'complete complete?
                   'signed_by (or signed-by 'null) 'instance_id (or iid 'null)
                   'first_seq (or first-seq 'null)
@@ -295,7 +331,7 @@
           (define r (car rs))
           (define (g k) (hash-ref r k #f))
           (define payload (g 'payload))
-          (define problem (receipt-problem r prev expected iid))
+          (define problem (receipt-problem r prev expected iid expected-pq))
           (cond
             [problem (fail (or (g 'seq) 'null) problem
                            (hasheq 'checked n
@@ -319,7 +355,7 @@
     (define j (string->jsexpr payload))
     (and (list? j) (> (length j) i) (list-ref j i))))
 
-(define (receipt-problem r prev expected iid)
+(define (receipt-problem r prev expected iid [expected-pq #f])
   (define (g k) (hash-ref r k #f))
   (define payload (g 'payload))
   (define seq (g 'seq))
@@ -330,8 +366,18 @@
     [(not (exact-integer? seq)) "a receipt has no sequence number"]
     [(not (string? sig)) "a receipt has no signature"]
     [(not (string? pk)) "a receipt names no public key"]
-    [(not (equal? (parsed-field payload 0) ANCHOR-VERSION))
+    [(not (member (parsed-field payload 0) (list ANCHOR-VERSION ANCHOR-VERSION-PQ)))
      (format "receipt ~a was made by another anchor version" seq)]
+    ;; A DOWNGRADE (ANCHOR-13): once a series carries the post-quantum
+    ;; signature, a later receipt without it is what somebody able to forge
+    ;; Ed25519 alone would produce. v1 receipts BEFORE the first v2 are the
+    ;; transition and are fine.
+    [(and prev (equal? (parsed-field (hash-ref prev 'payload "") 0) ANCHOR-VERSION-PQ)
+          (equal? (parsed-field payload 0) ANCHOR-VERSION))
+     (format "receipt ~a drops the post-quantum signature receipt ~a carried" seq (hash-ref prev 'seq))]
+    [(and (equal? (parsed-field payload 0) ANCHOR-VERSION-PQ)
+          (pq-problem r payload seq expected-pq))
+     => values]
     ;; the hash is a convenience column; the payload is what was signed
     [(and (string? (g 'hash))
           (not (equal? (g 'hash) (sha256-hex (string->bytes/utf-8 payload)))))
@@ -361,4 +407,23 @@
              seq (hash-ref prev 'seq))]
     [(and prev (not (equal? (parsed-field payload 3) (hash-ref prev 'hash))))
      (format "receipt ~a's signed predecessor is not receipt ~a" seq (hash-ref prev 'seq))]
+    [else #f]))
+
+;; The second signature of a v2 receipt: present, naming the key its signed
+;; payload names, and valid under the expected key when one was supplied, else
+;; under the key it carries. Answers #f or a problem string.
+(define (pq-problem r payload seq expected-pq)
+  (define sig (hash-ref r 'pq_signature #f))
+  (define pk (hash-ref r 'pq_public_key #f))
+  (cond
+    [(not (string? sig)) (format "receipt ~a has no post-quantum signature" seq)]
+    [(not (string? pk)) (format "receipt ~a names no post-quantum public key" seq)]
+    [(not (equal? (parsed-field payload 6) pk))
+     (format "receipt ~a's post-quantum key disagrees with its signed payload" seq)]
+    [(not (let ([key (or expected-pq (with-handlers ([exn:fail? (lambda (_) #f)]) (hex->bytes pk)))]
+                [sigb (with-handlers ([exn:fail? (lambda (_) #f)]) (hex->bytes sig))])
+            (and key sigb (mldsa87-verify? key (string->bytes/utf-8 payload) sigb))))
+     (if expected-pq
+         (format "receipt ~a is not signed by the expected post-quantum key" seq)
+         (format "receipt ~a's post-quantum signature does not check against the key it carries" seq))]
     [else #f]))
