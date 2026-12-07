@@ -10447,6 +10447,31 @@ raco test test/tls-tests.rkt   # 9 cases; five controls, all biting
 - Racket's default trust source on macOS is the keychain; in the container it
   is `SSL_CERT_FILE`, which the image sets.
 
+## Post-quantum signatures: receipts and releases (ANCHOR‑11…15, REL‑SIGN‑1…4)
+
+`domain/authz/pq-signing.rkt` (ML-DSA-87 over libcrypto), `telemachus.anchor.v2`
+receipts, migration `0083-anchor-pq`, and `scripts/release/{sign,verify,smoke}.sh`.
+
+```sh
+raco test test/pq-signing-tests.rkt test/anchor-tests.rkt   # 8 + existing; three controls, all biting
+nix shell nixpkgs#openssl nixpkgs#git --command bash scripts/release/smoke.sh
+```
+
+- **ML-DSA HAS NO `EVP_PKEY_*` INTEGER ID**, so the key is built by name with
+  `EVP_PKEY_fromdata` and a `seed` parameter. Two things crashed the prototype:
+  the OSSL_PARAM array, its name and its data must be in NON-MOVING memory
+  (`malloc 'raw`), and the out-pointer must start NULL (`_ptr io`, not
+  `_ptr o`): OpenSSL reads it first. The struct is filled by hand rather than
+  returned by value from `OSSL_PARAM_construct_*`.
+- **The oracle is the `openssl` CLI**: same public key from the same seed, and
+  `pkeyutl -verify -rawin` accepts our signature. Never a recalled vector.
+- **A v2 receipt needs BOTH keys**; with no `TMACH_ANCHOR_PQ_KEY` receipts are v1
+  exactly as before. **v2 → v1 fails verification** (a downgrade).
+- **Inside `nix develop` on macOS, `git` is Apple's stub and fails**, so the
+  release scripts run under `nix shell nixpkgs#openssl nixpkgs#git`.
+- **The owner generates the release key**; tooling here never does. Until
+  `keys/release-mldsa87.pub.pem` is committed, `sign.sh` cannot check the key.
+
 ## Crypto hygiene from the Dec 2026 audit (SEC‑14…16)
 
 ```sh
