@@ -99,7 +99,11 @@
   .bubble{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
   .bubble .q{color:var(--muted);font-size:13px} .toast{position:fixed;right:16px;bottom:16px;max-width:340px;padding:12px 14px;border-radius:10px;
          background:#2e1c18;border:1px solid #5e332c;color:#f2c9bf;box-shadow:0 8px 30px rgba(0,0,0,.4);opacity:0;transform:translateY(8px);transition:.2s}
-  .toast.show{opacity:1;transform:none} .toast.ok{background:#1a2415;border-color:#3a4a24;color:#d3e6ae}
+  .toast.show{opacity:1;transform:none;pointer-events:auto;cursor:pointer} .toast.ok{background:#1a2415;border-color:#3a4a24;color:#d3e6ae}
+  /* #321: a hidden toast is transparent but still on top of the corner it sits in; it must not eat clicks. */
+  .toast{pointer-events:none}
+  /* #321: the tab being refreshed in place stays visible and inert until the new content lands. */
+  #main[aria-busy="true"]{pointer-events:none}
   /* issue #38: the inactivity warning. Fixed to the TOP so it cannot be mistaken
      for a toast, which is transient by convention and this is not. */
   .idlebar{position:fixed;left:50%;top:0;transform:translateX(-50%);z-index:60;display:flex;gap:10px;

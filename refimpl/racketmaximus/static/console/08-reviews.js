@@ -32,16 +32,22 @@ function reviewCard(v, open){
   return `<div class="card" style="margin-top:14px">${head}${body}${actions}</div>`;
 }
 async function reviewsView(){
+  return `<h2>${t('reviews')}</h2>${await reviewsBodyHTML()}`;
+}
+// #321: the switch and the list are one region, swapped together, so a decision
+// takes its card off the pending list without re-reading the whole tab.
+async function reviewsBodyHTML(){
   const show = S.revShow || 'pending';
   const r = await api('/api/reviews?status='+encodeURIComponent(show));
   const items = (r.ok && r.json.reviews) ? r.json.reviews : [];
   const pick = ['pending','decided'].map(x=>
-    `<button class="btn sm ${show===x?'':'ghost'}" data-h-click="${H((el,ev)=>{S.revShow=x; renderTab();})}">${x==='pending'?t('reviewpending'):t('reviewdecided')}</button>`).join(' ');
+    `<button class="btn sm ${show===x?'':'ghost'}" data-h-click="${H((el,ev)=>{S.revShow=x; reviewsRefresh();})}">${x==='pending'?t('reviewpending'):t('reviewdecided')}</button>`).join(' ');
   const list = items.length
     ? items.map(v=>reviewCard(v, show==='pending')).join('')
     : `<div class="card" style="margin-top:14px"><p class="muted">${t('reviewnone')}</p></div>`;
-  return `<h2>${t('reviews')}</h2><div class="row">${pick}</div>${list}`;
+  return `<div id="revbody"><div class="row">${pick}</div>${list}</div>`;
 }
+async function reviewsRefresh(){ if(!await cardSwap('revbody', reviewsBodyHTML)) renderTab(); }
 async function doDecide(v, verdict){
   const answers = {};
   (v.checklist||[]).forEach(c=>{ const e=document.getElementById('rvq_'+v.id+'_'+c.key);
@@ -49,7 +55,7 @@ async function doDecide(v, verdict){
   const rt = document.getElementById('rvr_'+v.id);
   const r = await api('/api/reviews/'+v.id+'/decide',
                       {method:'POST', body:{verdict, rationale:(rt?rt.value:''), answers}});
-  if(r.ok){ toast(tRaw('reviewrecorded'), true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('reviewrecorded'), true); await reviewsRefresh(); } else toast(r.json.error||'error');
 }
 // a queued job the platform is holding says so beside its status (issue #55).
 // `waiting` is ABSENT when nothing holds it — it is then simply waiting for a

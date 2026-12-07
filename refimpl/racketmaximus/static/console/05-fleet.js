@@ -35,7 +35,19 @@ function wkAge(sec){
 const WKWINDOWS = [6, 24, 168, 720];
 function wkWindowLabel(h){ return h<48 ? h+'h' : Math.round(h/24)+'d'; }
 function wkHours(){ return WKWINDOWS.indexOf(S.wkHours)>=0 ? S.wkHours : 24; }
-function wkSetHours(h){ S.wkHours = h; renderTab(); }
+function wkSetHours(h){ S.wkHours = h; wkRefresh(); }
+// #321: A WORKER CHANGE REFRESHES THE WORKERS CARD, NOT THE TAB. The card is the
+// same on Admin and Health (`workersCard` is their one builder), and it holds
+// everything these handlers change: the rows, the create form and the one-time
+// token panel. Admin's render is eight requests; this is two. Falls back to a
+// tab render when the card is not on screen.
+async function wkRefresh(){
+  const swapped = await cardSwap('wkcard', async () => {
+    const [xr, fr] = await Promise.all([api('/api/executors'), api('/api/admin/workers'+fleetQuery())]);
+    return (xr.ok && fr.ok) ? workersCard(xr, fr) : null;
+  });
+  if (!swapped) renderTab();
+}
 function fleetQuery(){ return '?hours='+wkHours(); }
 function wkHealth(st){
   const cls = st==='active' ? 'ok' : (st==='stale' ? 'warn' : '');
@@ -173,7 +185,7 @@ function workersCard(xr, fr){
       <p class="mono" style="word-break:break-all">${esc(S.wkToken.token)}</p>
       <p class="muted">${t('wktokenhint')}</p>
       <p class="mono muted" style="word-break:break-all">racket cli/telemachus-worker.rkt --url ${esc(location.origin)} --token &lt;${t('wktokenph')}&gt;</p>
-      <button class="btn sm ghost" data-h-click="${H(()=>{S.wkToken=null;renderTab();})}">${t('wkgotit')}</button></div>` : '';
+      <button class="btn sm ghost" data-h-click="${H(()=>{S.wkToken=null;wkRefresh();})}">${t('wkgotit')}</button></div>` : '';
 
   return `<div class="card" id="wkcard" style="margin-top:14px"><h3>${t('workers')} <span class="muted" style="font-size:13px">— ${t('workershint')}</span></h3>
     <p>${sum}</p>
@@ -198,7 +210,7 @@ function workersCard(xr, fr){
 }
 async function wkAdmin(id, what){
   const r=await api('/api/executors/'+encodeURIComponent(id)+'/'+what, {method:'POST'});
-  if(r.ok){ toast(tRaw(what==='drain'?'wkdrainedok':'wkresumedok'), true); renderTab(); }
+  if(r.ok){ toast(tRaw(what==='drain'?'wkdrainedok':'wkresumedok'), true); wkRefresh(); qRefresh(); }
   else toast(r.json.error||'error');
 }
 // The confirmation says what a retire COSTS and names the reversible thing to do
@@ -207,7 +219,7 @@ async function wkAdmin(id, what){
 async function wkRetire(id, name){
   if(!confirm(tRaw('wkretireconfirm').replace('{name}', name))) return;
   const r=await api('/api/executors/'+encodeURIComponent(id), {method:'DELETE'});
-  if(r.ok){ toast(tRaw('deleted'), true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('deleted'), true); wkRefresh(); qRefresh(); } else toast(r.json.error||'error');
 }
 // The worker token is in the create response and NEVER again, so it is parked in
 // S and shown until the operator dismisses it — not toasted, which scrolls away.
@@ -218,7 +230,7 @@ async function wkCreate(){
   const r=await api('/api/executors', {method:'POST', body:{name, mode:'pull', model: model||undefined}});
   if(!r.ok){ toast(r.json.error||'error'); return; }
   S.wkToken={token:r.json.worker_token||'', name};
-  toast(tRaw('wkcreated'), true); renderTab();
+  toast(tRaw('wkcreated'), true); wkRefresh();
 }
 
 

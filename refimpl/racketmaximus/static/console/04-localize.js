@@ -8,32 +8,57 @@ const L10N_STATUS_BADGE = {
 function l10nBadge(st){
   return `<span class="${L10N_STATUS_BADGE[st]||'badge'}">${esc(st.replace('_',' '))}</span>`;
 }
-async function localizeView(){
+// #321: one read for both cards. The messages card's namespace filter comes
+// from the coverage figures, so the two are always fetched together.
+async function l10nLoad(){
   const S3 = S.l10n;
   const cov = await api(`/api/l10n/coverage?locale=${encodeURIComponent(S3.locale)}`);
-  if(!cov.ok) return `<h2>${t('localize')}</h2><p class="badge bad">${esc(cov.json.error||'error')}</p>`;
-  const c = cov.json;
-  const known = Array.from(new Set([...(c.locales||[]), 'ja','nl','es-419'])).filter(x=>x!=='en').sort();
-
+  if(!cov.ok) return {error: cov.json.error||'error'};
   const qs = new URLSearchParams({locale:S3.locale, limit:'50', offset:String(S3.offset)});
   if(S3.status) qs.set('status', S3.status);
   if(S3.ns)     qs.set('namespace', S3.ns);
   if(S3.q)      qs.set('q', S3.q);
   const ms = await api('/api/l10n/messages?'+qs.toString());
-  const items = ms.ok ? ms.json.items : [];
-  const total = ms.ok ? ms.json.total : 0;
-
+  return {c: cov.json, items: ms.ok ? ms.json.items : [], total: ms.ok ? ms.json.total : 0};
+}
+async function localizeView(){
+  const d = await l10nLoad();
+  if(d.error) return `<h2>${t('localize')}</h2><p class="badge bad">${esc(d.error)}</p>`;
+  return `<h2>${t('localize')}</h2>
+    <p class="muted" style="margin-top:0">${t('l10nhint')}</p>
+    ${l10nCovHTML(d.c)}
+    ${l10nMsgsHTML(d.c, d.items, d.total)}`;
+}
+function l10nCovHTML(c){
+  const S3 = S.l10n;
+  const known = Array.from(new Set([...(c.locales||[]), 'ja','nl','es-419'])).filter(x=>x!=='en').sort();
   const manage = canPerm('localization:manage');
-  const review = canPerm('localization:review');
-  const write  = canPerm('localization:translate');
-
   const bar = `<div style="height:8px;background:var(--panel2);border-radius:999px;overflow:hidden;margin:6px 0 2px">
       <div style="height:100%;width:${c.pct}%;background:var(--ok)"></div></div>`;
-
   const statusCounts = Object.entries(c.by_status||{})
     .filter(([,n])=>n>0)
     .map(([k,n])=>`${l10nBadge(k)} ${n}`).join(' &nbsp; ');
-
+  return `<div class="card" id="l10ncov">
+      <div class="row" style="align-items:end">
+        <div style="flex:0 0 170px"><label>${t('l10ntarget')}</label>
+          <select data-h-change="${H((el,ev)=>l10nSetLocale(el.value))}">
+            ${known.map(l=>`<option value="${esc(l)}" ${l===S3.locale?'selected':''}>${esc(l)}</option>`).join('')}
+          </select></div>
+        <div style="flex:2">
+          <label>${t('l10ncoverage')} — ${c.approved} / ${c.total} (${c.pct}%)</label>
+          ${bar}<div style="font-size:12px">${statusCounts}</div></div>
+        <div style="flex:0 0 auto">
+          ${manage?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>l10nImport())}">${t('l10nimport')}</button>
+                    <button class="btn sm" data-h-click="${H((el,ev)=>l10nDraft())}">${t('l10ndraft')}</button>
+                    <button class="btn sm ghost" data-h-click="${H((el,ev)=>l10nExport())}">${t('l10nexport')}</button>`:''}
+        </div>
+      </div>
+    </div>`;
+}
+function l10nMsgsHTML(c, items, total){
+  const S3 = S.l10n;
+  const review = canPerm('localization:review');
+  const write  = canPerm('localization:translate');
   const rows = items.map(i=>{
     const tid = i.translation_id;
     const mine = i.translated_by && S.me && i.translated_by === S.me.user_id;
@@ -51,31 +76,11 @@ async function localizeView(){
         ${(review && mine && tid && i.status!=='approved')?`<span class="muted" style="font-size:12px">${t('l10nself')}</span>`:''}
       </td></tr>`;
   }).join('');
-
   const pager = `<div class="row" style="margin-top:8px">
       ${S3.offset>0?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>l10nPage((Math.max(0,S3.offset-50))))}">« prev</button>`:''}
       ${(S3.offset+50)<total?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>l10nPage((S3.offset+50)))}">next »</button>`:''}
       <span class="muted" style="font-size:12px;align-self:center">${S3.offset+1}–${Math.min(S3.offset+50,total)} / ${total}</span></div>`;
-
-  return `<h2>${t('localize')}</h2>
-    <p class="muted" style="margin-top:0">${t('l10nhint')}</p>
-    <div class="card">
-      <div class="row" style="align-items:end">
-        <div style="flex:0 0 170px"><label>${t('l10ntarget')}</label>
-          <select data-h-change="${H((el,ev)=>l10nSetLocale(el.value))}">
-            ${known.map(l=>`<option value="${esc(l)}" ${l===S3.locale?'selected':''}>${esc(l)}</option>`).join('')}
-          </select></div>
-        <div style="flex:2">
-          <label>${t('l10ncoverage')} — ${c.approved} / ${c.total} (${c.pct}%)</label>
-          ${bar}<div style="font-size:12px">${statusCounts}</div></div>
-        <div style="flex:0 0 auto">
-          ${manage?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>l10nImport())}">${t('l10nimport')}</button>
-                    <button class="btn sm" data-h-click="${H((el,ev)=>l10nDraft())}">${t('l10ndraft')}</button>
-                    <button class="btn sm ghost" data-h-click="${H((el,ev)=>l10nExport())}">${t('l10nexport')}</button>`:''}
-        </div>
-      </div>
-    </div>
-    <div class="card" style="margin-top:14px">
+  return `<div class="card" id="l10nmsgs" style="margin-top:14px">
       <div class="row" style="align-items:end">
         <div style="flex:0 0 180px"><label>${t('l10nstatus')}</label>
           <select data-h-change="${H((el,ev)=>l10nFilter('status',el.value))}">
@@ -95,21 +100,30 @@ async function localizeView(){
                     : `<p class="muted">${t('l10nnothing')}</p>`}
     </div>`;
 }
-function l10nSetLocale(v){ S.l10n.locale=v; S.l10n.offset=0; renderTab(); }
-function l10nFilter(k,v){ S.l10n[k]=v; S.l10n.offset=0; renderTab(); }
-function l10nPage(off){ S.l10n.offset=off; renderTab(); }
+// #321: a save, a review, an import, a filter or a page swaps the two cards and
+// leaves the tab alone. The tab render is the fallback when neither is on screen.
+async function l10nRefresh(){
+  const d = await l10nLoad();
+  if(d.error){ toast(d.error); return; }
+  const a = await cardSwap('l10ncov',  async()=>l10nCovHTML(d.c));
+  const b = await cardSwap('l10nmsgs', async()=>l10nMsgsHTML(d.c, d.items, d.total));
+  if(!a || !b) renderTab();
+}
+function l10nSetLocale(v){ S.l10n.locale=v; S.l10n.offset=0; l10nRefresh(); }
+function l10nFilter(k,v){ S.l10n[k]=v; S.l10n.offset=0; l10nRefresh(); }
+function l10nPage(off){ S.l10n.offset=off; l10nRefresh(); }
 async function l10nSave(mid){
   const el=document.getElementById('l10n_'+mid); if(!el) return;
   const r=await api('/api/l10n/messages/'+mid,{method:'PUT',body:{locale:S.l10n.locale,text:el.value}});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('saved'),true); await l10nRefresh(); } else toast(r.json.error||'error');
 }
 async function l10nReview(tid,decision){
   const r=await api('/api/l10n/review/'+tid,{method:'POST',body:{decision}});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('saved'),true); await l10nRefresh(); } else toast(r.json.error||'error');
 }
 async function l10nImport(){
   const r=await api('/api/l10n/import',{method:'POST'});
-  if(r.ok){ toast(`+${r.json.added} keys, ${r.json.linked} linked, ${r.json.updated} changed`,true); renderTab(); }
+  if(r.ok){ toast(`+${r.json.added} keys, ${r.json.linked} linked, ${r.json.updated} changed`,true); await l10nRefresh(); }
   else toast(r.json.error||'error');
 }
 async function l10nDraft(){
