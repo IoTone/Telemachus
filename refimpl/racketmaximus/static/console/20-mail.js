@@ -23,6 +23,11 @@
 const CATLABEL = {workflows:'workflows', jobs:'jobs', documents:'documents', reviews:'reviews'};
 function catLabel(c){ return CATLABEL[c] ? tRaw(CATLABEL[c]) : c; }
 
+// #321: `emailPendingDraft` prefers the LIVE field, and a same-tab refresh now
+// builds the new card while the old field is still on screen. So a write that
+// has consumed the draft clears the field too, or the address just saved is
+// typed back into the box.
+function mailAddressClearDraft(){ S.mailDraft=''; const el=document.getElementById('mlad'); if(el) el.value=''; }
 function emailPendingDraft(){ return (document.getElementById('mlad')||{}).value ?? S.mailDraft ?? ''; }
 
 // ---- the operator's transport -------------------------------------------------
@@ -161,12 +166,12 @@ async function doInboundSave(){
     const pw = val('miw'); if(pw) body.password = pw;
   }
   const r = await api('/api/email-inbound',{method:'PUT',body});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast((r.json&&r.json.error)||tRaw('error'));
+  if(r.ok){ toast(tRaw('saved'),true); mailCardRefresh('mibcard'); } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 async function doInboundClear(){
   if(!confirm(tRaw('mlremoveask'))) return;
   const r = await api('/api/email-inbound',{method:'DELETE'});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast((r.json&&r.json.error)||tRaw('error'));
+  if(r.ok){ toast(tRaw('saved'),true); mailCardRefresh('mibcard'); } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 
 // ---- the operator's categories ------------------------------------------------
@@ -225,6 +230,26 @@ function myNotifyCard(){
 }
 
 // ---- the handlers -------------------------------------------------------------
+// #321: A WRITE REFRESHES ITS OWN CARD, NOT THE TAB. Each card owns one read,
+// so a save re-reads that and swaps that card; the Admin tab around it (eight
+// requests) is left alone. Falls back to a tab render when the card is not on
+// screen, which is what `cardSwap` answering false means.
+const MAIL_CARDS = {
+  mlcard:     ['/api/email-transport', j => { S.mailT = j; }, () => emailTransportCard()],
+  mibcard:    ['/api/email-inbound',   j => { S.mailI = j; }, () => emailInboundCard()],
+  mlncard:    ['/api/email-notify',    j => { S.mailN = j; }, () => emailNotifyCard()],
+  mlminecard: ['/api/email-prefs',     j => { S.mailP = j; }, () => myNotifyCard()],
+};
+async function mailCardRefresh(id){
+  const [path, keep, build] = MAIL_CARDS[id];
+  const swapped = await cardSwap(id, async () => {
+    const r = await api(path);
+    if (!r.ok) return null;
+    keep(r.json);
+    return build();
+  });
+  if (!swapped) renderTab();
+}
 async function doMailSave(){
   // `verify_tls` IS SENT EXPLICITLY, and its absence was a silent downgrade: the
   // server writes 0 for an absent field, so every save from this card turned
@@ -240,12 +265,12 @@ async function doMailSave(){
   const pw = val('mlw');
   if(pw) body.password = pw;
   const r = await api('/api/email-transport',{method:'PUT',body});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast((r.json&&r.json.error)||tRaw('error'));
+  if(r.ok){ toast(tRaw('saved'),true); mailCardRefresh('mlcard'); } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 async function doMailClear(){
   if(!confirm(tRaw('mlremoveask'))) return;
   const r = await api('/api/email-transport',{method:'DELETE'});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast((r.json&&r.json.error)||tRaw('error'));
+  if(r.ok){ toast(tRaw('saved'),true); mailCardRefresh('mlcard'); } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 async function doMailTest(){
   const to = val('mlt');
@@ -256,7 +281,8 @@ async function doMailTest(){
   // exact confusion this endpoint's own shape exists to avoid.
   if(r.ok && r.json && r.json.ok) toast(tRaw('mltestok'),true);
   else toast((r.json&&(r.json.error||tRaw('error')))||tRaw('error'));
-  renderTab();
+  // the card shows the last test's verdict, so it is re-read either way
+  mailCardRefresh('mlcard');
 }
 // THE WHOLE DOCUMENT, because there is no per-category route at this tier — a
 // request carrying only the switch that moved would wipe the others silently and
@@ -267,11 +293,11 @@ async function doMailNotifySave(){
     if(b.checked) doc[b.dataset.cat] = true;
   });
   const r = await api('/api/email-notify',{method:'PUT',body:{categories:doc}});
-  if(r.ok){ toast(tRaw('saved'),true); renderTab(); } else toast((r.json&&r.json.error)||tRaw('error'));
+  if(r.ok){ toast(tRaw('saved'),true); mailCardRefresh('mlncard'); } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 async function doMyNotify(category, enabled){
   const r = await api('/api/email-prefs',{method:'PUT',body:{category,enabled}});
-  if(r.ok){ S.mailP = Object.assign({}, S.mailP, {categories:r.json.categories}); renderTab(); }
+  if(r.ok){ S.mailP = Object.assign({}, S.mailP, {categories:r.json.categories}); mailCardRefresh('mlminecard'); }
   else toast((r.json&&r.json.error)||tRaw('error'));
 }
 async function doMyAddress(){
@@ -279,12 +305,12 @@ async function doMyAddress(){
   if(!a){ toast(tRaw('mladdr')); return; }
   S.mailDraft = a;
   const r = await api('/api/email-address',{method:'PUT',body:{address:a}});
-  if(r.ok){ S.mailDraft=''; toast(r.json.note||tRaw('saved'),!!r.json.queued); renderTab(); }
+  if(r.ok){ mailAddressClearDraft(); toast(r.json.note||tRaw('saved'),!!r.json.queued); mailCardRefresh('mlminecard'); }
   else toast((r.json&&r.json.error)||tRaw('error'));
 }
 async function doMyAddressClear(){
   const r = await api('/api/email-address',{method:'DELETE'});
-  if(r.ok){ S.mailDraft=''; toast(tRaw('saved'),true); renderTab(); } else toast((r.json&&r.json.error)||tRaw('error'));
+  if(r.ok){ mailAddressClearDraft(); toast(tRaw('saved'),true); mailCardRefresh('mlminecard'); } else toast((r.json&&r.json.error)||tRaw('error'));
 }
 
 // ---- confirming an address ----------------------------------------------------

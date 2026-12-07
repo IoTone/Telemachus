@@ -1491,9 +1491,12 @@
   (check-true (and (regexp-match? #px"function noteDraftSeed\\(" tabs) #t))
   ;; THE READ IS BEFORE THE REPLACEMENT, which is the whole fix: reading it after
   ;; `innerHTML=…` would read an empty form and lose exactly what it was saving.
-  (check-true
-   (and (regexp-match? #px"(?s:noteDraftRead\\(\\);\\s*el\\.innerHTML=)" rv) #t)
-   "the form is read before the tab is replaced")
+  ;; #321 put the same-tab check between the two, so this asks for the ORDER
+  ;; rather than for adjacency: the read comes before the first write to the tab.
+  (let ([rd (regexp-match-positions #px"noteDraftRead\\(\\);" rv)]
+        [wr (regexp-match-positions #px"el\\.innerHTML\\s*=" rv)])
+    (check-true (and rd wr (< (caar rd) (caar wr)) #t)
+                "the form is read before the tab is replaced"))
   ;; …AND A DRAFT SOMEBODY REPLACED ON PURPOSE IS NOT READ BACK OVER IT. `noteEdit`
   ;; seeds the note's own title, and the render it triggers reads the form on
   ;; screen — the note you are LEAVING — straight back over the seed, so opening a
@@ -1624,8 +1627,10 @@
   (check-equal? defs 1 "a second definition is how a crumb trail starts to drift")
   ;; …and ASKED by both, each with its own navigator, because each keeps its own
   ;; prefix in `S` and has its own paging to reset
-  (check-true (and (regexp-match? #px"pathNav\\(r\\.json\\.folders, prefix, repoGo\\)" repo*) #t))
-  (check-true (and (regexp-match? #px"pathNav\\(r\\.json\\.folders, prefix, docGo\\)" render*) #t))
+  ;; (#321 moved each list into its own builder, so the folders arrive as that
+  ;; builder's argument — still the server's `folders`, never the page's keys)
+  (check-true (and (regexp-match? #px"pathNav\\((?:json\\.)?folders, prefix, repoGo\\)" repo*) #t))
+  (check-true (and (regexp-match? #px"pathNav\\((?:json\\.)?folders, prefix, docGo\\)" render*) #t))
   (check-true (and (regexp-match? #px"function repoGo\\(" repo*) #t))
   (check-true (and (regexp-match? #px"function docGo\\(" render*) #t))
   ;; THE FOLDERS ARE THE SERVER'S ANSWER, never a tree built from the page: a
@@ -2164,3 +2169,127 @@
                  (format "~a hands t() to a dialog or a toast, which shows text: use tRaw()" f))
     (check-false (regexp-match? #px"textContent\\s*=\\s*t[(]" code)
                  (format "~a assigns t() to textContent: use tRaw()" f))))
+
+(test-case "#321: a write refreshes in place, and a failure can be read"
+  ;; A refresh of the tab already on screen used to blank it to a placeholder
+  ;; and come back scrolled to the top, which is what made every save and
+  ;; delete feel like a page reload.
+  (define rv (console-code "07-render.js"))
+  (define tabs (console-code "03-tabs.js"))
+  (define base (console-code "01-base.js"))
+  ;; The placeholder is painted only when the tab CHANGES.
+  (check-true (and (regexp-match? #px"const sameTab = el\\.dataset\\.tab === S\\.tab;" rv) #t))
+  (check-true (and (regexp-match? #px"else el\\.innerHTML='<p class=\"muted\">…</p>';" rv) #t)
+              "the placeholder is the else-branch of the same-tab test")
+  (check-true (and (regexp-match? #px"el\\.dataset\\.tab = S\\.tab;" rv) #t)
+              "the painted tab is recorded")
+  ;; The stale content is inert while it waits, and the mark clears in the
+  ;; finally, or a thrown view function leaves the tab dead to clicks.
+  (check-true (and (regexp-match? #px"setAttribute\\('aria-busy', 'true'\\)" rv) #t))
+  (check-true (and (regexp-match? #px"(?s:finally \\{ hPassEnd\\(\\);.*?removeAttribute\\('aria-busy'\\))" rv) #t)
+              "aria-busy is cleared in the finally")
+  (check-true (and (regexp-match? #px"#main\\[aria-busy=\"true\"\\]\\{pointer-events:none\\}" shell) #t)
+              "the shell makes busy content ignore clicks")
+  ;; The issue's own example: deleting a note refreshes the list, not the tab,
+  ;; unless the deleted note was open in the card above it.
+  (define del (cadr (regexp-match #px"(?s:async function doDelNote\\(id\\)\\{(.*?)\n\\})" tabs)))
+  (check-true (and (regexp-match? #px"notesListRefresh\\(\\)" del) #t))
+  (check-true (and (regexp-match? #px"if\\(open \\|\\| !\\(await notesListRefresh\\(\\)\\)\\) renderTab\\(\\);" del) #t)
+              "renderTab is only the fallback")
+  ;; A toast owns the slot: the previous timer is cancelled, and a failure
+  ;; stays longer than a success.
+  (check-true (and (regexp-match? #px"clearTimeout\\(toastTimer\\);" base) #t))
+  (check-true (and (regexp-match? #px"ok \\? TOAST_OK_MS : TOAST_FAIL_MS" base) #t))
+  (check-true (and (regexp-match? #px"\\.toast\\{pointer-events:none\\}" shell) #t)
+              "a hidden toast does not eat clicks"))
+
+(test-case "#321: the converted handlers refresh their own card"
+  (define mail (console-code "20-mail.js"))
+  (define fleet (console-code "05-fleet.js"))
+  (define flow (console-code "10-flow.js"))
+  (define tabs (console-code "03-tabs.js"))
+  ;; mail: the only renderTab() left is mailCardRefresh's own fallback
+  (check-equal? (length (regexp-match* #px"renderTab\\(\\)" mail)) 1
+                "20-mail.js renders the tab only as a fallback")
+  ;; workers: the write handlers swap the workers card
+  (for ([f '("wkAdmin" "wkRetire" "wkCreate")])
+    (define body (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?\n\\})" f)) fleet)))
+    (check-true (and (regexp-match? #px"wkRefresh\\(\\)" body) #t) f)
+    (check-false (regexp-match? #px"renderTab\\(\\)" body) f))
+  ;; team: members and tokens swap their card
+  (for ([f '("doCreateToken" "doRevokeToken" "doSetMemberRole" "doRemoveMember" "doAddMember")])
+    (define body (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?\n\\}|function ~a\\(.*?\\} \\})" f f)) tabs)))
+    (check-true (and (regexp-match? #px"teamRefresh\\(" body) #t) f))
+  ;; triggers: the toggle sends a BOOLEAN; the string 'false' is truthy server-side
+  (check-false (regexp-match? #px"trgToggle\\(\\(x\\.id\\),\\(x\\.enabled\\?'false'" flow))
+  (check-true (and (regexp-match? #px"trgToggle\\(\\(x\\.id\\),\\(!x\\.enabled\\)\\)" flow) #t))
+  (check-true (and (regexp-match? #px"id=\"trgcard\"" flow) #t)))
+
+;; Third slice: documents, the repository and research. Each write names the
+;; refresh it uses and no longer calls renderTab() in its body; the refresh
+;; functions themselves keep renderTab() as the fallback when the card is
+;; not on screen. The swapped element carries its own id, because `cardSwap`
+;; replaces outerHTML and a missing id loses the card after one refresh.
+(test-case "#321: documents, repository and research writes refresh their card"
+  (define render (console-code "07-render.js"))
+  (define repo (console-code "09-repo.js"))
+  (define rs (console-code "22-research.js"))
+  (define (body-of src f)
+    (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?\n\\})" f)) src)))
+  (for ([f+want '(("s3Create" "s3Refresh") ("s3Revoke" "s3Refresh") ("repoDelete" "repoRefresh"))])
+    (define b (body-of repo (car f+want)))
+    (check-true (and (regexp-match? (pregexp (string-append (cadr f+want) "\\(")) b) #t) (car f+want))
+    (check-false (regexp-match? #px"renderTab\\(\\)" b) (car f+want)))
+  ;; an upload refreshes in place, and re-renders only when it navigated
+  (define up (body-of repo "repoUpload"))
+  (check-true (and (regexp-match? #px"if\\(moved\\) return renderTab\\(\\)" up) #t))
+  (check-true (and (regexp-match? #px"repoRefresh\\(\\)" up) #t))
+  (for ([f '("rsCreate" "rsFetch" "rsDelete")])
+    (define b (body-of rs f))
+    (check-true (and (regexp-match? #px"rsRefresh\\(\\)" b) #t) f)
+    (check-false (regexp-match? #px"renderTab\\(\\)" b) f))
+  (check-true (and (regexp-match? #px"doMoreDocs\\(off\\)\\{ S\\.docOffset=off; if\\(!await docListRefresh\\(\\)\\)" render) #t))
+  (check-true (and (regexp-match? #px"docListRefresh\\(\\)" (body-of render "doDelDoc")) #t))
+  (for ([src+id (list (cons render "dlist") (cons repo "robjs") (cons repo "rusage")
+                      (cons repo "s3card") (cons rs "rslist"))])
+    (check-true (and (regexp-match? (pregexp (format "id=\"~a\"" (cdr src+id))) (car src+id)) #t)
+                (cdr src+id))))
+
+(test-case "#321: localization, reviews, runs, usage and glossary writes refresh their card"
+  ;; up to the next top-level function: two of these close their brace mid-line
+  (define (body-of src f)
+    (car (regexp-match (pregexp (format "(?s:function ~a\\(.*?)(?=\n(?:async )?function |$)" f)) src)))
+  (define (refreshes file f want)
+    (define b (body-of (console-code file) f))
+    (check-true (and (regexp-match? (pregexp (string-append want "\\(")) b) #t) f)
+    (check-false (regexp-match? #px"(?<![A-Za-z])renderTab\\(\\)" b) f))
+  (for ([f '("l10nSave" "l10nReview" "l10nImport")]) (refreshes "04-localize.js" f "l10nRefresh"))
+  (refreshes "08-reviews.js" "doDecide" "reviewsRefresh")
+  (refreshes "10-flow.js" "wfCancel" "wfRunRefresh")
+  (refreshes "03-tabs.js" "doSetQuota" "usageQuotaRefresh")
+  (refreshes "03-tabs.js" "doToggleTool" "usageToolsRefresh")
+  ;; the live poll swaps the run, not the tab
+  (check-true (and (regexp-match? #px"S\\.wfPoll===gen\\) wfRunRefresh\\(id\\)" (console-code "10-flow.js")) #t))
+  ;; the glossary add swaps the table and keeps the source text above it
+  (check-true (and (regexp-match? #px"cardSwap\\('gltable'" (body-of (console-code "07-render.js") "doAddTerm")) #t))
+  (for ([f+id '(("04-localize.js" . "l10ncov") ("04-localize.js" . "l10nmsgs") ("08-reviews.js" . "revbody")
+                ("10-flow.js" . "wfrun") ("03-tabs.js" . "uquota") ("03-tabs.js" . "utools")
+                ("07-render.js" . "gltable"))])
+    (check-true (and (regexp-match? (pregexp (format "id=\"~a\"" (cdr f+id))) (console-code (car f+id))) #t)
+                (cdr f+id))))
+
+;; Classic scripts share one global scope, so a second `function x` in a later
+;; file silently REPLACES the first. `doDecide` was declared in 08-reviews.js and
+;; again in 10-flow.js for the beta funnel, and every review decision in the
+;; console went to the beta route. Nothing failed: the request 404'd and the
+;; toast said so, which reads as a server problem.
+(test-case "no top-level name is declared twice across the console's files"
+  (define seen (make-hash))
+  (for* ([f (in-list script-files)]
+         [ln (in-list (string-split (console-code f) "\n"))])
+    (define m (regexp-match #px"^(?:async )?function ([A-Za-z0-9_$]+)|^(?:const|let|var) ([A-Za-z0-9_$]+)" ln))
+    (when m
+      (define n (or (cadr m) (caddr m)))
+      (hash-update! seen n (lambda (fs) (cons f fs)) '())))
+  (define dups (for/list ([(n fs) (in-hash seen)] #:when (> (length fs) 1)) (cons n fs)))
+  (check-equal? dups '() (format "declared more than once: ~a" dups)))

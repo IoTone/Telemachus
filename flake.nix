@@ -133,6 +133,19 @@
             echo "  cd refimpl/racketmaximus && raco make server/main.rkt"
           '';
         };
+
+        # `nix develop .#voice` — the speech engines the voice-agent recipes
+        # use (docs/ops/voice-engines.md). A SEPARATE shell on purpose: these
+        # are services a deployer runs beside the platform, like ollama, and
+        # nothing in the build, the unit suite or the image depends on them.
+        # Piper is an application in nixpkgs, so `toPythonModule` is what lets
+        # deploy/voice/piper-openai.py import it and keep a voice loaded.
+        voice = pkgs.mkShell {
+          packages = [
+            pkgs.whisper-cpp
+            (pkgs.python3.withPackages (ps: [ (ps.toPythonModule pkgs.piper-tts) ]))
+          ];
+        };
       });
 
       # `nix flake check` — the unit suite runs inside the package build (doCheck),
