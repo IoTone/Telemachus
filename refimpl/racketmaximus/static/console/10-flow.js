@@ -30,6 +30,7 @@ function wfOut(st){
 // lands, run that workflow with it". The card shows the team's remaining AI budget
 // because a trigger whose runs sit queued is a team out of tokens, not a broken trigger.
 async function automationsCard(defs){
+  S.wfDefs = defs;                                  // #321: kept for a card-only refresh
   const r=await api('/api/doc-triggers');
   if(!r.ok) return '';
   const trg=r.json.triggers||[], b=r.json.budget||{};
@@ -39,7 +40,7 @@ async function automationsCard(defs){
       <td>${x.enabled?'<span class="badge ok">'+t('enabled')+'</span>':'<span class="badge">'+t('disabled')+'</span>'}</td>
       <td style="white-space:nowrap">
         <button class="btn sm ghost" data-h-click="${H((el,ev)=>trgHistory((x.id)))}">${t('fires')}</button>
-        ${canPerm('workflows:write')?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>trgToggle((x.id),(x.enabled?'false':'true')))}">${x.enabled?t('disable'):t('enable')}</button>
+        ${canPerm('workflows:write')?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>trgToggle((x.id),(!x.enabled)))}">${x.enabled?t('disable'):t('enable')}</button>
         <button class="btn sm bad" data-h-click="${H((el,ev)=>trgDelete((x.id)))}">${t('del')}</button>`:''}
       </td></tr>`).join('');
   const wopts=defs.map(d=>`<option value="${esc(d.slug)}"${d.slug==='process-upload'?' selected':''}>${esc(d.name||d.slug)}</option>`).join('');
@@ -53,7 +54,7 @@ async function automationsCard(defs){
     <label>${t('trigger_input')}</label>
     <textarea id="tg_input" rows="4">${esc(JSON.stringify({schema:PIPELINE_EXAMPLE_SCHEMA,template:'',locales:[]},null,1))}</textarea>
     <div style="margin-top:8px"><button class="btn" data-h-click="${H((el,ev)=>trgCreate())}">${t('addtrigger')}</button></div>`:'';
-  return `<div class="card" style="margin-top:14px">
+  return `<div class="card" id="trgcard" style="margin-top:14px">
     <div class="row" style="justify-content:space-between;align-items:center">
       <h3 style="margin:0">${t('automations')}</h3>
       <div class="muted" style="flex:none;font-size:12px">${t('budget')}: ${budget}</div></div>
@@ -62,6 +63,14 @@ async function automationsCard(defs){
                 :`<p class="muted">${t('notriggers')}</p>`}
     <div id="tg_history"></div>
     ${form}</div>`;
+}
+// #321: a trigger change refreshes the Automations card, not the Workflows tab,
+// whose render also re-reads the definitions and the runs. The card reads its
+// own triggers; the workflow list for its form is the one the tab last read.
+// An empty build means the read failed, which leaves the card alone.
+async function trgRefresh(){
+  const swapped = await cardSwap('trgcard', async () => (await automationsCard(S.wfDefs||[])) || null);
+  if (!swapped) renderTab();
 }
 async function trgCreate(){
   let input={}; const raw=(val('tg_input')||'').trim();
@@ -78,15 +87,17 @@ async function trgCreate(){
   }
   const r=await api('/api/doc-triggers',{method:'POST',body:{workflow_slug:val('tg_wf'),match_prefix:val('tg_prefix'),
     match_types:val('tg_types'),match_attrs,input,fire_on_derived:!!document.getElementById('tg_derived').checked}});
-  if(r.ok){ toast(tRaw('triggeradded'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('triggeradded'),true); trgRefresh(); } else toast(r.json.error||'error');
 }
+// A BOOLEAN, never the string: the button used to send 'false', which the
+// server reads as truthy, so Disable answered 200 and left the trigger enabled.
 async function trgToggle(id,on){
   const r=await api('/api/doc-triggers/'+encodeURIComponent(id),{method:'PATCH',body:{enabled:on}});
-  if(r.ok) renderTab(); else toast(r.json.error||'error');
+  if(r.ok) trgRefresh(); else toast(r.json.error||'error');
 }
 async function trgDelete(id){
   const r=await api('/api/doc-triggers/'+encodeURIComponent(id),{method:'DELETE'});
-  if(r.ok){ toast(tRaw('deleted'),true); renderTab(); } else toast(r.json.error||'error');
+  if(r.ok){ toast(tRaw('deleted'),true); trgRefresh(); } else toast(r.json.error||'error');
 }
 async function trgHistory(id){
   const r=await api('/api/doc-triggers/'+encodeURIComponent(id));
@@ -191,19 +202,25 @@ function wfOpen(id){ S.wfRun=id; S.wfPoll++; renderTab(); }
 function wfBack(){ S.wfRun=null; S.wfPoll++; renderTab(); }
 async function wfCancel(id){
   const r=await api('/api/runs/'+encodeURIComponent(id)+'/cancel',{method:'POST'});
-  toast(r.ok?'canceled':(r.json.error||'error'), r.ok); renderTab();
+  toast(r.ok?'canceled':(r.json.error||'error'), r.ok); await wfRunRefresh(id);
 }
-
+// #321: the live poll, Cancel and Refresh swap the run's own region. The run
+// view is the whole tab, so the only gain is that nothing else re-renders —
+// but the poll fires every 1.5s for as long as a run is live, and each tick
+// used to be a tab render.
+async function wfRunRefresh(id){
+  if(!await cardSwap('wfrun', ()=>wfRunView(id))) renderTab();
+}
 async function wfRunView(id){
   const r=await api('/api/runs/'+encodeURIComponent(id));
-  if(!r.ok) return `<h2>${t('runs')}</h2><div class="card"><p class="muted">${esc(r.json.error||'not found')}</p>
-    <button class="btn ghost" data-h-click="${H((el,ev)=>wfBack())}">${t('back')}</button></div>`;
+  if(!r.ok) return `<div id="wfrun"><h2>${t('runs')}</h2><div class="card"><p class="muted">${esc(r.json.error||'not found')}</p>
+    <button class="btn ghost" data-h-click="${H((el,ev)=>wfBack())}">${t('back')}</button></div></div>`;
   const run=r.json, steps=run.steps||[];
   const live=(run.status==='queued'||run.status==='running');
   // a step row survives a restart because it IS the state — so polling the run is
   // enough; there is no in-memory progress to miss.
   if(live){ const gen=++S.wfPoll;
-    setTimeout(()=>{ if(S.tab==='workflows'&&S.wfRun===id&&S.wfPoll===gen) renderTab(); },1500); }
+    setTimeout(()=>{ if(S.tab==='workflows'&&S.wfRun===id&&S.wfPoll===gen) wfRunRefresh(id); },1500); }
   const kidsOf=s=>steps.filter(x=>x.parent_id===s.id);         // a map fan-out's children
   const row=(s,kid)=>`<tr${kid?' class="wfkid"':''}>
       <td class="mono">${esc(s.step_id)}</td>
@@ -213,16 +230,16 @@ async function wfRunView(id){
   const err=(run.error&&run.error!=='null')
     ? `<div class="card" style="margin-top:14px;border-color:#5e332c"><b style="color:var(--bad)">error</b>
        <div class="mono" style="font-size:13px;margin-top:6px">${esc(run.error)}</div></div>` : '';
-  return `<h2>${esc(run.slug||tRaw('runs'))} <span class="muted mono" style="font-size:14px">${esc(run.id.slice(0,8))}…</span></h2>
+  return `<div id="wfrun"><h2>${esc(run.slug||tRaw('runs'))} <span class="muted mono" style="font-size:14px">${esc(run.id.slice(0,8))}…</span></h2>
     <div class="card">
       <div class="row" style="justify-content:space-between;align-items:center">
         <div style="flex:none">${wfBadge(run.status)} <span class="muted">${esc(run.steps_used)} ${t('stepsused')}</span>${live?' <span class="muted">· live</span>':''}</div>
-        <div style="flex:none">${live?`<button class="btn sm bad" data-h-click="${H((el,ev)=>wfCancel((run.id)))}">${t('cancel')}</button> `:''}<button class="btn sm ghost" data-h-click="${H((el,ev)=>renderTab())}">${t('refresh')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>wfBack())}">${t('back')}</button></div>
+        <div style="flex:none">${live?`<button class="btn sm bad" data-h-click="${H((el,ev)=>wfCancel((run.id)))}">${t('cancel')}</button> `:''}<button class="btn sm ghost" data-h-click="${H((el,ev)=>wfRunRefresh(run.id))}">${t('refresh')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>wfBack())}">${t('back')}</button></div>
       </div>
       ${wfJson(run.input,tRaw('input'))}${wfJson(run.output,tRaw('output'))}
     </div>${err}
     <div class="card" style="margin-top:14px"><h3 style="margin:0 0 8px">${t('steps')}</h3>
-      <table><thead><tr><th>step</th><th>${t('status')}</th><th>${t('output')}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      <table><thead><tr><th>step</th><th>${t('status')}</th><th>${t('output')}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
 async function betaView(){
@@ -243,13 +260,16 @@ async function betaView(){
       <td>${details(p)}</td>
       <td>${verdict(p.judge)}</td>
       <td><span class="badge">${esc(p.status)}</span></td>
-      <td>${(p.status==='qualified'||p.status==='rejected')?'':`<button class="btn sm" data-h-click="${H((el,ev)=>doDecide((p.id),'qualified'))}">${t('qualify')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>doDecide((p.id),'rejected'))}">${t('reject')}</button>`}</td>
+      <td>${(p.status==='qualified'||p.status==='rejected')?'':`<button class="btn sm" data-h-click="${H((el,ev)=>betaDecide((p.id),'qualified'))}">${t('qualify')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>betaDecide((p.id),'rejected'))}">${t('reject')}</button>`}</td>
     </tr>`).join('');
   return `<h2>${t('beta')} — prospects</h2>${bcard}
     <div class="card"><table><thead><tr><th>prospect</th><th>details</th><th>LLM judge</th><th>status</th><th></th></tr></thead>
       <tbody>${rows||'<tr><td colspan="5" class="muted">No signups yet.</td></tr>'}</tbody></table></div>`;
 }
-async function doDecide(id,decision){
+// It was called `doDecide` too, and 10-flow.js loads after 08-reviews.js, so
+// this declaration REPLACED the review queue's: every Approve, Revise and Reject
+// on the Reviews tab posted to /api/beta/prospects/[object Object]/decide.
+async function betaDecide(id,decision){
   const r=await api('/api/beta/prospects/'+id+'/decide',{method:'POST',body:{decision}});
   if(r.ok){ toast(decision,true); renderTab(); } else toast(r.json.error||'error');
 }

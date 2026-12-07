@@ -85,8 +85,20 @@ async function goTab(page, tab, sel, { timeout = 15000 } = {}) {
   return until(page, ([b, s]) => {
     const main = document.getElementById('main');
     const placeholder = main && main.children.length === 1 && main.firstElementChild.tagName === 'P' && main.firstElementChild.textContent === '…';
-    return renderSeq > b && !placeholder && !!document.querySelector(s);
+    // #321: a same-tab render no longer paints the placeholder; it keeps the old
+    // content, marked aria-busy, until the new content lands.
+    const busy = main && main.hasAttribute('aria-busy');
+    return renderSeq > b && !placeholder && !busy && !!document.querySelector(s);
   }, { timeout, arg: [before, sel] });
+}
+
+// #321: a same-tab render keeps the old content on screen, marked aria-busy, so
+// a selector can match the OLD screen. Wait for the render to land. renderTab
+// sets the mark before its first await, so it is already set when a call that
+// started a render returns.
+async function settled(page) {
+  return until(page, () => { const m = document.getElementById('main'); return !m || !m.hasAttribute('aria-busy'); },
+    { label: 'the render settled' });
 }
 
 async function until(page, fn, { timeout = 15000, label = 'condition', arg = undefined } = {}) {
@@ -693,6 +705,7 @@ try {
     // out. The line that is authoritative is named where the field used to be.
     await page.evaluate((id) => noteEdit(id, '* Findings\n', 'Imported survey', 'team', [], 'org'),
                         got.id);
+    await settled(page);
     await page.waitForSelector('#edfmt_note', { timeout: 5000 });
     ok('an org note is offered no tags input',
       (await page.locator('#ntags').count()) === 0);
@@ -876,6 +889,59 @@ try {
   await page.evaluate(() => renderTab());
   await page.waitForSelector('#nlist', { timeout: 5000 });
 
+  // ── 3c5b. a write refreshes in place (#321) ────────────────────────────────
+  // "Deleting a note shouldn't reload the entire page." Two things only a
+  // browser can say: the delete takes the row away WITHOUT a tab render (so a
+  // half-typed note survives it), and a same-tab render no longer blanks the
+  // screen to a placeholder while it reloads.
+  step('notes: a delete refreshes the list in place (#321)');
+  const delIds = await page.evaluate(async () => {
+    const out = [];
+    for (const title of ['in-place keep', 'in-place drop']) {
+      const r = await fetch('/api/notes', { method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + S.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, body: 'x', visibility: 'team' }) });
+      out.push((await r.json()).id);
+    }
+    return out;
+  });
+  await page.evaluate(() => renderTab());
+  ok('both fixture notes are listed',
+    await page.evaluate(() => document.getElementById('nlist').textContent.includes('in-place drop')));
+  await page.fill('#nt', 'typed before the delete');
+  const dseq = await page.evaluate(() => renderSeq);
+  await page.evaluate(async (id) => {
+    const c = window.confirm; window.confirm = () => true;
+    try { await doDelNote(id); } finally { window.confirm = c; }
+  }, delIds[1]);
+  ok('the deleted note left the list',
+    await page.evaluate(() => !document.getElementById('nlist').textContent.includes('in-place drop')));
+  ok('…the other one is still there',
+    await page.evaluate(() => document.getElementById('nlist').textContent.includes('in-place keep')));
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === dseq,
+    `renderSeq ${dseq} -> ${await page.evaluate(() => renderSeq)}`);
+  ok('…so a half-typed note survived the delete',
+    await page.inputValue('#nt') === 'typed before the delete');
+  // A same-tab render keeps the screen: sample #main while the render is in
+  // flight. The old behaviour put a lone "…" paragraph there.
+  const midRender = await page.evaluate(() => {
+    const p = renderTab();
+    const m = document.getElementById('main');
+    const snap = { busy: m.getAttribute('aria-busy'),
+                   placeholder: m.children.length === 1 && m.firstElementChild.textContent === '…',
+                   list: !!document.getElementById('nlist') };
+    return p.then(() => ({ ...snap, busyAfter: m.getAttribute('aria-busy') }));
+  });
+  ok('a same-tab render keeps the content on screen, inert, while it loads',
+    midRender.busy === 'true' && !midRender.placeholder && midRender.list, JSON.stringify(midRender));
+  ok('…and clears the busy mark when it lands', midRender.busyAfter === null, JSON.stringify(midRender));
+  await page.evaluate(async (id) => {
+    await fetch('/api/notes/' + id, { method: 'DELETE',
+      headers: { 'Authorization': 'Bearer ' + S.token } });
+  }, delIds[0]);
+  await page.fill('#nt', '');
+  await page.evaluate(() => renderTab());
+
   // ── 3c6. the note graph, and a node pinned by name (#247, ORG-13/16) ───────
   // 🔑 THE BUILD PLAN ASKS FOR "the e2e assertion that pins a node", AND THAT IS
   // THE WHOLE POINT OF ORG-13. A force layout was declined for the DERIVED
@@ -1055,10 +1121,16 @@ try {
   ok('the Research tab is offered', await goTab(page, 'research', '#rsurl'));
   await page.fill('#rsurl', 'http://169.254.169.254/e2e-research');
   await page.fill('#rstitle', 'E2E bookmark');
+  const rsaddseq = await page.evaluate(() => renderSeq);
   await page.click('#rsadd');
   ok('the bookmark is listed though its fetch was refused',
-    await until(page, () => (document.getElementById('main') || {}).innerHTML?.includes('e2e-research'),
+    await until(page, () => (document.getElementById('rslist') || {}).innerHTML?.includes('e2e-research'),
       { timeout: 10000 }));
+  // #321: the list and the detail panel swap; the form is cleared in place
+  ok('…without re-rendering the tab, and the form is cleared',
+    await until(page, () => document.getElementById('rsurl').value === '' && document.getElementById('rstitle').value === '')
+      && await page.evaluate(() => renderSeq) === rsaddseq,
+    `renderSeq ${rsaddseq} -> ${await page.evaluate(() => renderSeq)}`);
   ok('…and its detail names the remedy instead of an empty list',
     await until(page, () => {
       const n = document.getElementById('rsentnote');
@@ -1582,6 +1654,24 @@ try {
   await goTab(page, 'team', 'table');
   ok('…and changing tab again moves it', await page.evaluate(() => location.hash) === '#/team');
 
+  step('team: a token change refreshes in place (#321)');
+  // #321: a token change swaps the tokens card (and the audit card), not the tab.
+  const tokseq = await page.evaluate(() => renderSeq);
+  await page.fill('#tkn', 'e2e-321');
+  await page.evaluate(() => doCreateToken());
+  ok('a new token is shown once in the tokens card', await until(page, () => {
+    const c = document.getElementById('ttokens'); return !!c && c.innerText.includes('e2e-321') && !!S.newToken && c.innerText.includes(S.newToken); }));
+  ok('…the audit card was refreshed beside it', await until(page, () => {
+    const c = document.getElementById('taudit'); return !!c && c.innerText.includes('token'); }));
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === tokseq,
+    `renderSeq ${tokseq} -> ${await page.evaluate(() => renderSeq)}`);
+  const tokId = ((await apiCall(page, '/api/tokens')).json.tokens || []).find(x => x.name === 'e2e-321' && x.status === 'active').id;
+  await page.evaluate(id => doRevokeToken(id), tokId);
+  ok('revoking it updates the card in place',
+    ((await apiCall(page, '/api/tokens')).json.tokens || []).find(x => x.id === tokId).status !== 'active' &&
+    await page.evaluate(() => renderSeq) === tokseq);
+  await page.evaluate(() => { S.newToken = null; });
+
   // A LIVE POLL MUST NOT FLOOD THE HISTORY. `renderTab()` is the seam that
   // writes the URL and a live run re-renders every 1.5s, so an unconditional
   // push would leave an entry per tick and Back would need a hundred presses.
@@ -1738,6 +1828,22 @@ try {
     eq('edited content persisted', after.json && after.json.content, 'EDITED body from demo-validate');
   }
 
+  // #321: a delete swaps the list card, not the tab. `renderSeq` is the proof:
+  // a tab render bumps it, a card swap does not.
+  step('documents: delete refreshes the list in place');
+  const gone = await apiCall(page, '/api/documents', { method: 'POST',
+    body: { title: 'Throwaway doc 321', content: 'to be deleted', visibility: 'team' } });
+  const goneId = gone.json && (gone.json.id || (gone.json.document || {}).id);
+  ok('throwaway document created', !!goneId, JSON.stringify(gone.json || {}).slice(0, 200));
+  await page.evaluate(() => renderTab());
+  ok('…and listed', await until(page, () => (document.getElementById('dlist') || {}).innerText?.includes('Throwaway doc 321')));
+  const delseq = await page.evaluate(() => renderSeq);
+  await page.evaluate((id) => window.doDelDoc(id), goneId);
+  ok('a deleted document leaves the list',
+    await until(page, () => !!document.getElementById('dlist') && !document.getElementById('dlist').innerText.includes('Throwaway doc 321')));
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === delseq,
+    `renderSeq ${delseq} -> ${await page.evaluate(() => renderSeq)}`);
+
   // ── 5. repository: upload a binary, get the same bytes back ─────────────────
   step('repository: upload and byte-identical download');
   await page.evaluate(() => window.go('repository'));
@@ -1748,9 +1854,19 @@ try {
   await page.setInputFiles('#rfile', {
     name: 'validator.png', mimeType: 'image/png', buffer: Buffer.from(pngB64, 'base64')
   });
+  // #321: an upload into the folder on screen refreshes the object list and the
+  // usage line in place; only an upload into ANOTHER folder navigates.
+  const upseq = await page.evaluate(() => renderSeq);
+  const usageBefore = await page.evaluate(() => (document.getElementById('rusage') || {}).textContent || '');
   await page.evaluate(() => window.repoUpload());
   ok('uploaded object appears in the repository',
     await until(page, () => document.body.innerText.includes('validator.png'), { timeout: 20000 }));
+  ok('…without re-rendering the tab', await page.evaluate(() => renderSeq) === upseq,
+    `renderSeq ${upseq} -> ${await page.evaluate(() => renderSeq)}`);
+  ok('…and the usage line moved with it',
+    await until(page, (before) => ((document.getElementById('rusage') || {}).textContent || '') !== before,
+      { arg: usageBefore }),
+    usageBefore);
 
   const roundTrip = await page.evaluate(async (expected) => {
     const tok = localStorage.getItem('tmx_token');
@@ -2093,6 +2209,20 @@ try {
     await page.evaluate(id => window.trgHistory(id), tid);
     ok('trigger history shows the fire', await until(page, () => { const el = document.getElementById('tg_history');
       return !!el && el.innerText.includes('inbox/auto/scan-001.txt'); }, { timeout: 10000 }));
+    // #321: Disable swaps the Automations card and leaves the tab alone, and it
+    // really disables. The button used to send the STRING 'false', which the
+    // server read as true, so the trigger stayed on behind a 200.
+    const tseq = await page.evaluate(() => renderSeq);
+    await page.evaluate(id => window.trgToggle(id, false), tid);
+    ok('Disable turns the trigger off on the server',
+      (await apiCall(page, '/api/doc-triggers/' + tid)).json.enabled === false);
+    ok('…the card shows it', await until(page, () => {
+      const c = document.getElementById('trgcard'); return !!c && c.innerText.includes(t('disabled')); }));
+    ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === tseq,
+      `renderSeq ${tseq} -> ${await page.evaluate(() => renderSeq)}`);
+    await page.evaluate(id => window.trgToggle(id, true), tid);
+    ok('Enable turns it back on', await until(page, () => {
+      const c = document.getElementById('trgcard'); return !!c && c.innerText.includes(t('enabled')); }));
   }
 
   // ── 6c. a translation is a job, and the form is never held open (#233) ──────
@@ -2428,6 +2558,19 @@ try {
   // the stored one is kept: the field cannot show a credential, and a blank box
   // that silently cleared it is the failure doMailSave's own guard prevents.
   eq('the password box never shows a stored credential', await page.inputValue('#mlw'), '');
+  // #321: saving the categories swaps that card only. Put it back after, since
+  // the next assertions elsewhere depend on nothing being enabled.
+  const mseq = await page.evaluate(() => renderSeq);
+  await page.locator('#mlncard input[type=checkbox][data-cat]').first().check();
+  await page.evaluate(() => doMailNotifySave());
+  ok('a saved category comes back ticked in its card', await until(page, () =>
+    document.querySelectorAll('#mlncard input[type=checkbox][data-cat]:checked').length === 1));
+  ok('…and the Admin tab was not re-rendered', await page.evaluate(() => renderSeq) === mseq,
+    `renderSeq ${mseq} -> ${await page.evaluate(() => renderSeq)}`);
+  await page.locator('#mlncard input[type=checkbox][data-cat]').first().uncheck();
+  await page.evaluate(() => doMailNotifySave());
+  ok('…and unticking it saves too', await until(page, () =>
+    document.querySelectorAll('#mlncard input[type=checkbox][data-cat]:checked').length === 0));
 
   step('usage: a person\'s own notifications');
   ok('the notification card renders on Usage', await goTab(page, 'usage', '#mlminecard'));
@@ -2502,6 +2645,66 @@ try {
        `status ${self.status} ${JSON.stringify(self.json)}`);
   }
   pageErrors.length = errMark;   // the refusals above were the point of the test
+
+  // ── #321, fourth slice: these writes swap their own card ───────────────────
+  step('localize, reviews, usage and the glossary refresh in place (#321)');
+  const l10nKeep = await page.evaluate(() => ({ ...S.l10n }));
+  await page.evaluate(async () => { S.l10n.locale = 'qps'; S.l10n.status = 'missing'; S.l10n.offset = 0; await renderTab(); });
+  const lmid = await page.evaluate(() => {
+    const ta = document.querySelector('#l10nmsgs textarea'); if (!ta) return null;
+    ta.value = 'In-place'; return ta.id.replace(/^l10n_/, '');
+  });
+  ok('the messages card lists a missing string', !!lmid);
+  const lseq = await page.evaluate(() => renderSeq);
+  if (lmid) await page.evaluate((m) => l10nSave(m), lmid);
+  ok('a translation save swapped the cards and not the tab',
+    await page.evaluate(() => renderSeq) === lseq && !!(await page.$('#l10nmsgs')) && !!(await page.$('#l10ncov')),
+    `renderSeq ${lseq} -> ${await page.evaluate(() => renderSeq)}`);
+  ok('…and the saved string left the "missing" filter',
+    await page.evaluate((m) => !document.getElementById('l10n_' + m), lmid));
+  await page.evaluate(async (k) => { Object.assign(S.l10n, k); await renderTab(); }, l10nKeep);
+
+  // A review decision reaches the REVIEWS route. It did not: a beta-funnel
+  // handler of the same name in a later file replaced this one, and every
+  // Approve went to /api/beta/prospects/[object Object]/decide. Both routes are
+  // intercepted so the answer cannot depend on what this box has parked.
+  const hits = [];
+  await page.route('**/api/reviews/rv-e2e/decide', (r) => { hits.push('reviews'); r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+  await page.route('**/api/beta/prospects/**', (r) => { hits.push('beta'); r.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+  ok('the Reviews tab renders', await goTab(page, 'reviews', '#revbody'));
+  const rvseq = await page.evaluate(() => renderSeq);
+  await page.evaluate(() => doDecide({ id: 'rv-e2e', checklist: [] }, 'approve'));
+  ok('a review decision goes to the reviews route', hits.join(',') === 'reviews', hits.join(','));
+  ok('…and the list swapped in place', await page.evaluate(() => renderSeq) === rvseq && !!(await page.$('#revbody')));
+  await page.unroute('**/api/reviews/rv-e2e/decide');
+  await page.unroute('**/api/beta/prospects/**');
+
+  ok('the Usage tools card renders', await goTab(page, 'usage', '#utools'));
+  const tool = await page.evaluate(async () => {
+    const r = await api('/api/tools'); const x = (r.json.tools || []).find((t) => t.enabled); return x && x.name;
+  });
+  const useq = await page.evaluate(() => renderSeq);
+  if (tool) {
+    await page.evaluate((n) => doToggleTool(n, false), tool);
+    ok('a tool toggle swapped the tools card',
+      await page.evaluate((n) => [...document.querySelectorAll('#utools tr')].some((tr) => tr.textContent.includes(n) && tr.textContent.includes('off')), tool));
+    await page.evaluate((n) => doToggleTool(n, true), tool);
+  }
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === useq,
+    `renderSeq ${useq} -> ${await page.evaluate(() => renderSeq)}`);
+
+  ok('the Translate tab renders', await goTab(page, 'translate', '#gltable'));
+  await page.fill('#trsrc', 'half a paragraph');
+  await page.selectOption('#gltgt', 'de');
+  await page.fill('#glterm', 'levee321');
+  await page.fill('#gltr', 'Deich321');
+  const gseq2 = await page.evaluate(() => renderSeq);
+  await page.evaluate(() => doAddTerm());
+  ok('the new term is in the glossary table',
+    await page.evaluate(() => document.getElementById('gltable').textContent.includes('levee321')));
+  ok('…the source text above it survived', await page.inputValue('#trsrc') === 'half a paragraph');
+  ok('…and the tab was not re-rendered', await page.evaluate(() => renderSeq) === gseq2);
+  await page.fill('#trsrc', '');
 
   // ── a translation cannot be markup (#282 item 3) ────────────────────────────
   // A catalog string is somebody's translation, approved in the Localize tab and

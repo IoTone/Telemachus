@@ -40,7 +40,6 @@ async function translateView(){
   S.trMax = (hr.ok && hr.json.max_chars) || 0;
   const manage=canManage();
   const opts=langs.map(([c,n])=>`<option value="${c}">${esc(n)}</option>`).join('');
-  const termRows=terms.map(x=>`<tr><td class="mono muted">${esc(x.target_lang)}</td><td>${esc(x.term)}</td><td>${esc(x.translation)}</td></tr>`).join('');
   // THE CARD CAN ONLY BE FILLED ONCE ITS MARKUP IS IN THE DOM, and a view
   // returns a string. So the follow is kicked after this pass paints —
   // `cardSwap` finds no `#trjobs` and does nothing if the pass was superseded
@@ -68,7 +67,7 @@ async function translateView(){
         <div><label>${t('term')}</label><input id="glterm"></div>
         <div><label>${t('translation')}</label><input id="gltr"></div>
         <div><button class="btn sm" data-h-click="${H((el,ev)=>doAddTerm())}">${t('addterm')}</button></div></div>`:''}
-     <table><thead><tr><th>lang</th><th>${t('term')}</th><th>${t('translation')}</th></tr></thead><tbody>${termRows}</tbody></table>
+     ${glTableHTML(terms)}
    </div>
    <div class="card" style="margin-top:14px"><h3>${t('recent')}</h3>
      <table><thead><tr><th>lang</th><th>${t('sourcetext')}</th><th>${t('translation')}</th></tr></thead><tbody>${histRows}</tbody></table></div>`;
@@ -212,17 +211,28 @@ async function doTrCancel(id){
   trFollow();
 }
 
+function glTableHTML(terms){
+  const termRows=terms.map(x=>`<tr><td class="mono muted">${esc(x.target_lang)}</td><td>${esc(x.term)}</td><td>${esc(x.translation)}</td></tr>`).join('');
+  return `<table id="gltable"><thead><tr><th>lang</th><th>${t('term')}</th><th>${t('translation')}</th></tr></thead><tbody>${termRows}</tbody></table>`;
+}
+// #321: adding a term swaps the table. A tab render threw away whatever was in
+// the source-text box above it, which is the one field on this tab somebody is
+// likely to be halfway through.
 async function doAddTerm(){
   const r=await api('/api/glossary',{method:'POST',body:{target_lang:val('gltgt'),term:val('glterm'),translation:val('gltr')}});
-  if(r.ok){ toast('added',true); renderTab(); } else toast(r.json.error||'error');
+  if(!r.ok) return toast(r.json.error||'error');
+  toast('added',true);
+  ['glterm','gltr'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
+  if(!await cardSwap('gltable', async()=>{ const g=await api('/api/glossary');
+      return g.ok ? glTableHTML(g.json.glossary||[]) : null; })) renderTab();
 }
 // Views are async, and renderTab() is fired from click handlers without being awaited — so two
 // renders can be in flight at once and the SLOWER one would win the innerHTML assignment, painting
 // a stale tab over the one you just asked for. Stamp each render and drop any result that a newer
 // render has superseded.
 let renderSeq = 0;
-async function renderTab(){ hPassStart(); try {
-  const el=document.getElementById('main'); const seq = ++renderSeq;
+async function renderTab(){ hPassStart(); let mySeq = 0; try {
+  const el=document.getElementById('main'); const seq = mySeq = ++renderSeq;
   // A PASS CAN OUTLIVE THE SHELL IT PAINTS INTO. Signing out replaces `#app` with
   // the auth view, and a render already in flight — the jobs poll's tick, a
   // click — then found no `#main` and threw "Cannot set properties of null
@@ -236,10 +246,26 @@ async function renderTab(){ hPassStart(); try {
   // seam every render passes through, and it no-ops when no note form is on
   // screen. See `noteDraftRead` in 03-tabs.js.
   noteDraftRead();
-  el.innerHTML='<p class="muted">…</p>';
+  // #321: A REFRESH OF THE TAB ALREADY ON SCREEN KEEPS ITS CONTENT UNTIL THE NEW
+  // CONTENT ARRIVES. Blanking to a placeholder first is what made every save and
+  // delete feel like a page reload: the screen went empty, then came back
+  // scrolled to the top. The placeholder is for a tab CHANGE, where the old
+  // content is for something else. The painted tab is recorded on `#main`
+  // itself, so a shell repaint (which builds a fresh, empty `#main`) still gets
+  // the placeholder. While the new content loads the old content is inert
+  // (`aria-busy`, styled `pointer-events:none`), or a button pressed twice
+  // would send its request twice.
+  const sameTab = el.dataset.tab === S.tab;
+  const scrollY = window.scrollY;
+  if (sameTab) el.setAttribute('aria-busy', 'true');
+  else el.innerHTML='<p class="muted">…</p>';
   const html = await ({chat:chatView,agent:agentView,translate:translateView,search:searchView,notes:notesView,documents:documentsView,repository:repoView,workflows:workflowsView,reviews:reviewsView,knowledge:knowledgeView,research:researchView,jobs:jobsView,beta:betaTabView,team:teamView,usage:usageView,health:healthView,localize:localizeView,admin:adminView}[S.tab]||chatView)();
   if (seq !== renderSeq) return;                    // superseded mid-flight — discard, don't clobber
   el.innerHTML = html;
+  el.dataset.tab = S.tab;
+  // Same tab: put the reader back where they were. A reveal below (the note
+  // card) still runs after this, so an explicit "show me this" wins.
+  if (sameTab) window.scrollTo(0, scrollY);
   // #230: the URL mirrors the view, and THIS is the one seam every view change
   // passes through — `go()`, `wfOpen`, `repoOpenDetail`, `qSet`, `qGo` and the
   // palette all end here, so none of them had to learn about the address bar.
@@ -258,7 +284,12 @@ async function renderTab(){ hPassStart(); try {
   // #185: the bracket closes in a `finally` because of the early return above —
   // a range left open swallows every registration made after the pass, which is
   // how the first version swept the palette's own input.
-} finally { hPassEnd(); } }
+  // #321: the busy mark is cleared in the `finally` below, however the pass ends
+  // (a thrown view function included), or the old content would stay inert for
+  // ever. Only the NEWEST pass clears it: a superseded pass returning early must
+  // not un-mark a screen that a later pass is still loading.
+} finally { hPassEnd();
+  if (mySeq === renderSeq) { const m = document.getElementById('main'); if (m) m.removeAttribute('aria-busy'); } } }
 // allowlisted font stacks — no CDN, no external fetch (privacy + deterministic deps)
 function fontStack(n){ const m={System:'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
   Serif:'Georgia,Cambria,"Times New Roman",serif',Mono:'ui-monospace,SFMono-Regular,Menlo,monospace',
@@ -420,13 +451,11 @@ async function documentsView(){
   const prefix=S.docPrefix||'';
   const r=await api('/api/documents?offset='+off+(prefix?'&prefix='+encodeURIComponent(prefix):''));
   const docs=r.ok?r.json.documents:[]; const next=r.ok?r.json.next_offset:null;
-  const nav=r.ok?pathNav(r.json.folders, prefix, docGo):'';
   // #180: `PUT /api/documents/:id` has existed as long as the route table and
   // the console called it nowhere, exactly as for notes. Same editor, same
   // edit path — the issue's "three bare textareas becoming three different
   // editors" is avoided by there being one component, not three.
   const editing = S.docEdit ? docs.filter(d=>d.id===S.docEdit)[0] : null;
-  const rows=docs.map(d=>`<tr><td>${esc(d.title||'—')}<div class="muted mono" style="font-size:12px">${esc(d.key||'')}</div></td><td><span class="badge">${esc(d.visibility)}</span></td><td class="muted">${esc((d.content||'').slice(0,60))}</td><td><button class="btn sm ghost" data-h-click="${H((el,ev)=>docEdit((d.id),(d.content)))}">${t('edit')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>doDelDoc((d.id)))}">${t('del')}</button></td></tr>`).join('');
   const card = editing
     ? `<div class="card"><h3>${t('editdoc')} <span class="muted" style="font-size:13px">${esc(editing.title||'')}</span></h3>
       <label>${t('title')}</label><input id="dt" value="${esc(editing.title||'')}">
@@ -450,8 +479,27 @@ async function documentsView(){
         data-h-click="${H(()=>edExport('doc', (document.getElementById('dt')||{}).value||'document'))}">${t('edexport')}</button></div></div></div>`;
   return `<h2>${t('documents')}</h2>
     ${card}
-    <div class="card" style="margin-top:14px">${nav?`<div style="margin-bottom:10px">${nav}</div>`:''}<table><thead><tr><th>${t('title')}</th><th>${t('visibility')}</th><th>${t('content')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    ${docListHTML(docs, next, off, r.ok?r.json.folders:null, prefix)}`;
+}
+// #321: the list is its own card, so a delete or a page change swaps it and
+// leaves the editor above alone. The id is ON the card, because `cardSwap`
+// replaces the element's outerHTML.
+function docListHTML(docs, next, off, folders, prefix){
+  const nav = folders ? pathNav(folders, prefix, docGo) : '';
+  const rows=docs.map(d=>`<tr><td>${esc(d.title||'—')}<div class="muted mono" style="font-size:12px">${esc(d.key||'')}</div></td><td><span class="badge">${esc(d.visibility)}</span></td><td class="muted">${esc((d.content||'').slice(0,60))}</td><td><button class="btn sm ghost" data-h-click="${H((el,ev)=>docEdit((d.id),(d.content)))}">${t('edit')}</button> <button class="btn sm ghost" data-h-click="${H((el,ev)=>doDelDoc((d.id)))}">${t('del')}</button></td></tr>`).join('');
+  return `<div class="card" id="dlist" style="margin-top:14px">${nav?`<div style="margin-bottom:10px">${nav}</div>`:''}<table><thead><tr><th>${t('title')}</th><th>${t('visibility')}</th><th>${t('content')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
       <div class="row" style="margin-top:8px">${off>0?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>doMoreDocs(0))}">« first</button>`:''}${(typeof next==='number')?`<button class="btn sm ghost" data-h-click="${H((el,ev)=>doMoreDocs((next)))}">more »</button>`:''}</div></div>`;
+}
+// Steps back a page when a delete emptied this one, as `notesListRefresh` does;
+// the documents listing reports no total, so "back to the first page" is the
+// honest step rather than an arithmetic guess.
+function docListRefresh(){
+  return cardSwap('dlist', async () => {
+    const q = () => '/api/documents?offset='+(S.docOffset||0)+(S.docPrefix?'&prefix='+encodeURIComponent(S.docPrefix):'');
+    let r = await api(q());
+    if (r.ok && !(r.json.documents||[]).length && (S.docOffset||0) > 0) { S.docOffset = 0; r = await api(q()); }
+    return r.ok ? docListHTML(r.json.documents||[], r.json.next_offset, S.docOffset||0, r.json.folders, S.docPrefix||'') : null;
+  });
 }
 function docEdit(id, content){ S.docEdit=id; edReset('doc', content, 'dc'); renderTab(); }
 function docEditCancel(){ S.docEdit=null; edReset('doc', '', 'dc'); renderTab(); }
@@ -462,10 +510,14 @@ async function doSaveDoc(){
   else toast((r.json&&r.json.error)||'error');
 }
 async function doCreateDoc(){ const r=await api('/api/documents',{method:'POST',body:{title:val('dt'),content:edRead('doc'),key:val('dk'),visibility:val('dv')}});
-  if(r.ok){ S.docOffset=0; edReset('doc','', 'dc'); toast('created',true); renderTab(); } else toast(r.json.error||'error'); }
+  if(r.ok){ S.docOffset=0; edReset('doc','', 'dc'); toast(tRaw('created'),true); renderTab(); } else toast(r.json.error||'error'); }
 async function doDelDoc(id){ const r=await api('/api/documents/'+id,{method:'DELETE'});
-  if(r.ok){ if(S.docEdit===id){ S.docEdit=null; edReset('doc','', 'dc'); } toast('deleted',true); renderTab(); } else toast(r.json.error||'error'); }
-function doMoreDocs(off){ S.docOffset=off; renderTab(); }
+  if(!r.ok) return toast(r.json.error||'error');
+  toast(tRaw('deleted'),true);
+  // the document open in the editor above is the one case the list cannot cover
+  if(S.docEdit===id){ S.docEdit=null; edReset('doc','', 'dc'); return renderTab(); }
+  if(!await docListRefresh()) renderTab(); }
+async function doMoreDocs(off){ S.docOffset=off; if(!await docListRefresh()) renderTab(); }
 function jobStatusBadge(s){ return s==='done'?'<span class="badge ok">done</span>':`<span class="badge">${esc(s)}</span>`; }
 function jobResultText(j){
   if(j.status==='error') return j.error||'';
