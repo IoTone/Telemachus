@@ -27,6 +27,7 @@
 ;; the far end for nothing: if our digest disagrees with our bytes, S3 answers
 ;; XAmzContentSHA256Mismatch instead of silently storing a mislabelled blob.
 
+(require (only-in "../net/tls.rkt" tls-connect))
 (require racket/port racket/string racket/list racket/tcp openssl
          (only-in "sigv4.rkt"
                   aws-uri-encode canonical-request string-to-sign sigv4-signature
@@ -196,7 +197,9 @@
                        #:payload-hash payload-hash))
   (define target (s3-request-target path query))
   (define-values (in out)
-    (if ssl? (ssl-connect host port 'auto) (tcp-connect host port)))
+    ;; VERIFIED (domain/net/tls.rkt). SigV4 keeps the secret off the wire either
+    ;; way; the certificate is what keeps the document bytes ours.
+    (if ssl? (tls-connect host port) (tcp-connect host port)))
   (with-handlers ([(lambda (_) #t)
                    (lambda (e) (close-output-port out) (close-input-port in) (raise e))])
     (fprintf out "~a ~a HTTP/1.1\r\n" (string-upcase method) target)

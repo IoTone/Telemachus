@@ -2,7 +2,8 @@
 
 ;; #128 job 2: operator-facing variables are read through ONE accessor,
 ;; which tries TMACH_<name> and falls back to the old spelling.
-(require (only-in "../../config.rkt" tmach-env))
+(require (only-in "../../config.rkt" tmach-env)
+         (only-in "../net/tls.rkt" tls-client-context tls-certificate-failure? tls-refusal-message))
 
 ;; domain/agent/llm.rkt — the #:llm effect: an OpenAI-compatible chat adapter.
 ;;
@@ -166,9 +167,12 @@
   (define (once)
     (call-with-deadline secs 'model
       (lambda ()
-        (with-handlers ([exn:fail:network?
+        (with-handlers ([(lambda (e) (and (exn:fail? e) (tls-certificate-failure? (exn-message e))))
+                         ;; NOT retryable: the same certificate fails the same way.
+                         (lambda (e) (error 'model (tls-refusal-message host (exn-message e))))]
+                        [exn:fail:network?
                          (lambda (e) (retryable! 'network "model endpoint unreachable: ~a" (exn-message e)))])
-          (define hc (http-conn-open host #:ssl? ssl? #:port port))
+          (define hc (http-conn-open host #:ssl? (and ssl? (tls-client-context)) #:port port))
           ;; dynamic-wind, so the connection closes however the body exits — a server
           ;; error, a read failure, or one of the retryable! raises below. On the
           ;; DEADLINE path the thread is killed instead, and post thunks do not run
@@ -227,7 +231,7 @@
               (thread (lambda ()
                         (channel-put ch
                           (with-handlers ([(lambda (_) #t) (lambda (e) (cons 'raise e))])
-                            (define hc (http-conn-open host #:ssl? ssl? #:port port))
+                            (define hc (http-conn-open host #:ssl? (and ssl? (tls-client-context)) #:port port))
                             ;; a send that throws has no caller to hand the connection to
                             (with-handlers ([(lambda (_) #t)
                                              (lambda (e) (http-conn-close! hc) (raise e))])

@@ -10419,6 +10419,34 @@ raco test test/agent-tests.rkt   # 8 cases; three positive controls, all biting
   there are plain English in both locales, so the column needed no `doc.*` string
   and the localization gate was unaffected — only `render` + `render --locale ja`.
 
+## Outbound HTTPS is verified, in one place (TLS‑1…8)
+
+`domain/net/tls.rkt`. Every outbound HTTPS connection except SMTP goes through
+`tls-connect` or `(http-conn-open … #:ssl? (and ssl? (tls-client-context)))`.
+
+```sh
+raco test test/tls-tests.rkt   # 9 cases; five controls, all biting
+```
+
+- **`'auto` and `#:ssl? #t` DO NOT VERIFY ANYTHING in Racket's binding.** They
+  build a client context with verification off, so a self-signed certificate
+  for another name completes the handshake. That was every outbound HTTPS path
+  until 6 Dec 2026. The test's first case connects that way on purpose and must
+  be ACCEPTED, or its refusal cases prove nothing.
+- **There is no off switch** (TLS‑2). A private endpoint's CA goes in
+  `TMACH_TLS_CA_BUNDLE`. SMTP keeps its own switch and bundle (MAIL‑26…31).
+- **A new outbound connection must use the builder.** `tls-tests.rkt` scans the
+  source, comment lines stripped, and fails on `ssl-connect … 'auto`,
+  `#:ssl? ssl?`, `#:ssl? #t` or `ssl-make-client-context` outside `tls.rkt`
+  and the mail transport.
+- **A certificate refusal is not retried** in the model client: it fails the
+  same way every time.
+- **S3 blob reads are checked against their digest** as they stream
+  (`sha256-verifying-port`, TLS‑7). Not in `blobs.rkt`: the S3 listener seeks
+  inside a local blob's port to serve a Range, and a hashing port cannot seek.
+- Racket's default trust source on macOS is the keychain; in the container it
+  is `SSL_CERT_FILE`, which the image sets.
+
 ## Pull-model executors (slice 66)
 
 Inference hosts that claim work instead of being called. Design:
