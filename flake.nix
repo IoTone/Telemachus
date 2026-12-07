@@ -140,12 +140,40 @@
         # nothing in the build, the unit suite or the image depends on them.
         # Piper is an application in nixpkgs, so `toPythonModule` is what lets
         # deploy/voice/piper-openai.py import it and keep a voice loaded.
-        voice = pkgs.mkShell {
-          packages = [
-            pkgs.whisper-cpp
-            (pkgs.python3.withPackages (ps: [ (ps.toPythonModule pkgs.piper-tts) ]))
-          ];
-        };
+        #
+        # Kokoro needs spaCy's English model and, for Japanese, misaki's front end
+        # (fugashi, jaconv and mojimoji, the last not in nixpkgs; pyopenjtalk
+        # comes with Piper, as pyopenjtalk-plus, and a second copy collides).
+        # Without the spaCy model misaki tries to pip-install it at run time.
+        #
+        # MLX Whisper is Apple Silicon only, and its MLX comes from Apple's wheels
+        # (nix/voice/mlx-wheel.nix): nixpkgs' mlx is built without Metal and runs
+        # on the CPU. That wheel is for one Python version (cp314); when nixpkgs
+        # moves python3 on, its import check is what fails.
+        voice =
+          let
+            appleSilicon = pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isAarch64;
+          in pkgs.mkShell {
+            packages = [
+              pkgs.whisper-cpp
+              pkgs.ffmpeg
+              (pkgs.python3.withPackages (ps:
+                let
+                  mlx = ps.callPackage ./nix/voice/mlx-wheel.nix { };
+                in [
+                  (ps.toPythonModule pkgs.piper-tts)
+                  ps.kokoro
+                  ps.spacy-models.en_core_web_sm
+                  ps.fugashi
+                  ps.unidic-lite
+                  ps.jaconv
+                  (ps.callPackage ./nix/voice/mojimoji.nix { })
+                ] ++ pkgs.lib.optionals appleSilicon [
+                  mlx
+                  (ps.callPackage ./nix/voice/mlx-whisper.nix { inherit mlx; })
+                ]))
+            ];
+          };
       });
 
       # `nix flake check` — the unit suite runs inside the package build (doCheck),

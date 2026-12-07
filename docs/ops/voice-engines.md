@@ -12,14 +12,17 @@ Any engine with those paths is usable by configuration. This page holds a
 recipe for each engine **that has been run**, with the date and the box, and
 the tool for measuring your own.
 
-**An engine not listed here has not been tried.** Kokoro, MLX Whisper and
-speech in the browser are named in the design and have no recipe yet.
+**An engine not listed here has not been tried.** Speech in the browser is
+named in the design and has no recipe yet.
 
 ## The shell
 
 ```sh
-nix develop .#voice     # whisper.cpp and Piper; separate from the default shell
+nix develop .#voice     # whisper.cpp, Piper, Kokoro, and on Apple Silicon MLX Whisper
 ```
+
+It is separate from the default shell, and nothing in the build, the unit suite
+or the image depends on it.
 
 Models and voices are not in the Nix store. The recipes keep them in
 `~/.cache/tmach-voice/`; any directory works.
@@ -81,6 +84,61 @@ authentication of its own: keep it on loopback or behind something that has.
 
 Each voice has its own licence; read the voice's model card before shipping it.
 
+## Kokoro (text to speech)
+
+Verified 7 Dec 2026, Apple M5 Pro, 48 GB, Kokoro-82M from nixpkgs
+(`kokoro` 0-unstable-2025-06-16). English and Japanese.
+
+Kokoro is a Python library, so the repository carries an adapter with the same
+contract as Piper's, `deploy/voice/kokoro-openai.py`. The model and voices are
+downloaded from Hugging Face on first use.
+
+```sh
+HF_HOME=~/.cache/tmach-voice/hf KOKORO_PORT=8963 \
+  python3 deploy/voice/kokoro-openai.py
+```
+
+A voice's first letter is its language: `af_heart` (American English, the
+default), `jf_alpha` (Japanese). Only English and Japanese have their text front
+end in the voice shell; other languages are refused by name. `response_format`
+is `wav` or `pcm`, and `pcm` is sent one sentence at a time at 24 kHz.
+
+Notes:
+
+- **Leave it on the CPU.** `KOKORO_DEVICE=mps` (with
+  `PYTORCH_ENABLE_MPS_FALLBACK=1`) was measured at about twice the CPU's time on
+  this box.
+- It is slower than Piper: about a tenth of real time against Piper's
+  thirtieth. A first sentence takes 0.6 to 1 s to speak, against 0.15 to 0.25 s.
+- Japanese readings are not always right: 四号棟 was read *yon gō mune*.
+  Listen with `--keep` before choosing it for Japanese.
+- Its Japanese needs `mojimoji`, which is not in nixpkgs; the shell builds it
+  from PyPI (`nix/voice/mojimoji.nix`, the hash checked against PyPI's).
+
+## MLX Whisper (speech to text, Apple Silicon only)
+
+Verified 7 Dec 2026, same box, `mlx-whisper` 0.4.3 with MLX 0.32.5.
+
+```sh
+HF_HOME=~/.cache/tmach-voice/hf MLX_WHISPER_PORT=8964 \
+  python3 deploy/voice/mlx-whisper-openai.py
+export TMACH_TRANSCRIBE_URL=http://127.0.0.1:8964/v1/audio/transcriptions
+```
+
+The model is `MLX_WHISPER_MODEL`, default `mlx-community/whisper-large-v3-turbo`,
+fixed when the server starts. The request's `language` is passed through; the
+request's `model` is ignored. Any audio `ffmpeg` can read is accepted.
+
+Notes:
+
+- **MLX here comes from Apple's wheels, not nixpkgs.** nixpkgs' `mlx` is built
+  without Metal and runs on the CPU, where the same clip took 7.7 s against
+  0.8 s. `GET /health` reports the device; it should say `gpu`.
+- On this box it is no faster than whisper.cpp, which also uses the GPU. It is
+  here because it is the engine some Apple Silicon deployments already run.
+- Transcriptions run one at a time: two at once on one GPU are slower together
+  than one after the other.
+
 ## Measuring your own
 
 `refimpl/racketmaximus/test/calibrate-voice.rkt` runs a fixed set of utterances
@@ -135,3 +193,27 @@ times faster than real time.
 
 Two things these numbers do not include: recording and playback on a client,
 and any network between the client and the server.
+
+### 7 Dec 2026: Kokoro and MLX Whisper beside them
+
+Same box, same eight utterances per language, whisper large-v3-turbo in both
+recognisers, one run of each combination. Two runs of the same combination
+differed by up to 0.3 s in transcription time, so read these to compare
+engines, not to the hundredth of a second.
+
+| Recogniser | Synthesiser | Language | Error rate | Transcribe | Speak first sentence | Loop, mean | Loop, worst |
+|---|---|---|---|---|---|---|---|
+| whisper.cpp | Piper | English | 2.3% of words | 0.77 s | 0.15 s | 1.48 s | 2.17 s |
+| whisper.cpp | Piper | Japanese | 2.1% of characters | 0.84 s | 0.24 s | 1.78 s | 2.65 s |
+| MLX Whisper | Piper | English | 1.1% of words | 0.54 s | 0.14 s | 1.17 s | 1.36 s |
+| MLX Whisper | Piper | Japanese | 2.1% of characters | 0.56 s | 0.21 s | 1.38 s | 2.08 s |
+| whisper.cpp | Kokoro (CPU) | English | 2.3% of words | 0.48 s | 0.62 s | 1.58 s | 1.89 s |
+| whisper.cpp | Kokoro (CPU) | Japanese | 1.6% of characters | 0.50 s | 1.02 s | 2.26 s | 3.94 s |
+| MLX Whisper | Kokoro (CPU) | English | 2.3% of words | 0.51 s | 0.67 s | 1.65 s | 2.29 s |
+| MLX Whisper | Kokoro (CPU) | Japanese | 1.6% of characters | 0.50 s | 0.85 s | 1.94 s | 3.03 s |
+
+The error rate is the recogniser's on speech the synthesiser made, so a
+different synthesiser changes it too. Kokoro's lower Japanese rate means its
+speech was easier to recognise, not that the recogniser improved. Neither
+number says how the speech sounds.
+
