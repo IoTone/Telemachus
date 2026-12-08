@@ -373,6 +373,7 @@
   "doc.route.post.api.x.diana.speak": "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.",
   "doc.route.post.api.x.diana.transcribe": "Transcribe a recording without calling the chat model.",
   "doc.route.post.api.x.diana.turn": "One turn: a recording or text, the device's history and tools; answers text and tool calls.",
+  "doc.route.post.api.x.diana.warm": "Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm.",
   "doc.route.post.api.x.example-tools.word-count": "Count the words in {text}.",
   "doc.route.post.api.x.feeds.items.id.status": "Move one queued item to another status: {\"status\": \"claimed\"}. Guarded on the row's own team as well as the document, because an object id is instance-global.",
   "doc.route.post.api.x.inbox.items": "Raise an item, or re-raise one. {source, key, title, severity?: critical|high|normal|low, kind?, scope?, body?, url?, data?, revision?}. One live row exists per (source, key): the same revision refreshes the evidence only, a different revision replaces the content and sends an acknowledged or snoozed item back to open, and a key that was resolved opens a new row. The answer says which: outcome is created, reopened, refreshed, revised or resurfaced.",

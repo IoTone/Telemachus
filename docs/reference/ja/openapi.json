@@ -6512,6 +6512,25 @@
         "x-tmach-plugin": "diana"
       }
     },
+    "/api/x/diana/warm": {
+      "post": {
+        "description": "モデルを読み込み、デバイスのシステムプロンプトとツール（systemInstruction または system）を事前に読ませて、次のターンを温まった状態で始める。",
+        "operationId": "post.api.x.diana.warm",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/example-tools/ping": {
       "get": {
         "description": "公開のヘルスチェックです。トークンもプリンシパルも不要で、プレーンテキスト `pong` を返します。ルート表で public と宣言されており、チームのデータは読みません。",

@@ -330,6 +330,7 @@ Routes contributed by loaded plugins, mounted under `/api/x/<plugin>/`. **Auth**
 | POST | `/api/x/diana/turn` | `diana` | bearer | `chat:use` | role | 1 ターン：録音またはテキストと、デバイスの履歴およびツールを受け取り、テキストとツール呼び出しを返す。 |
 | POST | `/api/x/diana/speak` | `diana` | bearer | `chat:use` | role | 設定された音声合成モデルでテキストを読み上げ、base64 の 16 ビット PCM とそのサンプリングレートを返す。 |
 | POST | `/api/x/diana/transcribe` | `diana` | bearer | `chat:use` | role | チャットモデルを呼ばずに録音を文字起こしする。 |
+| POST | `/api/x/diana/warm` | `diana` | bearer | `chat:use` | role | モデルを読み込み、デバイスのシステムプロンプトとツール（systemInstruction または system）を事前に読ませて、次のターンを温まった状態で始める。 |
 | POST | `/api/x/diana/gemini/generate` | `diana` | bearer | `chat:use` | role | Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。 |
 | POST | `/api/x/diana/gemini/speak` | `diana` | bearer | `chat:use` | role | Gemini の TTS 応答の形式で音声を返す：16 ビット PCM の inlineData パート 1 つ。 |
 | POST | `/api/x/diana/gemini/transcribe` | `diana` | bearer | `chat:use` | role | 録音の言葉を Gemini の応答形式で返す。小文字で句読点なし。チャットモデルは呼ばない。 |

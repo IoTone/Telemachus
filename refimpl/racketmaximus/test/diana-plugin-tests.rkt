@@ -5,7 +5,7 @@
 ;; test/diana-smoke.py against a staged instance (scripts/stage-voice.sh).
 (require rackunit json
          (only-in "../plugins/diana/main.rkt" pcm->wav wav->pcm normalize-tools routes
-                  gemini->messages drop-heard-line mime-rate plain-words))
+                  gemini->messages drop-heard-line tidy-reply mime-rate plain-words))
 
 (test-case "pcm->wav then wav->pcm gives back the samples, the rate, mono and 16 bits"
   (define pcm (apply bytes (for/list ([i (in-range 200)]) (modulo (* i 7) 256))))
@@ -61,9 +61,10 @@
   (check-equal? (hash-ref (hash-ref (hash-ref (cadr out) 'function) 'parameters) 'type) "object")
   (check-equal? (normalize-tools "not a list") '()))
 
-(test-case "the six routes, each needing chat:use"
+(test-case "the seven routes, each needing chat:use"
   (check-equal? (map (lambda (r) (list (car r) (cadr r) (caddr r))) routes)
                 '(("POST" "/turn" "chat:use") ("POST" "/speak" "chat:use") ("POST" "/transcribe" "chat:use")
+                  ("POST" "/warm" "chat:use")
                   ("POST" "/gemini/generate" "chat:use") ("POST" "/gemini/speak" "chat:use")
                   ("POST" "/gemini/transcribe" "chat:use"))))
 
@@ -105,3 +106,15 @@
   (check-equal? (mime-rate #f) 16000)
   (check-equal? (plain-words "  Diana, WAKE up!  ") "diana wake up")
   (check-equal? (plain-words "ダイアナ、起きて。") "ダイアナ 起きて"))
+
+(test-case "the device's own markers are taken out of a model's words; the tag and the words stay"
+  ;; the shapes qwen2.5:7b wrote on Diana's prompt, 2026-12-08
+  (check-equal? (tidy-reply "((happy|en)) >> What do you call an alligator in a vest?")
+                "((happy|en)) What do you call an alligator in a vest?")
+  (check-equal? (tidy-reply "((playful|en)) Too many problems. >> (unclear)") "((playful|en)) Too many problems.")
+  (check-equal? (tidy-reply "((happy|en)) How was your afternoon? >>") "((happy|en)) How was your afternoon?")
+  (check-equal? (tidy-reply "((calm|en))\nA line break after the tag is left alone.")
+                "((calm|en))\nA line break after the tag is left alone.")
+  ;; a >> inside a sentence is somebody's words, not a marker
+  (check-equal? (tidy-reply "((calm|en)) Use a >> b in the shell.") "((calm|en)) Use a >> b in the shell.")
+  (check-equal? (tidy-reply "No tag here.") "No tag here."))

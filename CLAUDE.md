@@ -4061,7 +4061,7 @@ bash test/doc-pipeline-smoke.sh     # §9 — the ONLY end-to-end multipart path
   not exist. "Jump to where this was said" is LAY‑5 gaining an optional time
   range, which is its own decision.
 
-## Text to speech, and a device that runs its own conversation (VAG‑19…22)
+## Text to speech, and a device that runs its own conversation (VAG‑19…25)
 
 Built 8 Dec 2026. `speak-exchange` in `domain/ai/executor.rkt` (the fourth model
 seam); `ai.speech.total`; the `diana` plugin (`plugins/diana/`), which serves
@@ -4109,6 +4109,18 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # every rou
   `TMACH_*` name in a script must be a documented operator variable. The stage
   script's own settings are `STAGE_*` for that reason; #333 shipped two
   `TMACH_*` ones and turned main red.
+- **A cold first turn is the model, not the network** (VAG‑23). Measured with
+  Diana's 1,930-token prompt: a model call is 2.9 s cold and 0.6 s warm, and
+  ollama unloads after five idle minutes. `POST /api/x/diana/warm` has it read
+  the device's prompt and tools ahead of the turn; the stage loads the model at
+  start. **ollama's OpenAI endpoint ignores `keep_alive`** (tested), so only
+  `OLLAMA_KEEP_ALIVE` on the server keeps it loaded, and the stage only says so.
+- **The warm request and the turns must send the same system prompt and tools**,
+  or the cached prefix does not match and the warm-up buys nothing.
+- **A local model copies the device's markers into its words** (VAG‑24):
+  `tidy-reply` strips them. A format note in the prompt was measured and did not
+  help. Which model answers Diana is open (VAG‑25): 7b is fast and often answers
+  in the wrong language; 14b is right in English and about 1 s slower.
 
 ## An embedding wire, a label store, a meter (EMB‑1…11, issue #163)
 

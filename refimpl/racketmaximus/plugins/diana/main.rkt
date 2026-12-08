@@ -15,6 +15,7 @@
 ;;   POST /api/x/diana/turn         a recording or text, plus history and tools
 ;;   POST /api/x/diana/speak        text -> PCM, base64
 ;;   POST /api/x/diana/transcribe   a recording -> text, with no model call
+;;   POST /api/x/diana/warm         load the model and have it read the device's prompt
 ;;
 ;; Audio travels as base64 inside JSON, both ways. The device already streams
 ;; base64 to and from its hosted model this way without holding it in memory, and
@@ -41,7 +42,7 @@
 
 (provide routes
          ;; exported for the test: the pure halves
-         pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line mime-rate plain-words)
+         pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words)
 
 ;; ---- audio ---------------------------------------------------------------------
 
@@ -352,6 +353,18 @@
         (if nl (string-trim (substring text (cdar nl))) ""))
       text))
 
+;; A local model copies the device's own conventions back into its words: a `>>`
+;; marker straight after its ((mood|lang)) tag, or a stray `>>` (sometimes with
+;; "(unclear)") at the end of a line. The device would speak those. The tag stays,
+;; because the device reads it; the markers go and the words stay. Measured with
+;; qwen2.5:7b on Diana's own prompt, 2026-12-08.
+(define (tidy-reply text)
+  (define after-tag
+    (let ([m (regexp-match #px"^(\\s*\\(\\([^()]{0,24}\\)\\))[ \t]*>>[ \t]*(.*)$" text)])
+      (if m (string-append (cadr m) " " (caddr m)) text)))
+  (string-trim
+   (regexp-replace* #px"(?m:[ \t]*>>[ \t]*(?:\\(unclear\\))?[ \t]*$)" after-tag "")))
+
 (define (gemini-generate conn p args)
   (define b (body-of args))
   (define tools (normalize-tools (hash-ref b 'tools '())))
@@ -380,8 +393,8 @@
   (define reply
     (cond
       [heard (string-append ">> " (if (string=? (string-trim heard) "") "(unclear)" (string-trim heard))
-                            "\n" (drop-heard-line text))]
-      [else text]))
+                            "\n" (tidy-reply (drop-heard-line text)))]
+      [else (tidy-reply text)]))
   (define parts
     (append (if (string=? (string-trim reply) "") '() (list (hasheq 'text reply)))
             (for/list ([c (in-list calls)])
@@ -397,6 +410,27 @@
                                      'finishReason "STOP")))
                  (cons 'usageMetadata (hasheq 'totalTokenCount tokens)))
            (hasheq-maybe 'object_id object-id))))
+
+;; WARM: load the model and have it read the system prompt and tools the device's
+;; turns will send, so the next turn starts from a cached prefix. Measured with
+;; qwen2.5:7b and Diana's 1,930-token prompt: a cold turn is 2.9 s (0.9 s to load,
+;; 1.5 s to read the prompt), a warm one 0.6 s. ollama unloads an idle model after
+;; five minutes and its OpenAI endpoint ignores `keep_alive`, so the device asks
+;; for this when it wakes, while the person is still talking. One output token,
+;; metered like any other model request.
+(define (warm conn p args)
+  (define b (body-of args))
+  (define sys (or (system-of b) (str b 'system)))
+  (unless sys (raise-user-error 'diana "warm needs the system prompt the turns will use"))
+  (define tools (normalize-tools (hash-ref b 'tools '())))
+  (define t0 (current-inexact-milliseconds))
+  (define-values (_text _calls tokens mdl)
+    (answer! conn p (list (hasheq 'role "system" 'content sys) (hasheq 'role "user" 'content "."))
+             tools 0 #:max-tokens 1))
+  (hasheq 'warmed #t
+          'model (if (string? mdl) mdl 'null)
+          'tokens tokens
+          'ms (inexact->exact (round (- (current-inexact-milliseconds) t0)))))
 
 ;; A Kokoro voice is `<lang><gender>_<name>`. Gemini's voice names (`Leda`) mean
 ;; nothing to it, so one of those leaves the choice to the speech settings.
@@ -455,6 +489,8 @@
               "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.")
         (list "POST" "/transcribe" "chat:use" transcribe
               "Transcribe a recording without calling the chat model.")
+        (list "POST" "/warm" "chat:use" warm
+              "Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm.")
         (list "POST" "/gemini/generate" "chat:use" gemini-generate
               "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.")
         (list "POST" "/gemini/speak" "chat:use" gemini-speak

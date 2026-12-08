@@ -164,6 +164,21 @@ t2 = " ".join(p.get("text", "") for p in parts2)
 check("200 with a spoken answer and no >> line", code == 200 and t2.strip() != "" and ">>" not in t2,
       f"{code} {t2[:160]!r}")
 
+print("== /warm: the model reads the device's prompt and tools ahead of a turn")
+code, wm = api("/api/x/diana/warm", {"systemInstruction": G_SYSTEM, "tools": TOOLS})
+check("200, warmed, with the model's name and a duration", code == 200 and wm.get("warmed") is True
+      and isinstance(wm.get("ms"), int) and bool(wm.get("model")), f"{code} {wm}")
+code, wm2 = api("/api/x/diana/warm", {"tools": TOOLS})
+check("400 without the system prompt it is meant to warm", code == 400 and "system prompt" in json.dumps(wm2),
+      f"{code} {wm2}")
+
+print("== a reply carries no '>>' marker but the platform's own transcript line")
+for q in ["tell me a short joke", "how are you feeling today?"]:
+    code, gj = api("/api/x/diana/gemini/generate", {"systemInstruction": G_SYSTEM, "tools": TOOLS,
+                   "contents": [{"role": "user", "parts": [{"text": q}]}]})
+    tj = " ".join(p.get("text", "") for p in ((gj.get("candidates") or [{}])[0].get("content", {}).get("parts") or []))
+    check(f"no '>>' in a typed reply ({q})", code == 200 and ">>" not in tj, repr(tj[:120]))
+
 print("== /gemini/generate refuses web search by name")
 code, g3 = api("/api/x/diana/gemini/generate", {"contents": [{"role": "user", "parts": [{"text": "news?"}]}],
                                                  "tools": [{"google_search": {}}]})

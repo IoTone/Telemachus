@@ -189,6 +189,45 @@ bootstrap() {
   log "  raised ai.tokens.total and ai.requests to 1,000,000 a day"
 }
 
+# A first request pays for loading: measured on an M-series Mac, MLX transcription
+# 1.0 s cold against 0.8 s warm, and the chat model 2.9 s cold (0.9 s to load, 1.5 s
+# to read a 1,930-token prompt) against 0.6 s. Each step here is best-effort: a
+# failure is a note, never a reason to stop a stage that is otherwise up.
+warm_engines() {
+  local turl wav ollama warmed=""
+  if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
+  else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
+  # half a second of silence, 16 kHz mono 16-bit, written byte for byte
+  wav="$STAGE/warm.wav"
+  { printf 'RIFF\xa4\x3e\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x80\x3e\x00\x00'
+    head -c 16000 /dev/zero; } >"$wav"
+  if curl -s -o /dev/null -f -m 120 -F model=whisper-large-v3-turbo -F "file=@$wav;type=audio/wav" "$turl"; then
+    warmed="transcriber"
+  else log "  note: the transcriber did not answer a warm-up request"; fi
+  if curl -s -o /dev/null -f -m 120 -H 'Content-Type: application/json' \
+       -d '{"model":"tts-1","input":"Ready.","voice":"af_heart","response_format":"wav"}' \
+       "http://127.0.0.1:$P_KOKORO/v1/audio/speech"; then
+    warmed="$warmed speech"
+  else log "  note: Kokoro did not answer a warm-up request"; fi
+  # Loading the chat model is ollama's native API; another server is left alone.
+  ollama="${MODEL_URL%/v1/*}"
+  if curl -s -o /dev/null -f -m 3 "$ollama/api/tags"; then
+    if curl -s -o /dev/null -f -m 180 -H 'Content-Type: application/json' \
+         -d "{\"model\":\"$MODEL\",\"keep_alive\":\"5m\"}" "$ollama/api/generate"; then
+      warmed="$warmed model"
+    else log "  note: ollama did not load $MODEL"; fi
+    # ollama unloads an idle model after five minutes, and its OpenAI endpoint (the
+    # one TMach calls) ignores a per-request keep_alive, so only the server setting
+    # keeps it loaded between conversations.
+    if [ "$(uname -s)" = Darwin ] && [ -z "$(launchctl getenv OLLAMA_KEEP_ALIVE 2>/dev/null)" ]; then
+      log "  note: ollama unloads $MODEL after 5 idle minutes, and the next turn then takes ~2 s longer."
+      log "        To keep it loaded: launchctl setenv OLLAMA_KEEP_ALIVE 2h, then quit and reopen Ollama."
+    fi
+  fi
+  [ -n "$warmed" ] && log "  warmed: ${warmed# }"
+  rm -f "$wav"
+}
+
 cmd_start() {
   precheck
   mkdir -p "$STAGE/data"; chmod 700 "$STAGE"
@@ -211,6 +250,7 @@ cmd_start() {
   bootstrap
   curl -s -o /dev/null -m 3 "${MODEL_URL%/v1/*}/api/tags" \
     || log "  note: no chat model answering at $MODEL_URL — transcription works without it, chat does not"
+  warm_engines
   log ""
   log "up: http://127.0.0.1:$APP_PORT (transcribing with $RECOGNISER); logs in $STAGE"
 }

@@ -3556,6 +3556,10 @@
       "text": "チャットモデルを呼ばずに録音を文字起こしする。",
       "hash": "e6c9c6e896b74fda85a6844b3b749366db5b176d"
     },
+    "doc.route.post.api.x.diana.warm": {
+      "text": "モデルを読み込み、デバイスのシステムプロンプトとツール（systemInstruction または system）を事前に読ませて、次のターンを温まった状態で始める。",
+      "hash": "b8de624be6596c516d5fcf89e24046d86b9a3ad1"
+    },
     "doc.route.post.api.x.diana.gemini.generate": {
       "text": "Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。",
       "hash": "58bb8060da83ad9310b8f602d9364132cbd0f9de"
