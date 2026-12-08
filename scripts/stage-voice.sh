@@ -1,0 +1,238 @@
+#!/usr/bin/env bash
+# Stage the audio path on one machine: the four speech engines from
+# docs/ops/voice-engines.md and a TMach instance on its own port, database and
+# data directory, bootstrapped once.
+#
+#   scripts/stage-voice.sh start     start whatever is not running, wait for health, bootstrap
+#   scripts/stage-voice.sh status    what is up
+#   scripts/stage-voice.sh stop      stop what this script started (by pidfile)
+#
+# Settings (environment, all optional):
+#   TMACH_STAGE_DIR     where pidfiles, logs, the database and the token live
+#                       (default ~/tmach-stage)
+#   TMACH_VOICE_CACHE   models and voices (default ~/.cache/tmach-voice)
+#   STAGE_APP_PORT      TMach's port (default 8965; 8835 is left for your own server)
+#   STAGE_ENGINE_BASE   first engine port (default 8961): whisper.cpp, Piper,
+#                       Kokoro, MLX Whisper take base, +1, +2, +3
+#   STAGE_RECOGNISER    mlx | whispercpp — which one TMach transcribes with
+#                       (default mlx on Apple Silicon, whispercpp elsewhere)
+#   STAGE_MODEL_URL     chat model endpoint (default ollama on 127.0.0.1:11434)
+#   STAGE_MODEL         chat model name (default qwen2.5:7b-instruct)
+#
+# The operator's password is generated and written to $TMACH_STAGE_DIR/credentials
+# and the session token to $TMACH_STAGE_DIR/token, both mode 600. Neither is printed.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SELF="$ROOT/scripts/stage-voice.sh"
+STAGE=${TMACH_STAGE_DIR:-$HOME/tmach-stage}
+VOICE=${TMACH_VOICE_CACHE:-$HOME/.cache/tmach-voice}
+APP_PORT=${STAGE_APP_PORT:-8965}
+BASE=${STAGE_ENGINE_BASE:-8961}
+P_WCPP=$BASE; P_PIPER=$((BASE + 1)); P_KOKORO=$((BASE + 2)); P_MLX=$((BASE + 3))
+MODEL_URL=${STAGE_MODEL_URL:-http://127.0.0.1:11434/v1/chat/completions}
+MODEL=${STAGE_MODEL:-qwen2.5:7b-instruct}
+WCPP_MODEL="$VOICE/models/ggml-large-v3-turbo.bin"
+USERNAME=stage-admin
+
+apple_silicon() { [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; }
+if apple_silicon; then RECOGNISER=${STAGE_RECOGNISER:-mlx}; else RECOGNISER=${STAGE_RECOGNISER:-whispercpp}; fi
+
+log() { printf '%s\n' "$*" >&2; }
+die() { log "stage-voice: $*"; exit 1; }
+
+# name, port, and what its command line must contain (so a reused pid is never killed)
+SERVICES="wcpp:$P_WCPP:whisper-server piper:$P_PIPER:piper-openai.py kokoro:$P_KOKORO:kokoro-openai.py"
+apple_silicon && SERVICES="$SERVICES mlx:$P_MLX:mlx-whisper-openai.py"
+APP="tmach:$APP_PORT:server/main.rkt"
+
+pid_of() {  # name marker -> the pid if that process is ours and alive
+  local f="$STAGE/$1.pid" p
+  [ -f "$f" ] || return 1
+  p=$(cat "$f")
+  ps -p "$p" -o command= 2>/dev/null | grep -qF "$2" || return 1
+  echo "$p"
+}
+
+healthy() { curl -s -o /dev/null -m 3 -w '%{http_code}' "http://127.0.0.1:$1/health" 2>/dev/null | grep -q '^200$'; }
+
+port_taken() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t >/dev/null 2>&1; }
+
+wait_healthy() {  # name port seconds
+  local i=0
+  while [ "$i" -lt "$3" ]; do
+    healthy "$2" && { log "  $1 :$2 healthy"; return 0; }
+    sleep 1; i=$((i + 1))
+  done
+  die "$1 did not answer /health on :$2 within $3 s — see $STAGE/$1.log"
+}
+
+launch() {  # name cmd... ; runs inside a nix shell
+  local name=$1; shift
+  nohup "$@" >"$STAGE/$name.log" 2>&1 &
+  echo $! >"$STAGE/$name.pid"
+}
+
+# ---- inside `nix develop .#voice` ------------------------------------------------
+engines_inside() {
+  cd "$ROOT"
+  local want=" $1 "
+  case $want in *" wcpp "*)
+    launch wcpp whisper-server -m "$WCPP_MODEL" --host 127.0.0.1 --port "$P_WCPP" \
+      --inference-path /v1/audio/transcriptions -l auto --convert ;; esac
+  case $want in *" piper "*)
+    launch piper env PIPER_VOICES="$VOICE/piper" PIPER_PORT="$P_PIPER" \
+      python3 deploy/voice/piper-openai.py ;; esac
+  case $want in *" kokoro "*)
+    launch kokoro env HF_HOME="$VOICE/hf" KOKORO_PORT="$P_KOKORO" \
+      python3 deploy/voice/kokoro-openai.py ;; esac
+  case $want in *" mlx "*)
+    launch mlx env HF_HOME="$VOICE/hf" MLX_WHISPER_PORT="$P_MLX" \
+      python3 deploy/voice/mlx-whisper-openai.py ;; esac
+}
+
+# ---- inside `nix develop` ----------------------------------------------------------
+app_inside() {
+  cd "$ROOT/refimpl/racketmaximus"
+  raco make server/main.rkt
+  # A developer's own plugin settings would load their plugins into the stage.
+  unset TMACH_PLUGINS TMACH_PLUGINS_LINKS
+  local turl
+  if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
+  else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
+  launch tmach env PORT="$APP_PORT" TMACH_HOME=login \
+    TMACH_DATA_DIR="$STAGE/data" DATABASE_URL="sqlite:///$STAGE/data/telemachus.db" \
+    TMACH_MODEL_URL="$MODEL_URL" TMACH_MODEL="$MODEL" \
+    TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL=whisper-large-v3-turbo \
+    racket server/main.rkt
+}
+
+# ---- outside -------------------------------------------------------------------------
+precheck() {
+  for c in nix curl openssl lsof; do command -v "$c" >/dev/null || die "needs '$c' on PATH"; done
+  [ -f "$WCPP_MODEL" ] || die "no whisper.cpp model at $WCPP_MODEL — see 'whisper.cpp' in docs/ops/voice-engines.md"
+  [ -f "$VOICE/piper/en_US-lessac-medium.onnx" ] && [ -f "$VOICE/piper/ja_JP-hi_fi_captain-medium.onnx" ] \
+    || die "Piper voices missing from $VOICE/piper — see 'Piper' in docs/ops/voice-engines.md"
+  [ "$RECOGNISER" = mlx ] && ! apple_silicon && die "STAGE_RECOGNISER=mlx needs Apple Silicon"
+  case $RECOGNISER in mlx|whispercpp) ;; *) die "STAGE_RECOGNISER must be mlx or whispercpp" ;; esac
+  # Kokoro and MLX fetch their models into $VOICE/hf on first start; that needs the network once.
+}
+
+WANT=""
+to_start() {  # sets WANT to the services not already ours and running; refuses a port somebody else holds
+  local s name port mark
+  WANT=""
+  for s in "$@"; do
+    IFS=: read -r name port mark <<<"$s"
+    if pid_of "$name" "$mark" >/dev/null; then log "  $name already running"; continue; fi
+    port_taken "$port" && die "port $port is in use by something this script did not start (lsof -nP -iTCP:$port)"
+    WANT="$WANT $name"
+  done
+}
+
+bootstrap() {
+  local tok="$STAGE/token" cred="$STAGE/credentials" auth="$STAGE/.auth-header" resp code
+  umask 077
+  if [ -s "$tok" ]; then
+    printf 'Authorization: Bearer %s\n' "$(cat "$tok")" >"$auth"
+    code=$(curl -s -o /dev/null -w '%{http_code}' -H @"$auth" "http://127.0.0.1:$APP_PORT/api/whoami")
+    [ "$code" = 200 ] && { log "  token in $tok is valid"; return 0; }
+    # A session lapses after 30 idle minutes; sign in again with the stored password.
+    [ -s "$cred" ] || die "the stored token is refused ($code) and $cred is missing; stop and remove $STAGE to start fresh"
+    resp=$(mktemp "$STAGE/.login.XXXXXX")
+    code=$(printf '{"username":"%s","password":"%s"}' "$USERNAME" "$(sed -n 's/^password=//p' "$cred")" |
+      curl -s -o "$resp" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        --data-binary @- "http://127.0.0.1:$APP_PORT/api/login")
+    grep -o '"token":"[^"]*"' "$resp" | cut -d'"' -f4 >"$tok"
+    rm -f "$resp"
+    [ "$code" = 200 ] && [ -s "$tok" ] || die "signing in again answered $code — see $STAGE/tmach.log"
+    log "  the stored session had lapsed; signed in again, token in $tok"
+    return 0
+  fi
+  local pw; pw=$(openssl rand -hex 16)
+  printf 'username=%s\npassword=%s\n' "$USERNAME" "$pw" >"$cred"
+  resp=$(mktemp "$STAGE/.boot.XXXXXX")
+  # The body goes in on stdin, so the password is never on a command line.
+  code=$(printf '{"username":"%s","password":"%s"}' "$USERNAME" "$pw" |
+    curl -s -o "$resp" -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+      --data-binary @- "http://127.0.0.1:$APP_PORT/api/bootstrap")
+  if [ "$code" != 201 ]; then
+    rm -f "$resp"
+    [ "$code" = 409 ] && die "this database is already bootstrapped but $tok is missing; stop and remove $STAGE to start fresh"
+    die "bootstrap answered $code — see $STAGE/tmach.log"
+  fi
+  grep -o '"token":"[^"]*"' "$resp" | cut -d'"' -f4 >"$tok"
+  rm -f "$resp"
+  [ -s "$tok" ] || die "bootstrap answered 201 with no token"
+  log "  bootstrapped $USERNAME; password in $cred, token in $tok"
+  printf 'Authorization: Bearer %s\n' "$(cat "$tok")" >"$auth"
+  # The shipped budgets (2,000 tokens, 200 requests a day) stop a test run partway.
+  local d
+  for d in ai.tokens.total ai.requests; do
+    code=$(printf '{"dimension":"%s","limit":1000000,"window":"day"}' "$d" |
+      curl -s -o /dev/null -w '%{http_code}' -X POST -H @"$auth" \
+        -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$APP_PORT/api/quota")
+    [ "$code" = 200 ] || die "raising $d answered $code"
+  done
+  log "  raised ai.tokens.total and ai.requests to 1,000,000 a day"
+}
+
+cmd_start() {
+  precheck
+  mkdir -p "$STAGE/data"; chmod 700 "$STAGE"
+  local s name port mark
+  log "engines:"
+  to_start $SERVICES
+  if [ -n "$WANT" ]; then
+    (cd "$ROOT" && STAGE_INNER=1 nix develop .#voice --command bash "$SELF" _engines "$WANT") >"$STAGE/nix-voice.log" 2>&1 \
+      || die "the voice shell failed — see $STAGE/nix-voice.log"
+  fi
+  for s in $SERVICES; do IFS=: read -r name port mark <<<"$s"; wait_healthy "$name" "$port" 300; done
+  log "TMach:"
+  to_start "$APP"
+  if [ -n "$WANT" ]; then
+    log "  compiling (slow the first time)"
+    (cd "$ROOT" && nix develop --command bash "$SELF" _app) >"$STAGE/nix-app.log" 2>&1 \
+      || die "the app shell failed — see $STAGE/nix-app.log"
+  fi
+  wait_healthy tmach "$APP_PORT" 180
+  bootstrap
+  curl -s -o /dev/null -m 3 "${MODEL_URL%/v1/*}/api/tags" \
+    || log "  note: no chat model answering at $MODEL_URL — transcription works without it, chat does not"
+  log ""
+  log "up: http://127.0.0.1:$APP_PORT (transcribing with $RECOGNISER); logs in $STAGE"
+}
+
+cmd_status() {
+  local s name port mark p
+  for s in $SERVICES $APP; do
+    IFS=: read -r name port mark <<<"$s"
+    if p=$(pid_of "$name" "$mark"); then
+      if healthy "$port"; then echo "$name :$port pid $p healthy"; else echo "$name :$port pid $p NOT answering"; fi
+    else
+      echo "$name :$port not running"
+    fi
+  done
+}
+
+cmd_stop() {
+  local s name port mark p i
+  for s in $APP $SERVICES; do
+    IFS=: read -r name port mark <<<"$s"
+    if p=$(pid_of "$name" "$mark"); then
+      kill "$p"
+      i=0; while kill -0 "$p" 2>/dev/null && [ "$i" -lt 15 ]; do sleep 1; i=$((i + 1)); done
+      kill -0 "$p" 2>/dev/null && log "$name (pid $p) did not stop within 15 s" || log "stopped $name"
+    fi
+    rm -f "$STAGE/$name.pid"
+  done
+}
+
+case ${1:-} in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  _engines) [ -n "${STAGE_INNER:-}" ] || die "internal"; engines_inside "${2:-}" ;;
+  _app) app_inside ;;
+  *) log "usage: scripts/stage-voice.sh start|status|stop"; exit 2 ;;
+esac
