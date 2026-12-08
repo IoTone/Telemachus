@@ -8,9 +8,9 @@
 #   scripts/stage-voice.sh stop      stop what this script started (by pidfile)
 #
 # Settings (environment, all optional):
-#   TMACH_STAGE_DIR     where pidfiles, logs, the database and the token live
+#   STAGE_DIR           where pidfiles, logs, the database and the token live
 #                       (default ~/tmach-stage)
-#   TMACH_VOICE_CACHE   models and voices (default ~/.cache/tmach-voice)
+#   STAGE_VOICE_CACHE   models and voices (default ~/.cache/tmach-voice)
 #   STAGE_APP_PORT      TMach's port (default 8965; 8835 is left for your own server)
 #   STAGE_ENGINE_BASE   first engine port (default 8961): whisper.cpp, Piper,
 #                       Kokoro, MLX Whisper take base, +1, +2, +3
@@ -19,14 +19,14 @@
 #   STAGE_MODEL_URL     chat model endpoint (default ollama on 127.0.0.1:11434)
 #   STAGE_MODEL         chat model name (default qwen2.5:7b-instruct)
 #
-# The operator's password is generated and written to $TMACH_STAGE_DIR/credentials
-# and the session token to $TMACH_STAGE_DIR/token, both mode 600. Neither is printed.
+# The operator's password is generated and written to $STAGE_DIR/credentials
+# and the session token to $STAGE_DIR/token, both mode 600. Neither is printed.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SELF="$ROOT/scripts/stage-voice.sh"
-STAGE=${TMACH_STAGE_DIR:-$HOME/tmach-stage}
-VOICE=${TMACH_VOICE_CACHE:-$HOME/.cache/tmach-voice}
+STAGE=${STAGE_DIR:-$HOME/tmach-stage}
+VOICE=${STAGE_VOICE_CACHE:-$HOME/.cache/tmach-voice}
 APP_PORT=${STAGE_APP_PORT:-8965}
 BASE=${STAGE_ENGINE_BASE:-8961}
 P_WCPP=$BASE; P_PIPER=$((BASE + 1)); P_KOKORO=$((BASE + 2)); P_MLX=$((BASE + 3))
