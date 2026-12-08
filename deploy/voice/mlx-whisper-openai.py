@@ -10,9 +10,13 @@ needs. Apple Silicon only.
 
 Request:  POST /v1/audio/transcriptions, multipart/form-data with
           file (the audio), and optionally language ("en", "ja", ...),
-          response_format ("json", the default, or "text"), model (ignored:
-          the model is MLX_WHISPER_MODEL, chosen when the server starts).
-Response: {"text": "..."} or the text alone.
+          response_format ("json", the default, "text" or "verbose_json"),
+          model (ignored: the model is MLX_WHISPER_MODEL, chosen when the
+          server starts).
+Response: {"text": "..."}, the text alone, or for verbose_json the text with
+          the detected language, the duration in seconds and the segments.
+          TMach's seam asks for verbose_json, because it records the duration
+          and the language on the recording.
 Health:   GET /health
 
 Any audio ffmpeg can read is accepted; ffmpeg must be on PATH, which the voice
@@ -96,8 +100,8 @@ class Handler(BaseHTTPRequestHandler):
         if not audio:
             return self._error(400, "file is required")
         fmt = fields.get("response_format") or "json"
-        if fmt not in ("json", "text"):
-            return self._error(400, "response_format must be json or text")
+        if fmt not in ("json", "text", "verbose_json"):
+            return self._error(400, "response_format must be json, text or verbose_json")
         lang = fields.get("language") or None
         if lang is not None and not LANGUAGE.match(lang):
             return self._error(400, "language must be a language code such as en or ja")
@@ -114,7 +118,23 @@ class Handler(BaseHTTPRequestHandler):
         text = (result.get("text") or "").strip()
         if fmt == "text":
             return self._send(200, text.encode(), "text/plain; charset=utf-8")
+        if fmt == "verbose_json":
+            return self._json(200, verbose(result, text, lang))
         self._json(200, {"text": text})
+
+
+def verbose(result, text, asked):
+    """OpenAI's verbose_json shape. The duration is the end of the last segment:
+    MLX Whisper does not report the audio's length, and a recording that ends
+    in silence is reported a little short rather than not at all."""
+    segs = [{"id": i, "start": float(s.get("start", 0.0)), "end": float(s.get("end", 0.0)),
+             "text": (s.get("text") or "").strip()}
+            for i, s in enumerate(result.get("segments") or [])]
+    out = {"task": "transcribe", "language": result.get("language") or asked,
+           "text": text, "segments": segs}
+    if segs:
+        out["duration"] = segs[-1]["end"]
+    return out
 
 
 if __name__ == "__main__":
