@@ -6398,6 +6398,120 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/x/diana/gemini/generate": {
+      "post": {
+        "description": "Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。",
+        "operationId": "post.api.x.diana.gemini.generate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/speak": {
+      "post": {
+        "description": "Gemini の TTS 応答の形式で音声を返す：16 ビット PCM の inlineData パート 1 つ。",
+        "operationId": "post.api.x.diana.gemini.speak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/transcribe": {
+      "post": {
+        "description": "録音の言葉を Gemini の応答形式で返す。小文字で句読点なし。チャットモデルは呼ばない。",
+        "operationId": "post.api.x.diana.gemini.transcribe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/speak": {
+      "post": {
+        "description": "設定された音声合成モデルでテキストを読み上げ、base64 の 16 ビット PCM とそのサンプリングレートを返す。",
+        "operationId": "post.api.x.diana.speak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/transcribe": {
+      "post": {
+        "description": "チャットモデルを呼ばずに録音を文字起こしする。",
+        "operationId": "post.api.x.diana.transcribe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/turn": {
+      "post": {
+        "description": "1 ターン：録音またはテキストと、デバイスの履歴およびツールを受け取り、テキストとツール呼び出しを返す。",
+        "operationId": "post.api.x.diana.turn",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/example-tools/ping": {
       "get": {
         "description": "公開のヘルスチェックです。トークンもプリンシパルも不要で、プレーンテキスト `pong` を返します。ルート表で public と宣言されており、チームのデータは読みません。",

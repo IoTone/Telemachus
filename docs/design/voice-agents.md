@@ -25,7 +25,7 @@ apply unchanged to a turn that arrived as audio.
 | Server-to-client streaming | `sse-response` in `server/kit.rkt` | Built. One user: the chat endpoint. |
 | A page served by the platform for a team's own client | Tier B plugin bundles, `/api/x/<id>/bundle/` | Built, with tickets (#43, TICKET‑1…3). |
 | Cross-origin access | `server/kit.rkt` | Beta endpoints only, `Allow-Headers: Content-Type`. No `Authorization`. |
-| Text to speech | — | **None.** |
+| Text to speech | `speak-exchange` in `domain/ai/executor.rkt`, VAG‑19 | Built 8 Dec 2026. OpenAI-compatible `/v1/audio/speech`, WAV, metered as `ai.speech.total`. |
 | A bidirectional connection | — | **None.** Neither `serve/servlet` nor `web-kit/http1` handles `Upgrade`. |
 | Partial output from a GPU worker | pull wire, `infer.chat` | **None.** The wire carries a whole reply. |
 
@@ -253,6 +253,11 @@ Both were answered on 3 Dec 2026 with "support every approach".
 | 3 | Remote kinds `speech.transcribe` and `speech.speak`; the native worker serving them; the browser worker page (placement C) | Slice 1 |
 | 4 | Per-origin CORS for cross-origin web clients | Slice 1 |
 | 5 | The media worker for clients that cannot run models: WebSocket and WebRTC, VAD, streaming STT, on the same contract | Slice 2 |
+
+**A device that runs its own conversation** (VAG‑20…22, built 8 Dec 2026) is
+served without the session resource: the `diana` plugin takes the device's
+history and tool list with each turn and hands tool calls back for the device
+to run. It is the first user of the speech seam. See `plugins/diana/`.
 
 Slice 2 is the one most likely to be underestimated. It touches the agent
 loop's parsing (`parse-agent-response` reads a whole reply), the request log

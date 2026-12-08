@@ -1,0 +1,463 @@
+#lang racket/base
+
+;; plugins/diana/main.rkt — the routes DianaCardputer, a pocket voice assistant on
+;; an ESP32, uses in place of a hosted model.
+;;
+;; THE DEVICE RUNS THE CONVERSATION. It keeps the persona, the history and the
+;; memory, and most of its tools act on the device itself (an IR remote, the AC,
+;; music, timers, WiFi), so this platform cannot run them. A turn therefore
+;; carries the device's tool list IN, and any tool calls the model makes go back
+;; OUT for the device to run; the results come in on the next turn as ordinary
+;; `tool` messages. That is OpenAI's own function-calling contract, and the reason
+;; this is a plugin over the existing seams rather than a use of `/api/agent`,
+;; whose tools are the platform's.
+;;
+;;   POST /api/x/diana/turn         a recording or text, plus history and tools
+;;   POST /api/x/diana/speak        text -> PCM, base64
+;;   POST /api/x/diana/transcribe   a recording -> text, with no model call
+;;
+;; Audio travels as base64 inside JSON, both ways. The device already streams
+;; base64 to and from its hosted model this way without holding it in memory, and
+;; a plugin route's body is JSON.
+;;
+;; A RECORDING IS KEPT BY DEFAULT, as a private voice note under `voice/diana/`
+;; with its transcript as its text: a transcript says WHAT was heard, and only the
+;; audio says why it was heard wrong. `keep_audio: false` transcribes without
+;; storing anything. Everything else — metering, the request log, the egress
+;; policy, `can?` on the stored recording — is the platform's own, reached
+;; through the seams below and not re-implemented here.
+
+(require racket/string racket/list racket/port json net/base64
+         (only-in "../../domain/ai/executor.rkt"
+                  model-exchange response-tokens estimate-tokens
+                  speak-exchange transcribe-exchange)
+         (only-in "../../domain/ai/content.rkt" content->text)
+         (only-in "../../domain/repo/repo.rkt" repo-put!)
+         (only-in "../../domain/repo/extract.rkt" repo-text-for)
+         (only-in "../../domain/repo/voice-tools.rkt"
+                  transcribe-object! meter-transcribe! meter-speak!)
+         (only-in "../../domain/orgs/orgs.rkt" tenant-quota-check tenant-quota-record!)
+         (only-in "../../domain/tools/faults.rkt" exn:fail:misconfigured?))
+
+(provide routes
+         ;; exported for the test: the pure halves
+         pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line mime-rate plain-words)
+
+;; ---- audio ---------------------------------------------------------------------
+
+;; A 44-byte RIFF header around 16-bit mono PCM. The device records raw samples;
+;; the transcription endpoint and the repository both want a file that says its
+;; own rate.
+(define (pcm->wav pcm rate)
+  (define (u32 n) (integer->integer-bytes n 4 #f #f))
+  (define (u16 n) (integer->integer-bytes n 2 #f #f))
+  (bytes-append #"RIFF" (u32 (+ 36 (bytes-length pcm))) #"WAVE"
+                #"fmt " (u32 16) (u16 1) (u16 1) (u32 rate) (u32 (* rate 2)) (u16 2) (u16 16)
+                #"data" (u32 (bytes-length pcm)) pcm))
+
+;; -> (values pcm rate channels bits). Walks the chunks rather than assuming the
+;; data starts at byte 44: a writer may put a LIST chunk first. A data size that
+;; runs past the end (a streaming writer's placeholder) means "the rest".
+(define (wav->pcm wav)
+  (define (u32 at) (integer-bytes->integer wav #f #f at (+ at 4)))
+  (define (u16 at) (integer-bytes->integer wav #f #f at (+ at 2)))
+  (define n (bytes-length wav))
+  (unless (and (>= n 12) (equal? (subbytes wav 0 4) #"RIFF") (equal? (subbytes wav 8 12) #"WAVE"))
+    (raise-user-error 'diana "the speech endpoint did not answer with a WAV file"))
+  (let loop ([at 12] [rate #f] [ch #f] [bits #f])
+    (when (> (+ at 8) n) (raise-user-error 'diana "the WAV file has no data chunk"))
+    (define id (subbytes wav at (+ at 4)))
+    (define size (u32 (+ at 4)))
+    (define start (+ at 8))
+    (cond
+      [(equal? id #"fmt ") (loop (+ start size (modulo size 2)) (u32 (+ start 4)) (u16 (+ start 2)) (u16 (+ start 14)))]
+      [(equal? id #"data")
+       (unless rate (raise-user-error 'diana "the WAV file's data comes before its format"))
+       (values (subbytes wav start (min n (+ start size))) rate ch bits)]
+      [else (loop (+ start size (modulo size 2)) rate ch bits)])))
+
+;; ---- tools -----------------------------------------------------------------------
+
+;; Gemini's `[{functionDeclarations: [...]}]` with OBJECT/STRING types, or
+;; OpenAI's `[{type: "function", function: {...}}]`, or a bare declaration. All
+;; become OpenAI's, which is what the model server takes. Accepting the device's
+;; existing declarations verbatim is what lets it switch backends without
+;; rewriting twenty-four tool schemas.
+(define (lower-types v)
+  (cond
+    [(hash? v) (for/hasheq ([(k x) (in-hash v)])
+                 (values k (if (and (eq? k 'type) (string? x)) (string-downcase x) (lower-types x))))]
+    [(list? v) (map lower-types v)]
+    [else v]))
+
+(define (normalize-tools t)
+  (define (as-function d) (hasheq 'type "function" 'function (lower-types d)))
+  (cond
+    [(not (list? t)) '()]
+    [else
+     (append*
+      (for/list ([e (in-list t)] #:when (hash? e))
+        (cond
+          [(list? (hash-ref e 'functionDeclarations #f))
+           (map as-function (filter hash? (hash-ref e 'functionDeclarations)))]
+          [(equal? (hash-ref e 'type #f) "function") (list (lower-types e))]
+          [(string? (hash-ref e 'name #f)) (list (as-function e))]
+          [else '()])))]))
+
+;; ---- helpers -------------------------------------------------------------------------
+
+(define (body-of args) (let ([b (hash-ref args 'body)]) (if (hash? b) b (hasheq))))
+(define (str b k) (let ([v (hash-ref b k #f)]) (and (string? v) (> (string-length (string-trim v)) 0) v)))
+(define (flag b k default) (let ([v (hash-ref b k default)]) (if (boolean? v) v default)))
+
+(define (admit! conn p dim amount)
+  (define d (tenant-quota-check conn p dim amount))
+  (unless (hash-ref d 'allowed #t)
+    (raise-user-error 'diana "over budget: ~a (used ~a of ~a)" dim
+                      (hash-ref d 'used "?") (hash-ref d 'limit "?"))))
+
+;; A seam that is not configured raises `exn:fail:misconfigured`, which a plugin
+;; route would answer as a 500. It is the operator's to fix and the device should
+;; say so, so it becomes the caller's 400 with the seam's own message.
+(define (as-refusal thunk)
+  (with-handlers ([exn:fail:misconfigured? (lambda (e) (raise-user-error 'diana "~a" (exn-message e)))])
+    (thunk)))
+
+(define (decode-audio b)
+  (define s (str b 'audio))
+  (and s
+       (let ([raw (with-handlers ([exn:fail? (lambda (_) #f)])
+                    (base64-decode (string->bytes/latin-1 s)))])
+         (unless (and raw (> (bytes-length raw) 0))
+           (raise-user-error 'diana "audio is not base64"))
+         (if (and (>= (bytes-length raw) 12) (equal? (subbytes raw 0 4) #"RIFF"))
+             raw
+             (let ([rate (hash-ref b 'rate 16000)])
+               (unless (exact-positive-integer? rate) (raise-user-error 'diana "rate must be a positive integer"))
+               (pcm->wav raw rate))))))
+
+;; -> (values transcript object-id-or-#f)
+(define (hear! conn p b wav)
+  (define language (str b 'language))
+  (cond
+    [(flag b 'keep_audio #t)
+     (define o (repo-put! conn p #:key (format "voice/diana/~a.wav" (current-milliseconds))
+                          #:port (open-input-bytes wav) #:content-type "audio/wav"
+                          #:filename "diana.wav" #:visibility "private"))
+     (define id (hash-ref o 'id))
+     (as-refusal (lambda ()
+                   (transcribe-object! conn p (if language (hasheq 'object id 'language language)
+                                                  (hasheq 'object id)))))
+     (values (or (repo-text-for conn id) "") id)]
+    [else
+     (define-values (text _d _l _u _m)
+       (as-refusal (lambda ()
+                     (transcribe-exchange wav #:filename "diana.wav" #:content-type "audio/wav"
+                                          #:language language #:who 'diana))))
+     (meter-transcribe! conn p)
+     (values text #f)]))
+
+(define (transcript-of conn p b)
+  (define wav (decode-audio b))
+  (cond
+    [wav (admit! conn p "ai.requests" 1)
+         (admit! conn p "ai.transcriptions.total" 1)
+         (hear! conn p b wav)]
+    [else (values #f #f)]))
+
+;; ---- the two calls every route makes ---------------------------------------------
+
+;; One model call with the device's tools passed through.
+;; -> (values text calls tokens model), `calls` as (hasheq 'id 'name 'arguments)
+;; with `arguments` a JSON string.
+(define (answer! conn p wire tools temp #:max-tokens [max-tokens #f])
+  (unless (ormap (lambda (m) (not (equal? (hash-ref m 'role) "system"))) wire)
+    (raise-user-error 'diana "nothing to answer: send audio, text or messages"))
+  (admit! conn p "ai.requests" 1)
+  (admit! conn p "ai.tokens.total" (estimate-tokens (jsexpr->string wire)))
+  (define extras
+    (for/fold ([h (hasheq)]) ([kv (in-list (list (cons 'tools (and (pair? tools) tools))
+                                                 (cons 'max_tokens max-tokens)))]
+                              #:when (cdr kv))
+      (hash-set h (car kv) (cdr kv))))
+  (define-values (resp _url mdl)
+    (as-refusal (lambda ()
+                  (model-exchange wire #:extras extras #:temperature temp #:who 'diana
+                                  #:needs (if (null? tools) '() '(tools))))))
+  (define msg (let ([c (hash-ref resp 'choices '())])
+                (if (and (pair? c) (hash? (car c))) (hash-ref (car c) 'message (hasheq)) (hasheq))))
+  ;; content->text answers (values text problem): a reply whose parts carry no
+  ;; text is refused rather than turned into an empty answer
+  (define-values (text problem) (content->text (hash-ref msg 'content 'null)))
+  (when problem (raise-user-error 'diana "the model's reply could not be read: ~a" problem))
+  (define calls
+    (for/list ([tc (in-list (let ([v (hash-ref msg 'tool_calls '())]) (if (list? v) v '())))]
+               [n (in-naturals)]
+               #:when (hash? tc))
+      (define f (hash-ref tc 'function (hasheq)))
+      (define a (hash-ref f 'arguments "{}"))
+      (hasheq 'id (let ([id (hash-ref tc 'id #f)]) (if (and (string? id) (> (string-length id) 0)) id (format "call_~a" n)))
+              'name (hash-ref f 'name "")
+              ;; OpenAI sends a JSON STRING; some servers send the object. Both
+              ;; become the string here.
+              'arguments (if (string? a) a (jsexpr->string a)))))
+  (define tokens (or (response-tokens resp) (estimate-tokens (jsexpr->string wire) text)))
+  (tenant-quota-record! conn p "ai.requests" 1)
+  (tenant-quota-record! conn p "ai.tokens.total" tokens)
+  (values text calls tokens mdl))
+
+;; -> (values pcm rate channels bits model voice)
+(define (speak-pcm conn p text voice)
+  (define chars (string-length text))
+  (admit! conn p "ai.requests" 1)
+  (admit! conn p "ai.speech.total" chars)
+  (define-values (wav _url mdl vc) (speak-exchange text #:voice voice #:who 'diana))
+  (meter-speak! conn p chars)
+  (define-values (pcm rate ch bits) (wav->pcm wav))
+  (values pcm rate ch bits mdl vc))
+
+(define (hasheq-maybe k v) (if v (list (cons k v)) '()))
+(define (alist->hasheq l) (for/hasheq ([kv (in-list l)]) (values (car kv) (cdr kv))))
+(define (b64 bs) (bytes->string/latin-1 (base64-encode bs #"")))
+
+;; ---- the plain routes -------------------------------------------------------------
+
+(define (turn conn p args)
+  (define b (body-of args))
+  (define history (filter (lambda (m) (and (hash? m) (string? (hash-ref m 'role #f))))
+                          (let ([v (hash-ref b 'messages '())]) (if (list? v) v '()))))
+  (define tools (normalize-tools (hash-ref b 'tools '())))
+  (define-values (heard object-id) (transcript-of conn p b))
+  (define said (or heard (str b 'text)))
+  (define base (append (hasheq-maybe 'transcript heard) (hasheq-maybe 'object_id object-id)))
+  (cond
+    ;; Silence transcribes to "", and answering it would be the model talking to
+    ;; nobody. The device says it heard nothing.
+    [(and heard (string=? (string-trim heard) ""))
+     (alist->hasheq (append base (list (cons 'text "") (cons 'calls '()) (cons 'heard_nothing #t))))]
+    [else
+     (define wire (append (let ([s (str b 'system)]) (if s (list (hasheq 'role "system" 'content s)) '()))
+                          history
+                          (if said (list (hasheq 'role "user" 'content said)) '())))
+     (define temp (let ([t (hash-ref b 'temperature 0.7)]) (if (real? t) t 0.7)))
+     (define-values (text calls tokens mdl) (answer! conn p wire tools temp))
+     (alist->hasheq
+      (append base
+              (list (cons 'text text)
+                    (cons 'calls calls)
+                    ;; the turn to append to the device's history as it stands.
+                    ;; `tool_calls` only when there are some: OpenAI's own API
+                    ;; refuses an empty array there.
+                    (cons 'message (let ([m (hasheq 'role "assistant" 'content text)])
+                                     (if (null? calls)
+                                         m
+                                         (hash-set m 'tool_calls
+                                                   (for/list ([c (in-list calls)])
+                                                     (hasheq 'id (hash-ref c 'id) 'type "function"
+                                                             'function (hasheq 'name (hash-ref c 'name)
+                                                                               'arguments (hash-ref c 'arguments))))))))
+                    (cons 'tokens tokens)
+                    (cons 'model mdl))))]))
+
+(define (speak conn p args)
+  (define b (body-of args))
+  (define text (or (str b 'text) (raise-user-error 'diana "text is required")))
+  (define-values (pcm rate ch bits mdl voice) (speak-pcm conn p text (str b 'voice)))
+  (hasheq 'audio (b64 pcm) 'format "pcm_s16le" 'rate rate 'channels ch 'bits bits
+          'characters (string-length text) 'model mdl 'voice voice))
+
+(define (transcribe conn p args)
+  (define b (body-of args))
+  ;; a wake phrase or a quick check is not a voice note: not kept unless asked
+  (define b* (if (hash-has-key? b 'keep_audio) b (hash-set b 'keep_audio #f)))
+  (define-values (heard object-id) (transcript-of conn p b*))
+  (unless heard (raise-user-error 'diana "audio is required"))
+  (alist->hasheq (append (list (cons 'text heard)) (hasheq-maybe 'object_id object-id))))
+
+;; ---- the Gemini-shaped routes --------------------------------------------------------
+;;
+;; The device already speaks Gemini's `generateContent`: it keeps its history in
+;; Gemini's shape, writes its tool declarations in it, and parses Gemini's reply.
+;; Answering in that shape leaves the firmware's conversation code untouched — it
+;; changes where it connects, not what it says. The translation is here and only
+;; here: contents become OpenAI messages on the way in, and the reply becomes a
+;; Gemini candidate on the way out.
+;;
+;; Two of the device's own conventions are honoured on purpose. Its system prompt
+;; asks the model to begin a reply to a voice message with `>> what was said`, and
+;; the device takes the transcript from that line; here the platform transcribed
+;; the audio itself, so it writes the line, and a line the model wrote as well is
+;; dropped. And a function call is answered by a `functionResponse` carrying the
+;; call's `id`, which this side minted.
+
+;; "audio/L16;rate=16000" -> 16000; anything else -> 16000, the device's rate
+(define (mime-rate mt)
+  (define m (and (string? mt) (regexp-match #rx"rate=([0-9]+)" mt)))
+  (if m (string->number (cadr m)) 16000))
+
+(define (parts-of c) (let ([v (and (hash? c) (hash-ref c 'parts #f))]) (if (list? v) (filter hash? v) '())))
+
+;; Gemini contents -> (values messages audio-part-or-#f). Only the LAST user turn
+;; may carry audio: the device replaces an earlier one with its transcript.
+(define (gemini->messages contents)
+  (define cs (if (list? contents) (filter hash? contents) '()))
+  (define last-i (sub1 (length cs)))
+  (define audio #f)
+  (define msgs
+    (append*
+     (for/list ([c (in-list cs)] [i (in-naturals)])
+       (define role (hash-ref c 'role "user"))
+       (define ps (parts-of c))
+       (define text (string-join (for/list ([pt (in-list ps)] #:when (string? (hash-ref pt 'text #f)))
+                                   (hash-ref pt 'text))
+                                 "\n"))
+       (for ([pt (in-list ps)] #:when (hash? (hash-ref pt 'inlineData #f)))
+         (when (= i last-i) (set! audio (hash-ref pt 'inlineData))))
+       (define fcalls (for/list ([pt (in-list ps)] #:when (hash? (hash-ref pt 'functionCall #f)))
+                        (hash-ref pt 'functionCall)))
+       (define fresps (for/list ([pt (in-list ps)] #:when (hash? (hash-ref pt 'functionResponse #f)))
+                        (hash-ref pt 'functionResponse)))
+       (cond
+         [(equal? role "model")
+          (define m (hasheq 'role "assistant" 'content text))
+          (list (if (null? fcalls)
+                    m
+                    (hash-set m 'tool_calls
+                              (for/list ([fc (in-list fcalls)] [n (in-naturals)])
+                                (hasheq 'id (let ([id (hash-ref fc 'id #f)]) (if (string? id) id (format "call_~a" n)))
+                                        'type "function"
+                                        'function (hasheq 'name (hash-ref fc 'name "")
+                                                          'arguments (jsexpr->string (hash-ref fc 'args (hasheq)))))))))]
+         [(pair? fresps)
+          (for/list ([fr (in-list fresps)] [n (in-naturals)])
+            (hasheq 'role "tool"
+                    'tool_call_id (let ([id (hash-ref fr 'id #f)]) (if (string? id) id (format "call_~a" n)))
+                    'content (jsexpr->string (hash-ref fr 'response (hasheq)))))]
+         [(and (string=? text "") (= i last-i) audio) '()]   ; the audio is added after it is heard
+         [else (list (hasheq 'role "user" 'content text))]))))
+  (values msgs audio))
+
+(define (system-of b)
+  (define t (string-join (for/list ([pt (in-list (parts-of (hash-ref b 'systemInstruction #f)))]
+                                    #:when (string? (hash-ref pt 'text #f)))
+                           (hash-ref pt 'text))
+                         "\n"))
+  (and (> (string-length (string-trim t)) 0) t))
+
+;; the reply a model wrote may already begin with a `>>` line; the platform's own
+;; transcript replaces it
+(define (drop-heard-line text)
+  (if (regexp-match? #rx"^[ \t]*>>" text)
+      (let ([nl (regexp-match-positions #rx"\n" text)])
+        (if nl (string-trim (substring text (cdar nl))) ""))
+      text))
+
+(define (gemini-generate conn p args)
+  (define b (body-of args))
+  (define tools (normalize-tools (hash-ref b 'tools '())))
+  (when (and (null? tools)
+             (ormap (lambda (t) (and (hash? t) (or (hash-has-key? t 'google_search) (hash-has-key? t 'googleSearch))))
+                    (let ([v (hash-ref b 'tools '())]) (if (list? v) v '()))))
+    (raise-user-error 'diana "web search is not available on this backend"))
+  (define-values (history audio) (gemini->messages (hash-ref b 'contents '())))
+  (define-values (heard object-id)
+    (if audio
+        (transcript-of conn p (hasheq 'audio (hash-ref audio 'data "")
+                                      'rate (mime-rate (hash-ref audio 'mimeType #f))))
+        (values #f #f)))
+  (define gc (let ([g (hash-ref b 'generationConfig (hasheq))]) (if (hash? g) g (hasheq))))
+  (define temp (let ([t (hash-ref gc 'temperature 0.7)]) (if (real? t) t 0.7)))
+  (define max-tokens (let ([m (hash-ref gc 'maxOutputTokens #f)]) (and (exact-positive-integer? m) m)))
+  (define-values (text calls tokens)
+    (cond
+      [(and heard (string=? (string-trim heard) "")) (values "" '() 0)]
+      [else
+       (define wire (append (let ([s (system-of b)]) (if s (list (hasheq 'role "system" 'content s)) '()))
+                            history
+                            (if heard (list (hasheq 'role "user" 'content heard)) '())))
+       (define-values (t c n _m) (answer! conn p wire tools temp #:max-tokens max-tokens))
+       (values t c n)]))
+  (define reply
+    (cond
+      [heard (string-append ">> " (if (string=? (string-trim heard) "") "(unclear)" (string-trim heard))
+                            "\n" (drop-heard-line text))]
+      [else text]))
+  (define parts
+    (append (if (string=? (string-trim reply) "") '() (list (hasheq 'text reply)))
+            (for/list ([c (in-list calls)])
+              (hasheq 'functionCall
+                      (hasheq 'name (hash-ref c 'name) 'id (hash-ref c 'id)
+                              'args (let ([v (with-handlers ([exn:fail? (lambda (_) (hasheq))])
+                                               (string->jsexpr (hash-ref c 'arguments)))])
+                                      (if (hash? v) v (hasheq))))))))
+  (alist->hasheq
+   (append (list (cons 'candidates
+                       (list (hasheq 'content (hasheq 'role "model"
+                                                      'parts (if (null? parts) (list (hasheq 'text "")) parts))
+                                     'finishReason "STOP")))
+                 (cons 'usageMetadata (hasheq 'totalTokenCount tokens)))
+           (hasheq-maybe 'object_id object-id))))
+
+;; A Kokoro voice is `<lang><gender>_<name>`. Gemini's voice names (`Leda`) mean
+;; nothing to it, so one of those leaves the choice to the speech settings.
+(define (speech-voice-of b)
+  (define v (let* ([sc (hash-ref (let ([g (hash-ref b 'generationConfig (hasheq))]) (if (hash? g) g (hasheq)))
+                                 'speechConfig (hasheq))]
+                   [vc (and (hash? sc) (hash-ref sc 'voiceConfig #f))]
+                   [pv (and (hash? vc) (hash-ref vc 'prebuiltVoiceConfig #f))])
+              (and (hash? pv) (hash-ref pv 'voiceName #f))))
+  (and (string? v) (regexp-match? #rx"^[a-z][a-z]_[a-z]" v) v))
+
+(define (gemini-speak conn p args)
+  (define b (body-of args))
+  (define text (string-trim
+                (string-join (for*/list ([c (in-list (let ([v (hash-ref b 'contents '())]) (if (list? v) v '())))]
+                                         [pt (in-list (parts-of c))]
+                                         #:when (string? (hash-ref pt 'text #f)))
+                               (hash-ref pt 'text))
+                             " ")))
+  (when (string=? text "") (raise-user-error 'diana "text is required"))
+  (define-values (pcm rate _ch _bits _m _v) (speak-pcm conn p text (speech-voice-of b)))
+  (hasheq 'candidates
+          (list (hasheq 'content
+                        (hasheq 'role "model"
+                                'parts (list (hasheq 'inlineData
+                                                     (hasheq 'mimeType (format "audio/L16;codec=pcm;rate=~a" rate)
+                                                             'data (b64 pcm)))))))))
+
+;; lower case, letters and digits and apostrophes kept, everything else a space,
+;; spaces collapsed. Character by character because a regexp class cannot hold
+;; `\p{L}`, and a wake phrase in Japanese is letters too.
+(define (plain-words s)
+  (define kept (for/list ([c (in-string (string-downcase s))])
+                 (if (or (char-alphabetic? c) (char-numeric? c) (char=? c #\')) c #\space)))
+  (string-join (string-split (list->string kept))))
+
+;; The device's wake-phrase check: the audio's words, lower case and without
+;; punctuation, as its own prompt asks of Gemini. No chat model is called.
+(define (gemini-transcribe conn p args)
+  (define b (body-of args))
+  (define-values (_h audio) (gemini->messages (hash-ref b 'contents '())))
+  (unless audio (raise-user-error 'diana "audio is required"))
+  (define-values (heard _o)
+    (transcript-of conn p (hasheq 'audio (hash-ref audio 'data "")
+                                  'rate (mime-rate (hash-ref audio 'mimeType #f))
+                                  'keep_audio #f)))
+  (define plain (plain-words heard))
+  (hasheq 'candidates
+          (list (hasheq 'content (hasheq 'role "model" 'parts (list (hasheq 'text plain)))
+                        'finishReason "STOP"))))
+
+(define routes
+  (list (list "POST" "/turn" "chat:use" turn
+              "One turn: a recording or text, the device's history and tools; answers text and tool calls.")
+        (list "POST" "/speak" "chat:use" speak
+              "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.")
+        (list "POST" "/transcribe" "chat:use" transcribe
+              "Transcribe a recording without calling the chat model.")
+        (list "POST" "/gemini/generate" "chat:use" gemini-generate
+              "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.")
+        (list "POST" "/gemini/speak" "chat:use" gemini-speak
+              "Speech in the shape of Gemini's TTS reply: one inlineData part of 16-bit PCM.")
+        (list "POST" "/gemini/transcribe" "chat:use" gemini-transcribe
+              "A recording's words in Gemini's reply shape, lower case and without punctuation; no chat model is called.")))

@@ -6,6 +6,10 @@
 #   scripts/stage-voice.sh start     start whatever is not running, wait for health, bootstrap
 #   scripts/stage-voice.sh status    what is up
 #   scripts/stage-voice.sh stop      stop what this script started (by pidfile)
+#   scripts/stage-voice.sh device-token
+#                                    mint an API token for a device such as
+#                                    DianaCardputer and write it to
+#                                    $STAGE_DIR/device-token (mode 600, not printed)
 #
 # Settings (environment, all optional):
 #   STAGE_DIR           where pidfiles, logs, the database and the token live
@@ -18,6 +22,11 @@
 #                       (default mlx on Apple Silicon, whispercpp elsewhere)
 #   STAGE_MODEL_URL     chat model endpoint (default ollama on 127.0.0.1:11434)
 #   STAGE_MODEL         chat model name (default qwen2.5:7b-instruct)
+#   STAGE_BIND          TMach's listen address (default 127.0.0.1). 0.0.0.0 lets
+#                       a device on the LAN reach it, over plain HTTP: the
+#                       token crosses the network in the clear.
+#   STAGE_SPEECH_VOICE  the Kokoro voice TMach speaks with (default af_heart;
+#                       jf_alpha for Japanese). Kokoro answers at 24 kHz.
 #
 # The operator's password is generated and written to $STAGE_DIR/credentials
 # and the session token to $STAGE_DIR/token, both mode 600. Neither is printed.
@@ -32,6 +41,7 @@ BASE=${STAGE_ENGINE_BASE:-8961}
 P_WCPP=$BASE; P_PIPER=$((BASE + 1)); P_KOKORO=$((BASE + 2)); P_MLX=$((BASE + 3))
 MODEL_URL=${STAGE_MODEL_URL:-http://127.0.0.1:11434/v1/chat/completions}
 MODEL=${STAGE_MODEL:-qwen2.5:7b-instruct}
+BIND=${STAGE_BIND:-127.0.0.1}
 WCPP_MODEL="$VOICE/models/ggml-large-v3-turbo.bin"
 USERNAME=stage-admin
 
@@ -100,10 +110,12 @@ app_inside() {
   local turl
   if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
   else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
-  launch tmach env PORT="$APP_PORT" TMACH_HOME=login \
+  launch tmach env PORT="$APP_PORT" TMACH_BIND="$BIND" TMACH_HOME=login \
     TMACH_DATA_DIR="$STAGE/data" DATABASE_URL="sqlite:///$STAGE/data/telemachus.db" \
     TMACH_MODEL_URL="$MODEL_URL" TMACH_MODEL="$MODEL" \
     TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL=whisper-large-v3-turbo \
+    TMACH_SPEECH_URL="http://127.0.0.1:$P_KOKORO/v1/audio/speech" TMACH_SPEECH_MODEL=kokoro \
+    TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-af_heart}" \
     racket server/main.rkt
 }
 
@@ -203,6 +215,27 @@ cmd_start() {
   log "up: http://127.0.0.1:$APP_PORT (transcribing with $RECOGNISER); logs in $STAGE"
 }
 
+cmd_device_token() {
+  local tok="$STAGE/token" auth="$STAGE/.auth-header" out="$STAGE/device-token" resp code
+  [ -s "$tok" ] || die "no operator token in $STAGE; run start first"
+  healthy "$APP_PORT" || die "TMach is not answering on :$APP_PORT; run start first"
+  umask 077
+  printf 'Authorization: Bearer %s\n' "$(cat "$tok")" >"$auth"
+  resp=$(mktemp "$STAGE/.devtok.XXXXXX")
+  # An API token, not a session: a session lapses after 30 idle minutes. The
+  # scopes are what the diana plugin's routes need: chat:use for the routes,
+  # files:read and files:write to keep and transcribe a recording.
+  code=$(printf '{"name":"device","scopes":["chat:use","files:read","files:write"]}' |
+    curl -s -o "$resp" -w '%{http_code}' -X POST -H @"$auth" -H 'Content-Type: application/json' \
+      --data-binary @- "http://127.0.0.1:$APP_PORT/api/tokens")
+  grep -o '"token":"[^"]*"' "$resp" | cut -d'"' -f4 >"$out"
+  rm -f "$resp"
+  [ "$code" = 201 ] || [ "$code" = 200 ] || die "minting the token answered $code"
+  [ -s "$out" ] || die "the token response carried no token"
+  log "device token written to $out (90 days, chat:use files:read files:write)."
+  log "Put it in the device's diana/config.json as \"tmach_token\"; revoke it in Team > API tokens."
+}
+
 cmd_status() {
   local s name port mark p
   for s in $SERVICES $APP; do
@@ -232,7 +265,8 @@ case ${1:-} in
   start) cmd_start ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
+  device-token) cmd_device_token ;;
   _engines) [ -n "${STAGE_INNER:-}" ] || die "internal"; engines_inside "${2:-}" ;;
   _app) app_inside ;;
-  *) log "usage: scripts/stage-voice.sh start|status|stop"; exit 2 ;;
+  *) log "usage: scripts/stage-voice.sh start|status|stop|device-token"; exit 2 ;;
 esac

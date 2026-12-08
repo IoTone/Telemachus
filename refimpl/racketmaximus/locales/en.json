@@ -3543,6 +3543,30 @@
       "text": "Count the words in {text}.",
       "hash": "016eefc223bf8431662f415eb5b6addd72e2a957"
     },
+    "doc.route.post.api.x.diana.turn": {
+      "text": "One turn: a recording or text, the device's history and tools; answers text and tool calls.",
+      "hash": "a7124ab938bc27491de4207fe62ed6fece5b65aa"
+    },
+    "doc.route.post.api.x.diana.speak": {
+      "text": "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.",
+      "hash": "09360991ed383437c27e556b1627ce82bc3a5c0e"
+    },
+    "doc.route.post.api.x.diana.transcribe": {
+      "text": "Transcribe a recording without calling the chat model.",
+      "hash": "e6c9c6e896b74fda85a6844b3b749366db5b176d"
+    },
+    "doc.route.post.api.x.diana.gemini.generate": {
+      "text": "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.",
+      "hash": "58bb8060da83ad9310b8f602d9364132cbd0f9de"
+    },
+    "doc.route.post.api.x.diana.gemini.speak": {
+      "text": "Speech in the shape of Gemini's TTS reply: one inlineData part of 16-bit PCM.",
+      "hash": "2b3f8b7aa575d9018e33af64dc0fe5947174dbe3"
+    },
+    "doc.route.post.api.x.diana.gemini.transcribe": {
+      "text": "A recording's words in Gemini's reply shape, lower case and without punctuation; no chat model is called.",
+      "hash": "8619a730a747a090a3c5415282bb1cfbc81edf40"
+    },
     "doc.route.get.api.glossary": {
       "text": "The team glossary.",
       "hash": "7986293803bb2029e37ce2d2f2e2c213446c48c7"
@@ -5170,6 +5194,10 @@
     "doc.plugin.beta-onboarding": {
       "text": "A customized beta funnel (founders program) registered via the SDK's init! hook.",
       "hash": "42373b624500e7a17676cf53acc366340197d2dc"
+    },
+    "doc.plugin.diana": {
+      "text": "The routes a pocket voice assistant (DianaCardputer) uses in place of a hosted model: a turn from a recording or text, with the device's own tools passed through, and the reply spoken.",
+      "hash": "4267e4d399f9e592a96fe693ed2c909e06f4afe6"
     },
     "doc.perm.notes:delete": {
       "text": "Delete notes.",

@@ -1,0 +1,7 @@
+{
+  "id": "diana",
+  "name": "Diana voice client",
+  "version": "0.1.0",
+  "description": "The routes a pocket voice assistant (DianaCardputer) uses in place of a hosted model: a turn from a recording or text, with the device's own tools passed through, and the reply spoken.",
+  "entry": "main.rkt"
+}

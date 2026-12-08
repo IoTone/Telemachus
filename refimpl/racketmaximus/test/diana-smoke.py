@@ -1,0 +1,194 @@
+"""Drive the Diana plugin over HTTP the way DianaCardputer does.
+
+Needs a staged instance with its engines and a chat model that can call tools:
+
+    scripts/stage-voice.sh start
+    python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage
+
+Arguments: the stage directory (its `token` file is read, never printed), then
+optionally the app port (8965) and Piper's port (8962). A spoken question is made
+with Piper, so the transcription is checked against words that were really said.
+Exit 0 when every check passes.
+"""
+import base64, json, pathlib, sys, urllib.error, urllib.request
+
+STAGE = pathlib.Path(sys.argv[1]).expanduser()
+APP = int(sys.argv[2]) if len(sys.argv) > 2 else 8965
+PIPER = int(sys.argv[3]) if len(sys.argv) > 3 else 8962
+BASE = f"http://127.0.0.1:{APP}"
+TOKEN = (STAGE / "token").read_text().strip()
+FAIL = []
+
+# The device's own declarations, in Gemini's form, as it sends them.
+TOOLS = [{"functionDeclarations": [
+    {"name": "set_timer", "description": "Start a countdown timer that beeps when done.",
+     "parameters": {"type": "OBJECT", "properties": {"seconds": {"type": "INTEGER"},
+                                                     "label": {"type": "STRING"}},
+                    "required": ["seconds"]}},
+    {"name": "weather_report", "description": "Weather for a city, or 'here' for current location.",
+     "parameters": {"type": "OBJECT", "properties": {"city": {"type": "STRING"}}, "required": ["city"]}},
+    {"name": "get_device_status", "description": "Battery, WiFi, SD, memory, uptime, clock.",
+     "parameters": {"type": "OBJECT", "properties": {}}},
+]}]
+SYSTEM = ("You are Diana, a pocket voice assistant. Answer in one or two short spoken sentences. "
+          "Use a tool whenever one fits the request.")
+
+
+def check(label, ok, detail=""):
+    print(("  ok   " if ok else "  FAIL ") + label + (f"  - {detail}" if detail else ""))
+    if not ok:
+        FAIL.append(label)
+
+
+def req(url, body=None, auth=True, timeout=180):
+    h = {"Content-Type": "application/json"}
+    if auth:
+        h["Authorization"] = "Bearer " + TOKEN
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(url, data=data, headers=h, method="POST" if data else "GET")
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def api(path, body=None):
+    code, raw = req(BASE + path, body)
+    try:
+        return code, json.loads(raw or b"{}")
+    except ValueError:
+        return code, {"_raw": raw[:200].decode("utf-8", "replace")}
+
+
+def piper_wav(text):
+    code, wav = req(f"http://127.0.0.1:{PIPER}/v1/audio/speech",
+                    {"model": "tts", "input": text, "voice": "en_US-lessac-medium",
+                     "response_format": "wav"}, auth=False)
+    assert code == 200 and wav[:4] == b"RIFF", f"piper answered {code}"
+    return wav
+
+
+b64 = lambda b: base64.b64encode(b).decode()
+
+print("== the plugin is loaded")
+code, pl = api("/api/plugins")
+names = [p.get("id") for p in pl.get("plugins", [])]
+check("diana is a loaded plugin", "diana" in names, str(names))
+check("no plugin failed to load", pl.get("failed") == [], json.dumps(pl.get("failed")))
+
+print("== /transcribe, a recording sent as raw PCM with its rate")
+wav = piper_wav("Set a timer for five minutes please.")
+rate = int.from_bytes(wav[24:28], "little")
+code, t = api("/api/x/diana/transcribe", {"audio": b64(wav[44:]), "rate": rate})
+check("200 with the words that were said", code == 200 and "timer" in t.get("text", "").lower(),
+      f"{code} {t}")
+check("not kept unless asked", "object_id" not in t, json.dumps(t)[:120])
+
+print("== /turn, a spoken request the device's tools answer")
+code, r = api("/api/x/diana/turn", {"audio": b64(wav), "system": SYSTEM, "messages": [], "tools": TOOLS})
+check("200", code == 200, json.dumps(r)[:300])
+check("the transcript is returned", "timer" in r.get("transcript", "").lower(), r.get("transcript"))
+check("the recording was kept as a voice note", bool(r.get("object_id")), json.dumps(r)[:200])
+calls = r.get("calls", [])
+check("the model called set_timer", any(c.get("name") == "set_timer" for c in calls), json.dumps(calls))
+secs = None
+for c in calls:
+    if c.get("name") == "set_timer":
+        secs = json.loads(c.get("arguments") or "{}").get("seconds")
+check("for 300 seconds", secs in (300, "300"), repr(secs))
+check("arguments arrive as a JSON string", all(isinstance(c.get("arguments"), str) for c in calls))
+
+print("== /turn, the tool's result handed back")
+history = [{"role": "user", "content": r.get("transcript", "")}, r.get("message", {})]
+for c in calls:
+    history.append({"role": "tool", "tool_call_id": c.get("id", ""),
+                    "content": json.dumps({"result": "Timer 'timer' set for 300 seconds."})})
+code, r2 = api("/api/x/diana/turn", {"system": SYSTEM, "messages": history, "tools": TOOLS})
+check("200 with a spoken answer", code == 200 and len(r2.get("text", "").strip()) > 0,
+      f"{code} {json.dumps(r2)[:200]}")
+check("and no further tool call", r2.get("calls") == [], json.dumps(r2.get("calls")))
+
+print("== /turn, typed text, no tools, nothing kept")
+code, r3 = api("/api/x/diana/turn", {"text": "What is two plus two? Answer with the number only.",
+                                     "keep_audio": False})
+check("200 and the answer", code == 200 and "4" in r3.get("text", ""), f"{code} {r3.get('text')!r}")
+check("no transcript for typed text", "transcript" not in r3)
+
+print("== /turn refuses an empty request")
+code, r4 = api("/api/x/diana/turn", {"messages": []})
+check("400 naming what is missing", code == 400 and "nothing to answer" in json.dumps(r4), f"{code} {r4}")
+
+print("== /speak")
+reply = r2.get("text") or "Timer set."
+code, s = api("/api/x/diana/speak", {"text": reply})
+pcm = base64.b64decode(s.get("audio", "")) if code == 200 else b""
+check("200 with 16-bit PCM", code == 200 and s.get("format") == "pcm_s16le" and len(pcm) > 0
+      and len(pcm) % 2 == 0, f"{code} {json.dumps(s)[:160]}")
+check("at 24 kHz mono, what the device plays", s.get("rate") == 24000 and s.get("channels") == 1,
+      f"rate {s.get('rate')} channels {s.get('channels')}")
+check("about the right length of speech", 0.3 < len(pcm) / 2 / 24000 < 30, f"{len(pcm) / 48000:.1f}s")
+code, s2 = api("/api/x/diana/speak", {})
+check("text is required", code == 400, str(code))
+
+print("== /gemini/generate, the device's own request shape")
+G_SYSTEM = {"parts": [{"text": SYSTEM + " When the user's message is audio, begin your reply with a line "
+                                 "'>> ' followed by what they said."}]}
+turn_audio = {"role": "user", "parts": [{"inlineData": {"mimeType": "audio/L16;rate=%d" % rate,
+                                                         "data": b64(wav[44:])}},
+                                        {"text": "[now: 2026-12-08 18:44]"}]}
+code, g = api("/api/x/diana/gemini/generate", {"systemInstruction": G_SYSTEM, "contents": [turn_audio],
+                                                "tools": TOOLS,
+                                                "generationConfig": {"maxOutputTokens": 300, "temperature": 0.9}})
+parts = (g.get("candidates") or [{}])[0].get("content", {}).get("parts", []) if code == 200 else []
+texts = [p["text"] for p in parts if "text" in p]
+fcs = [p["functionCall"] for p in parts if "functionCall" in p]
+check("200 in Gemini's shape", code == 200 and bool(parts), f"{code} {json.dumps(g)[:240]}")
+check("the reply starts with the platform's >> transcript", bool(texts) and texts[0].startswith(">> ")
+      and "timer" in texts[0].split("\n")[0].lower(), repr(texts[:1]))
+check("exactly one >> line", sum(l.strip().startswith(">>") for t in texts for l in t.split("\n")) == 1, repr(texts))
+check("a functionCall to set_timer with an id and object args",
+      any(f.get("name") == "set_timer" and f.get("id") and isinstance(f.get("args"), dict) for f in fcs),
+      json.dumps(fcs))
+
+print("== /gemini/generate, the functionResponse round")
+history = [{"role": "user", "parts": [{"text": "[voice message] " + texts[0][3:].split("\n")[0] if texts else ""}]},
+           {"role": "model", "parts": parts},
+           {"role": "user", "parts": [{"functionResponse": {"name": f["name"], "id": f.get("id", ""),
+                                                            "response": {"result": "Timer set for 300 seconds."}}}
+                                      for f in fcs]}]
+code, g2 = api("/api/x/diana/gemini/generate", {"systemInstruction": G_SYSTEM, "contents": history,
+                                                 "tools": TOOLS})
+parts2 = (g2.get("candidates") or [{}])[0].get("content", {}).get("parts", []) if code == 200 else []
+t2 = " ".join(p.get("text", "") for p in parts2)
+check("200 with a spoken answer and no >> line", code == 200 and t2.strip() != "" and ">>" not in t2,
+      f"{code} {t2[:160]!r}")
+
+print("== /gemini/generate refuses web search by name")
+code, g3 = api("/api/x/diana/gemini/generate", {"contents": [{"role": "user", "parts": [{"text": "news?"}]}],
+                                                 "tools": [{"google_search": {}}]})
+check("400 naming it", code == 400 and "web search" in json.dumps(g3), f"{code} {g3}")
+
+print("== /gemini/transcribe, the wake-phrase check")
+code, g4 = api("/api/x/diana/gemini/transcribe", {"contents": [turn_audio]})
+w = ((g4.get("candidates") or [{}])[0].get("content", {}).get("parts") or [{}])[0].get("text", "")
+check("plain lower-case words", code == 200 and w == w.lower() and "set a timer" in w and "." not in w, repr(w))
+
+print("== /gemini/speak, the reply as Gemini's TTS answers it")
+code, g5 = api("/api/x/diana/gemini/speak", {
+    "contents": [{"parts": [{"text": t2 or "Timer set."}]}],
+    "generationConfig": {"responseModalities": ["AUDIO"],
+                         "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Leda"}}}}})
+idata = ((g5.get("candidates") or [{}])[0].get("content", {}).get("parts") or [{}])[0].get("inlineData", {})
+pcm2 = base64.b64decode(idata.get("data", "")) if code == 200 else b""
+check("one inlineData part of 24 kHz PCM", code == 200 and "rate=24000" in idata.get("mimeType", "")
+      and len(pcm2) > 4800, f"{code} {idata.get('mimeType')} {len(pcm2)} bytes")
+
+print("== the request log names each call")
+code, log = api("/api/model-requests?limit=50")
+ops = [row.get("operation") for row in log.get("requests", log.get("rows", []))]
+check("a speak row, a transcribe row and a chat row", {"speak", "transcribe", "chat"} <= set(ops),
+      str(sorted(set(o for o in ops if o))))
+
+print("== verdict:", "PASS" if not FAIL else f"FAIL ({len(FAIL)}): " + "; ".join(FAIL))
+sys.exit(1 if FAIL else 0)

@@ -6398,6 +6398,120 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/x/diana/gemini/generate": {
+      "post": {
+        "description": "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.",
+        "operationId": "post.api.x.diana.gemini.generate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/speak": {
+      "post": {
+        "description": "Speech in the shape of Gemini's TTS reply: one inlineData part of 16-bit PCM.",
+        "operationId": "post.api.x.diana.gemini.speak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/transcribe": {
+      "post": {
+        "description": "A recording's words in Gemini's reply shape, lower case and without punctuation; no chat model is called.",
+        "operationId": "post.api.x.diana.gemini.transcribe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/speak": {
+      "post": {
+        "description": "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.",
+        "operationId": "post.api.x.diana.speak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/transcribe": {
+      "post": {
+        "description": "Transcribe a recording without calling the chat model.",
+        "operationId": "post.api.x.diana.transcribe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/turn": {
+      "post": {
+        "description": "One turn: a recording or text, the device's history and tools; answers text and tool calls.",
+        "operationId": "post.api.x.diana.turn",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/example-tools/ping": {
       "get": {
         "description": "A public liveness ping: the plain text `pong`, with no token and no principal. Declared public in the route table; it reads no team data.",
