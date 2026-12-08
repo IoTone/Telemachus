@@ -74,8 +74,8 @@ assert "listing never shows the token" "$(G /api/executors | grep -c worker_toke
 assert "a member cannot create one" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/executors -H "Authorization: Bearer $WT" -d '{"name":"x"}')" '403'
 
 echo "== 2. the worker token can ONLY work: claim yes, data no ==="
-assert "worker token: notes refused"  "$(curl -s $B/api/notes -H "Authorization: Bearer $WT")" 'Forbidden: notes:read'
-assert "worker token: no run"         "$(curl -s -X POST $B/api/workflows/index-documents/run -H "Authorization: Bearer $WT" -d '{}')" 'Forbidden'
+assert "worker token: notes refused"  "$(curl -s $B/api/notes -H "Authorization: Bearer $WT")" '"permission":"notes:read"'
+assert "worker token: no run"         "$(curl -s -X POST $B/api/workflows/index-documents/run -H "Authorization: Bearer $WT" -d '{}')" '"permission":"'
 assert "claim with nothing queued is 204" "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/workers/claim -H "Authorization: Bearer $WT" -d '{"kinds":["infer.chat"],"max_wait":0}')" '204'
 assert "a user token cannot claim"    "$(curl -s -X POST $B/api/workers/claim -H "Authorization: Bearer $TOK" -d '{}')" 'not bound to an executor'
 
@@ -200,7 +200,7 @@ assert "the simulated echo is not logged" "$BEFORE/$AFTER" "$BEFORE/$BEFORE"
 # RED-22: it is the team's audit trail, so a plain member does not read it
 MEM=$(P /api/members '{"username":"mia","password":"pw-pw-pw-1234","role":"member"}' | jq_ 'd["token"]')
 assert "a member cannot read the log" \
-  "$(curl -s $B/api/model-requests -H "Authorization: Bearer $MEM")" 'Forbidden: audit:read'
+  "$(curl -s $B/api/model-requests -H "Authorization: Bearer $MEM")" '"permission":"audit:read"'
 assert "the filter narrows to one executor" "$(G '/api/model-requests?executor=laptop-gpu')" '"transport":"pull"'
 assert "…and an unknown one is empty"       "$(G '/api/model-requests?executor=nope')" '"requests":[]'
 

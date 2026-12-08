@@ -395,7 +395,7 @@
 ;; at sign-in: nothing ambient rides on the JSON API, so the API keeps its
 ;; no-cookie, no-CSRF-surface property; this one is HttpOnly, SameSite=Strict and
 ;; reaches exactly one plugin's static files.
-;; THE STORE IS A TABLE NOW (migration 0083), and these three are the pool's connection handed to
+;; THE STORE IS A TABLE NOW (migration 0084), and these three are the pool's connection handed to
 ;; it. A `make-hash` here meant a second replica refused a ticket the first had just minted, and
 ;; that the store was swept only when another ticket was minted — see server/bundle-tickets.rkt.
 (define (bundle-ticket-mint! plugin p) (ticket-mint! db-conn plugin p))

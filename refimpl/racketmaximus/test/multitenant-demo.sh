@@ -121,11 +121,11 @@ echo
 echo "== 3. an org owner is NOT a superadmin ========================================="
 # #124: admin/status is instance:read now — a company owner reaches neither, and
 # the message names the permission actually required
-assert "no instance:read"    "$(g /api/admin/status $ACME_OWNER)" 'Forbidden: instance:read'
-assert "cannot list orgs"    "$(g /api/orgs $ACME_OWNER)"         'Forbidden: instance:manage'
-assert "cannot see globex"   "$(g /api/orgs/$GLBX_ORG $ACME_OWNER)" 'Forbidden: instance:manage'
-assert "cannot seed"         "$(pj /api/admin/seed-tenants $ACME_OWNER)" 'Forbidden: instance:manage'
-assert "no org tier for dev" "$(g /api/org $ACME_DEV)"            'Forbidden: org:read'
+assert "no instance:read"    "$(g /api/admin/status $ACME_OWNER)" '"permission":"instance:read"'
+assert "cannot list orgs"    "$(g /api/orgs $ACME_OWNER)"         '"permission":"instance:manage"'
+assert "cannot see globex"   "$(g /api/orgs/$GLBX_ORG $ACME_OWNER)" '"permission":"instance:manage"'
+assert "cannot seed"         "$(pj /api/admin/seed-tenants $ACME_OWNER)" '"permission":"instance:manage"'
+assert "no org tier for dev" "$(g /api/org $ACME_DEV)"            '"permission":"org:read"'
 
 echo
 echo "== 4. an org owner CAN run its own company ====================================="
@@ -142,9 +142,9 @@ assert "globex may reuse it" "$(pj /api/org/teams $GLBX_OWNER '{"name":"Operatio
 
 echo
 echo "== 5. cross-org isolation ======================================================"
-assert "acme owner ✗ globex note" "$(g /api/notes/$GLBX_NOTE $ACME_OWNER)" 'Forbidden'
-assert "acme dev   ✗ globex note" "$(g /api/notes/$GLBX_NOTE $ACME_DEV)"   'Forbidden'
-assert "globex dev ✗ acme note"   "$(g /api/notes/$ACME_NOTE $GLBX_DEV)"   'Forbidden'
+assert "acme owner ✗ globex note" "$(g /api/notes/$GLBX_NOTE $ACME_OWNER)" '"permission":"'
+assert "acme dev   ✗ globex note" "$(g /api/notes/$GLBX_NOTE $ACME_DEV)"   '"permission":"'
+assert "globex dev ✗ acme note"   "$(g /api/notes/$ACME_NOTE $GLBX_DEV)"   '"permission":"'
 refute "acme note list is acme-only" "$(g /api/notes $ACME_DEV)" 'Globex'
 refute "globex note list is globex-only" "$(g /api/notes $GLBX_DEV)" 'Acme'
 # and the superadmin, by design, can cross
@@ -155,7 +155,7 @@ echo "== 6. a cross-org share does NOT tunnel out of the org ===================
 SH=$(curl -s -X POST $B/api/notes/$GLBX_NOTE/share -H "Authorization: Bearer $GLBX_DEV" \
      -d "{\"user_id\":\"$ACME_DEV_ID\",\"permission\":\"notes:read\"}")
 echo "  (grant written: $(printf '%s' "$SH" | head -c 60))"
-assert "grant does not open it" "$(g /api/notes/$GLBX_NOTE $ACME_DEV)" 'Forbidden'
+assert "grant does not open it" "$(g /api/notes/$GLBX_NOTE $ACME_DEV)" '"permission":"'
 
 echo
 echo "== 7. TEN-2a — an org admin MANAGES but does not READ =========================="
@@ -167,10 +167,10 @@ HR_TOK=$(jget 'd["token"]' <<<"$HR")
 TV=$(curl -s -X POST $B/api/notes -H "Authorization: Bearer $ACME_DEV" \
      -d '{"title":"Sprint plan","body":"team-visible","visibility":"team"}')
 TV_ID=$(jget 'd["id"]' <<<"$TV")
-assert "org admin ✗ other team's note" "$(g /api/notes/$TV_ID $HR_TOK)" 'Forbidden'
+assert "org admin ✗ other team's note" "$(g /api/notes/$TV_ID $HR_TOK)" '"permission":"'
 assert "org admin ✓ org audit"         "$(g /api/org/audit $HR_TOK)"    '"events"'
 assert "org admin ✓ org teams"         "$(g /api/org/teams $HR_TOK)"    '"slug":"engineering"'
-assert "org admin ✗ instance"          "$(g /api/admin/status $HR_TOK)" 'Forbidden: instance:read'
+assert "org admin ✗ instance"          "$(g /api/admin/status $HR_TOK)" '"permission":"instance:read"'
 refute "org audit is acme-only"        "$(g /api/org/audit $HR_TOK)"    'globex'
 
 echo
@@ -181,18 +181,18 @@ RD_TOK=$(jget 'd["token"]' <<<"$RD")
 assert "org reader ✓ other team's team-visible note" "$(g /api/notes/$TV_ID $RD_TOK)" '"title":"Sprint plan"'
 PV=$(curl -s -X POST $B/api/notes -H "Authorization: Bearer $ACME_DEV" -d '{"title":"Salary bands","body":"private","visibility":"private"}')
 PV_ID=$(jget 'd["id"]' <<<"$PV")
-assert "org reader ✗ a private note"               "$(g /api/notes/$PV_ID $RD_TOK)" 'Forbidden'
+assert "org reader ✗ a private note"               "$(g /api/notes/$PV_ID $RD_TOK)" '"permission":"'
 assert "org reader ✓ org-scoped listing"           "$(g "/api/notes?scope=org" $RD_TOK)" '"title":"Sprint plan"'
 refute "…without the private one"                  "$(g "/api/notes?scope=org" $RD_TOK)" 'Salary bands'
 refute "team-scoped listing is still the reader's own team" "$(g /api/notes $RD_TOK)" 'Sprint plan'
 assert "org reader ✓ org-scoped search"            "$(g "/api/search?q=Sprint&scope=org" $RD_TOK)" '"type":"note"'
-assert "org reader ✗ writes"                       "$(curl -s -X PUT $B/api/notes/$TV_ID -H "Authorization: Bearer $RD_TOK" -d '{"title":"x"}')" 'Forbidden'
-assert "org reader ✗ management"                   "$(pj /api/org/teams $RD_TOK '{"name":"Nope"}')" 'Forbidden'
-assert "org admin still ✗ (TEN-2a is the default)" "$(g /api/notes/$TV_ID $HR_TOK)" 'Forbidden'
+assert "org reader ✗ writes"                       "$(curl -s -X PUT $B/api/notes/$TV_ID -H "Authorization: Bearer $RD_TOK" -d '{"title":"x"}')" '"permission":"'
+assert "org reader ✗ management"                   "$(pj /api/org/teams $RD_TOK '{"name":"Nope"}')" '"permission":"'
+assert "org admin still ✗ (TEN-2a is the default)" "$(g /api/notes/$TV_ID $HR_TOK)" '"permission":"'
 # the role can be given to an existing person, and taken away
 RD_ID=$(jget 'd["user_id"]' <<<"$RD")
 assert "demote to no org role" "$(curl -s -X PATCH $B/api/org/members/$RD_ID -H "Authorization: Bearer $ACME_OWNER" -d '{"org_role":null}')" '"org_role":null'
-assert "…and the read is gone" "$(g /api/notes/$TV_ID $RD_TOK)" 'Forbidden'
+assert "…and the read is gone" "$(g /api/notes/$TV_ID $RD_TOK)" '"permission":"'
 assert "promote back"          "$(curl -s -X PATCH $B/api/org/members/$RD_ID -H "Authorization: Bearer $ACME_OWNER" -d '{"org_role":"org_reader"}')" '"org_role":"org_reader"'
 assert "…and it is back"       "$(g /api/notes/$TV_ID $RD_TOK)" '"title":"Sprint plan"'
 assert "cannot change your own org role" "$(curl -s -X PATCH $B/api/org/members/$(jget 'd["tenants"][0]["owner"]["user_id"]' <<<"$SEED") -H "Authorization: Bearer $ACME_OWNER" -d '{"org_role":"org_reader"}')" 'your own'
@@ -222,7 +222,7 @@ curl -s -X POST $B/api/activate -d "{\"token\":\"$HR2_TOK\",\"password\":\"hr2-a
 HR2=$(jget 'd["token"]' <<<"$(curl -s -X POST $B/api/login -d '{"username":"hr2@acme.test","password":"hr2-acme-pass-2026"}')")
 assert "invite: once accepted, the company plane answers for the new org admin" \
   "$(g /api/org $HR2)" '"slug":"acme"'
-assert "invite: …and it is NOT an instance operator" "$(g /api/admin/status $HR2)" 'Forbidden: instance:read'
+assert "invite: …and it is NOT an instance operator" "$(g /api/admin/status $HR2)" '"permission":"instance:read"'
 
 # Sending it again, and the two refusals around it. An org administrator is
 # usually not a member of the team the person was invited to, so the team route
@@ -265,7 +265,7 @@ echo "== 8b. TEN-2d — a company's hostname wears the company's branding ======
 assert "instance branding set" "$(curl -s -X PUT $B/api/branding -H "Authorization: Bearer $ROOT" -d '{"title":"Instance Co","tagline":"one box"}')" '"title":"Instance Co"'
 assert "acme has no branding of its own" "$(g /api/org/branding $ACME_OWNER)" '"own":false'
 assert "acme sets its branding" "$(curl -s -X PUT $B/api/org/branding -H "Authorization: Bearer $ACME_OWNER" -d '{"title":"Acme Portal","tagline":"Acme documents"}')" '"title":"Acme Portal"'
-assert "a dev may not" "$(curl -s -X PUT $B/api/org/branding -H "Authorization: Bearer $ACME_DEV" -d '{"title":"x"}')" 'Forbidden'
+assert "a dev may not" "$(curl -s -X PUT $B/api/org/branding -H "Authorization: Bearer $ACME_DEV" -d '{"title":"x"}')" '"permission":"'
 assert "superadmin assigns acme a hostname" "$(curl -s -X PATCH $B/api/orgs/$ACME_ORG -H "Authorization: Bearer $ROOT" -d '{"domain":"Acme.Test"}')" '"domain":"acme.test"'
 assert "a hostname is a hostname" "$(curl -s -X PATCH $B/api/orgs/$ACME_ORG -H "Authorization: Bearer $ROOT" -d '{"domain":"https://acme.test/x"}')" 'not a hostname'
 assert "globex cannot take it" "$(curl -s -X PATCH $B/api/orgs/globex -H "Authorization: Bearer $ROOT" -d '{"domain":"acme.test"}')" 'already assigned'
@@ -298,7 +298,7 @@ LOOSE=$(curl -s -X PUT $B/api/org/session-policy -H "Authorization: Bearer $ACME
 assert "asking for a week of idle time is accepted as a document" "$LOOSE" '"idle_seconds":604800'
 assert "...but the EFFECTIVE idle window is still the instance's 30 minutes" "$LOOSE" '"effective":{"absolute_seconds":28800,"idle_seconds":1800'
 # a plain member cannot touch it
-assert "a dev may not set the org policy" "$(curl -s -X PUT $B/api/org/session-policy -H "Authorization: Bearer $ACME_DEV" -d '{"idle_seconds":60}')" 'Forbidden'
+assert "a dev may not set the org policy" "$(curl -s -X PUT $B/api/org/session-policy -H "Authorization: Bearer $ACME_DEV" -d '{"idle_seconds":60}')" '"permission":"'
 # validation applies at the org layer too
 assert "the org layer validates as well" "$(curl -s -X PUT $B/api/org/session-policy -H "Authorization: Bearer $ACME_OWNER" -d '{"idle_hours":2}')" 'unknown field'
 # the other company is untouched
@@ -320,7 +320,7 @@ assert "...so an acme team sees it off, and knows the ORG did it" \
   "$(g /api/features $ACME_DEV)" '"disabled_by":"org"'
 assert "...and the endpoint refuses" \
   "$(curl -s -X POST $B/api/translate -H "Authorization: Bearer $ACME_DEV" -d '{"text":"hi","target_lang":"ja"}')" \
-  'Forbidden: translate'
+  '"permission":"translate"'
 # a team inside acme cannot undo its own company's decision
 assert "an acme team cannot turn it back on" \
   "$(curl -s -X POST $B/api/features/translate -H "Authorization: Bearer $ACME_OWNER" -d '{"enabled":true}')" \
@@ -330,7 +330,7 @@ assert "an acme team cannot turn it back on" \
 assert "globex still has translate" "$(g /api/features $GLBX_DEV)" '{"enabled":true,"feature":"translate"}'
 # a plain member may not set the company's switches
 assert "a dev may not set the org's features" \
-  "$(curl -s -X PUT $B/api/org/features -H "Authorization: Bearer $ACME_DEV" -d '{"features":{}}')" 'Forbidden'
+  "$(curl -s -X PUT $B/api/org/features -H "Authorization: Bearer $ACME_DEV" -d '{"features":{}}')" '"permission":"'
 # the instance layer outranks the org's: acme saying YES cannot survive it
 assert "the instance disables chat everywhere" \
   "$(curl -s -X PUT $B/api/instance-features -H "Authorization: Bearer $ROOT" -d '{"features":{"chat":false}}')" \
@@ -380,7 +380,7 @@ assert "an unknown team is 404" \
   "$(pj /api/org/teams/no-such-team/quota $HR_TOK '{"dimension":"ai.tokens.total","limit":1}')" 'not found'
 # the company READER administers nothing — TEN-2a
 assert "an org reader cannot set a budget" \
-  "$(pj /api/org/teams/engineering/quota $RD_TOK '{"dimension":"ai.tokens.total","limit":1}')" 'Forbidden'
+  "$(pj /api/org/teams/engineering/quota $RD_TOK '{"dimension":"ai.tokens.total","limit":1}')" '"permission":"'
 assert "the write is in the company's audit trail" "$(g /api/org/audit $ACME_OWNER)" 'org.team.quota'
 
 echo
@@ -414,7 +414,7 @@ assert "a zone this instance has no data for is refused" \
   "$(curl -s -X PUT $B/api/org/timezone -H "Authorization: Bearer $ACME_OWNER" -d '{"timezone":"Mars/Olympus"}')" \
   'not a timezone'
 assert "a member may not set the company's clock" \
-  "$(curl -s -X PUT $B/api/org/timezone -H "Authorization: Bearer $ACME_DEV" -d '{"timezone":"Asia/Tokyo"}')" 'Forbidden'
+  "$(curl -s -X PUT $B/api/org/timezone -H "Authorization: Bearer $ACME_DEV" -d '{"timezone":"Asia/Tokyo"}')" '"permission":"'
 assert "clearing drops it"                "$(curl -s -X DELETE $B/api/org/timezone -H "Authorization: Bearer $ACME_OWNER")" '"ok":true'
 assert "...and acme is back on the instance's" "$(g /api/org/timezone $ACME_OWNER)" '"own":false'
 
@@ -435,7 +435,7 @@ assert "an unknown field is refused" \
   "$(curl -s -X PUT $B/api/org/retention -H "Authorization: Bearer $ACME_OWNER" -d '{"max_age":30}')" \
   'unknown field'
 assert "a member may not set the company's rules" \
-  "$(curl -s -X PUT $B/api/org/retention -H "Authorization: Bearer $ACME_DEV" -d '{"max_age_days":7}')" 'Forbidden'
+  "$(curl -s -X PUT $B/api/org/retention -H "Authorization: Bearer $ACME_DEV" -d '{"max_age_days":7}')" '"permission":"'
 # PUT IT BACK TO NOTHING, or a later section runs under a rule nobody set —
 # this file's repeated lesson about a fixture that changes global state.
 assert "the rule is cleared again" \
@@ -453,7 +453,7 @@ assert "acme governs one label" \
 assert "...the sources say the ORG named it" \
   "$(g /api/org/executor-policy $ACME_OWNER)" '"secret":["org"]'
 assert "a member may not set it" \
-  "$(curl -s -X PUT $B/api/org/executor-policy -H "Authorization: Bearer $ACME_DEV" -d '{"labels":{}}')" 'Forbidden'
+  "$(curl -s -X PUT $B/api/org/executor-policy -H "Authorization: Bearer $ACME_DEV" -d '{"labels":{}}')" '"permission":"'
 assert "clearing drops the document" \
   "$(curl -s -X DELETE $B/api/org/executor-policy -H "Authorization: Bearer $ACME_OWNER")" '"configured":false'
 assert "...and acme is governed by nothing again" "$(g /api/org/executor-policy $ACME_OWNER)" '"own":false'
@@ -485,7 +485,7 @@ INI_OWNER=$(jget 'd["token"]' <<<"$NEW")
 INI_ID=$(jget 'd["org_id"]' <<<"$NEW")
 # usable IMMEDIATELY — no restart, no reload, no cache to invalidate
 assert "owner works at once"  "$(g /api/org $INI_OWNER)" '"slug":"initech"'
-assert "…isolated on arrival" "$(g /api/notes/$ACME_NOTE $INI_OWNER)" 'Forbidden'
+assert "…isolated on arrival" "$(g /api/notes/$ACME_NOTE $INI_OWNER)" '"permission":"'
 
 # addressable by the SLUG the pipeline declared, not just the id the server minted
 assert "GET by slug"     "$(g /api/orgs/initech $ROOT)" '"slug":"initech"'
@@ -530,8 +530,8 @@ assert "quota by slug"   "$(pj /api/orgs/initech/quota $ROOT '{"dimension":"ai.r
 assert "resume by slug"  "$(pj /api/orgs/initech/resume $ROOT)" '"status":"active"'
 
 # an org owner still cannot reach ANY of it
-assert "org owner ✗ create" "$(curl -s -X POST $B/api/orgs -H "Authorization: Bearer $ACME_OWNER" -d '{"name":"Sneaky","owner_username":"x@y.test"}')" 'Forbidden: instance:manage'
-assert "org owner ✗ patch"  "$(curl -s -X PATCH $B/api/orgs/initech -H "Authorization: Bearer $ACME_OWNER" -d '{"plan":"enterprise"}')" 'Forbidden: instance:manage'
+assert "org owner ✗ create" "$(curl -s -X POST $B/api/orgs -H "Authorization: Bearer $ACME_OWNER" -d '{"name":"Sneaky","owner_username":"x@y.test"}')" '"permission":"instance:manage"'
+assert "org owner ✗ patch"  "$(curl -s -X PATCH $B/api/orgs/initech -H "Authorization: Bearer $ACME_OWNER" -d '{"plan":"enterprise"}')" '"permission":"instance:manage"'
 
 echo
 echo "== 11. flag OFF → the surface disappears, single-tenant is unchanged ==========="
