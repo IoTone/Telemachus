@@ -189,6 +189,15 @@ assert "bootstrap msg"   "$BS" 'Created operator alice'
 OP=$(printf '%s' "$BS" | grep -oP '"token":\s*"\K[^"]+')
 assert "login good"      "$(curl -s -X POST $B/api/login -d '{"username":"alice","password":"s3cret-enough"}')" '"token":"tk_'
 assert "login bad pw"    "$(curl -s -X POST $B/api/login -d '{"username":"alice","password":"nope"}')" 'Authentication required'
+# A 401 says why the bearer did not resolve, so a client can tell "sign in" from
+# "your session ended" instead of guessing. A request with no bearer carries no code.
+assert "no bearer, no reason" "$(curl -s $B/api/whoami)" 'Authentication required'
+# a request with no bearer carries no code: there is no session to explain
+if printf '%s' "$(curl -s $B/api/whoami)" | grep -qF '"code"'; then
+  echo "  FAIL no bearer, no code — the body named a reason for a request that had no bearer"; fail=1
+else echo "  ok   no bearer, no code"; fi
+# a token this instance has never issued is a session it does not know
+assert "unknown token says so" "$(curl -s $B/api/whoami -H 'Authorization: Bearer tk_nope')" '"code":"no_session"'
 # issue #54: a password change now revokes every session it could have minted,
 # INCLUDING the one making the call, so the caller signs in again. This suite used
 # to change the password and keep using the same token.
@@ -242,8 +251,9 @@ assert "member token"    "$MB" '"token":"tk_'
 BOB=$(printf '%s' "$MB" | grep -oP '"token":\s*"\K[^"]+')
 # #124: the message names the permission actually required, which is now the
 # narrower one. A member reaches neither.
-assert "member 403 en"   "$(curl -s $B/api/admin/status -H "Authorization: Bearer $BOB")" 'Forbidden: instance:read'
-assert "member 403 ja"   "$(curl -s $B/api/admin/status -H "Authorization: Bearer $BOB" -H 'Accept-Language: ja')" '権限がありません'
+assert "member 403 en"   "$(curl -s $B/api/admin/status -H "Authorization: Bearer $BOB")" 'You cannot do this. Ask a team administrator.'
+assert "member 403 names the permission" "$(curl -s $B/api/admin/status -H "Authorization: Bearer $BOB")" '"permission":"instance:read"'
+assert "member 403 ja"   "$(curl -s $B/api/admin/status -H "Authorization: Bearer $BOB" -H 'Accept-Language: ja')" 'この操作はできません。チーム管理者にご依頼ください。'
 # notes: ownership + sharing over HTTP
 CB=$(curl -s -X POST $B/api/members -H "Authorization: Bearer $OP" -d '{"username":"carol","role":"member"}')
 CAROL_ID=$(printf '%s' "$CB" | grep -oP '"user_id":\s*"\K[^"]+')
@@ -251,7 +261,7 @@ CAROL=$(printf '%s' "$CB" | grep -oP '"token":\s*"\K[^"]+')
 NOTE=$(curl -s -X POST $B/api/notes -H "Authorization: Bearer $BOB" -d '{"title":"Secret","visibility":"private"}')
 NID=$(printf '%s' "$NOTE" | grep -oP '"id":\s*"\K[^"]+')
 assert "note created"       "$NOTE" '"title":"Secret"'
-assert "carol denied priv"  "$(curl -s $B/api/notes/$NID -H "Authorization: Bearer $CAROL")" 'Forbidden: notes:read'
+assert "carol denied priv"  "$(curl -s $B/api/notes/$NID -H "Authorization: Bearer $CAROL")" 'You cannot do this. Ask a team administrator.'
 curl -s -X POST $B/api/notes/$NID/share -H "Authorization: Bearer $BOB" -d "{\"user_id\":\"$CAROL_ID\",\"permission\":\"notes:read\"}" >/dev/null
 assert "carol reads shared" "$(curl -s $B/api/notes/$NID -H "Authorization: Bearer $CAROL")" '"title":"Secret"'
 # AI jobs: concurrency governor (cap 2) + quota (429 when exhausted)
@@ -318,10 +328,10 @@ TKRESP=$(curl -s -X POST $B/api/tokens -H "Authorization: Bearer $OP" -d '{"name
 assert "token issued"    "$TKRESP" '"token":"tk_'
 TKID=$(printf '%s' "$TKRESP" | grep -oP '"id":"\K[^"]+')
 assert "token listed"    "$(curl -s $B/api/tokens -H "Authorization: Bearer $OP")" '"name":"ci"'
-assert "token member 403" "$(curl -s $B/api/tokens -H "Authorization: Bearer $BOB")" 'Forbidden: settings:manage'
+assert "token member 403" "$(curl -s $B/api/tokens -H "Authorization: Bearer $BOB")" 'You cannot do this. Ask a team administrator.'
 assert "token revoked"   "$(curl -s -X DELETE $B/api/tokens/$TKID -H "Authorization: Bearer $OP")" '"ok":true'
 assert "audit lists"     "$(curl -s $B/api/audit -H "Authorization: Bearer $OP")" '"action":"token'
-assert "audit member403" "$(curl -s $B/api/audit -H "Authorization: Bearer $BOB")" 'Forbidden: settings:manage'
+assert "audit member403" "$(curl -s $B/api/audit -H "Authorization: Bearer $BOB")" 'You cannot do this. Ask a team administrator.'
 assert "search note"     "$(curl -s "$B/api/search?q=Secret" -H "Authorization: Bearer $OP")" '"type":"note"'
 assert "doc created"     "$(curl -s -X POST $B/api/documents -H "Authorization: Bearer $OP" -d '{"title":"Spec","content":"the master plan","visibility":"team"}')" '"title":"Spec"'
 assert "doc list page"   "$(curl -s $B/api/documents -H "Authorization: Bearer $OP")" '"next_offset"'
@@ -354,7 +364,7 @@ AJID=$(printf '%s' "$AJ" | grep -oP '"id":"\K[^"]+')
 AST=''; for i in $(seq 1 40); do AST=$(curl -s $B/api/jobs/$AJID -H "Authorization: Bearer $OP"); printf '%s' "$AST" | grep -qE '"status":"(done|error)"' && break; sleep 0.25; done
 assert "agent job needs model" "$AST" 'configured model'
 assert "seed samples"    "$(curl -s -X POST $B/api/admin/seed -H "Authorization: Bearer $OP")" '"jobs":3'
-assert "seed member 403" "$(curl -s -X POST $B/api/admin/seed -H "Authorization: Bearer $BOB")" 'Forbidden: settings:manage'
+assert "seed member 403" "$(curl -s -X POST $B/api/admin/seed -H "Authorization: Bearer $BOB")" 'You cannot do this. Ask a team administrator.'
 # beta onboarding: public signup (no account) → async LLM judge → owner review → decide
 assert "home config"     "$(curl -s $B/api/config)" '"home":"login"'
 assert "beta form cfg"    "$(curl -s $B/api/beta/config)" '"name":"beta"'
@@ -399,7 +409,7 @@ assert "…and named by its label" "$REQ" 'What would you use Telemachus for?'
 # can cap typing and pick a numeric keypad
 assert "constraints reach the client" "$(curl -s $B/api/beta/config)" '"required":true'
 assert "beta list owner"  "$(curl -s $B/api/beta/prospects -H "Authorization: Bearer $OP")" 'dana@acme.com'
-assert "beta member 403"  "$(curl -s $B/api/beta/prospects -H "Authorization: Bearer $BOB")" 'Forbidden: settings:manage'
+assert "beta member 403"  "$(curl -s $B/api/beta/prospects -H "Authorization: Bearer $BOB")" 'You cannot do this. Ask a team administrator.'
 PS=''; for i in $(seq 1 40); do PS=$(curl -s $B/api/beta/prospects -H "Authorization: Bearer $OP"); printf '%s' "$PS" | grep -q '"status":"reviewed"' && break; sleep 0.25; done
 assert "beta judged"      "$PS" '"status":"reviewed"'
 assert "beta decide"      "$(curl -s -X POST $B/api/beta/prospects/$PID/decide -H "Authorization: Bearer $OP" -d '{"decision":"qualified"}')" '"status":"qualified"'
@@ -411,7 +421,7 @@ echo "== beta: the experience document, its draft and its publish =="
 # to the PUBLIC read — the funnel a prospect is linked to, which carries no token
 # and no judge prompt.
 assert "beta: a member may not read the experience" \
-  "$(curl -s $B/api/beta/experience -H "Authorization: Bearer $BOB")" 'Forbidden: settings:manage'
+  "$(curl -s $B/api/beta/experience -H "Authorization: Bearer $BOB")" 'You cannot do this. Ask a team administrator.'
 EXP=$(curl -s $B/api/beta/experience -H "Authorization: Bearer $OP")
 assert "beta: it carries the form the funnel renders" "$EXP" '"fields"'
 # the key is `judge-system`, not `judge`: the prompt a model is given to vet
@@ -429,7 +439,7 @@ assert "beta: publishing it succeeds" \
 assert "beta: …and the public funnel still answers the same experience" \
   "$(curl -s $B/api/beta/config)" '"name":"beta"'
 assert "beta: a member may not publish either" \
-  "$(curl -s -X POST $B/api/beta/experience/publish -H "Authorization: Bearer $BOB")" 'Forbidden: settings:manage'
+  "$(curl -s -X POST $B/api/beta/experience/publish -H "Authorization: Bearer $BOB")" '"permission":"settings:manage"'
 assert "plugin loaded"   "$(curl -s $B/api/plugins -H "Authorization: Bearer $OP")" 'example-tools'
 assert "onboarding plug" "$(curl -s $B/api/plugins -H "Authorization: Bearer $OP")" 'beta-onboarding'
 assert "plugin tool"     "$(curl -s $B/api/tools -H "Authorization: Bearer $OP")" 'word_count'
@@ -453,7 +463,7 @@ assert "glossary add"    "$(curl -s -X POST $B/api/glossary -H "Authorization: B
 assert "glossary list"   "$(curl -s $B/api/glossary -H "Authorization: Bearer $OP")" '"translation":"memo"'
 assert "translate hist"  "$(curl -s $B/api/translate -H "Authorization: Bearer $OP")" '"source_text":"hello"'
 assert "executors local" "$(curl -s $B/api/executors -H "Authorization: Bearer $OP")" '"name":"local"'
-assert "executor gated"  "$(curl -s -X POST $B/api/ai/chat -H "Authorization: Bearer $BOB" -d '{"prompt":"hi","executor":"gpu-node"}')" 'Forbidden: instance:manage'
+assert "executor gated"  "$(curl -s -X POST $B/api/ai/chat -H "Authorization: Bearer $BOB" -d '{"prompt":"hi","executor":"gpu-node"}')" '"permission":"instance:manage"'
 assert "usage report"    "$(curl -s $B/api/usage -H "Authorization: Bearer $OP")" 'ai.tokens.total'
 
 # ---- who may set a team's budget (issue #113) ---------------------------------
@@ -466,7 +476,7 @@ assert "usage report"    "$(curl -s $B/api/usage -H "Authorization: Bearer $OP")
 # `instance:manage` fails here and not merely in the route-table gate.
 assert "a member cannot set the team budget" \
   "$(curl -s -X POST $B/api/quota -H "Authorization: Bearer $BOB" -d '{"dimension":"ai.requests","limit":500000,"window":"day"}')" \
-  'Forbidden: quota:manage'
+  '"permission":"quota:manage"'
 # a team OWNER can, which is the whole point of the issue
 MO=$(curl -s -X POST $B/api/members -H "Authorization: Bearer $OP" -d '{"username":"frank","role":"owner"}')
 FRANK=$(printf '%s' "$MO" | grep -oP '"token":\s*"\K[^"]+')
@@ -554,7 +564,7 @@ assert "wf run completes"  "$DONE" '"status":"done"'
 assert "wf ran the branch" "$DONE" '"step_id":"ok"'
 assert "wf did real work"  "$(curl -s $B/api/notes -H "Authorization: Bearer $OP")" '"title":"wf-confirmed"'
 assert "wf member cannot publish" \
-  "$(curl -s -X POST $B/api/workflows -H "Authorization: Bearer $BOB" -d "$WF")" 'Forbidden: workflows:write'
+  "$(curl -s -X POST $B/api/workflows -H "Authorization: Bearer $BOB" -d "$WF")" '"permission":"workflows:write"'
 curl -s -X POST $B/api/tools/create_note -H "Authorization: Bearer $OP" -d '{"enabled":false}' >/dev/null  # restore
 
 curl -s -X POST $B/api/quota -H "Authorization: Bearer $OP" -d '{"dimension":"ai.tokens.total","limit":3,"window":"day"}' >/dev/null
@@ -604,7 +614,7 @@ assert "unauth 401 ja"   "$(curl -s $B/api/whoami -H 'Accept-Language: ja')" '�
 # feature flags (last — gating chat would break earlier chat assertions)
 assert "feature list"    "$(curl -s $B/api/features -H "Authorization: Bearer $OP")" '"feature":"chat"'
 assert "feature off"     "$(curl -s -X POST $B/api/features/chat -H "Authorization: Bearer $OP" -d '{"enabled":false}')" '"enabled":false'
-assert "chat gated"      "$(curl -s -X POST $B/api/ai/chat -H "Authorization: Bearer $OP" -d '{"prompt":"hi"}')" 'Forbidden: chat'
+assert "chat gated"      "$(curl -s -X POST $B/api/ai/chat -H "Authorization: Bearer $OP" -d '{"prompt":"hi"}')" '"permission":"chat"'
 assert "feature on"      "$(curl -s -X POST $B/api/features/chat -H "Authorization: Bearer $OP" -d '{"enabled":true}')" '"enabled":true'
 # job quota metering: throttle tokens to 0, then a new job DEFERS (stays queued, not run)
 curl -s -X POST $B/api/quota -H "Authorization: Bearer $OP" -d '{"dimension":"ai.tokens.total","limit":0,"window":"day"}' >/dev/null
@@ -685,7 +695,7 @@ assert "purge: the audit entry names the act and not the content" \
   "$(curl -s "$B/api/audit?limit=20" -H "Authorization: Bearer $OP")" 'job.purge'
 assert "metrics"         "$(curl -s $B/api/metrics -H "Authorization: Bearer $OP")" '"users"'
 # #124: /api/metrics is instance:read now
-assert "metrics 403"     "$(curl -s $B/api/metrics -H "Authorization: Bearer $BOB")" 'Forbidden: instance:read'
+assert "metrics 403"     "$(curl -s $B/api/metrics -H "Authorization: Bearer $BOB")" '"permission":"instance:read"'
 
 # ---- timezones (#137) --------------------------------------------------------
 # UTC is the last resort and is STATED: an instance that configures nothing
@@ -704,7 +714,7 @@ assert "timezone: an unknown zone is refused on the instance default" \
       -d '{"timezone":"PST"}')" 'is not a timezone'
 assert "timezone: the instance default is an operator write" \
   "$(curl -s -X PUT $B/api/timezone -H "Authorization: Bearer $BOB" -H 'Content-Type: application/json' \
-      -d '{"timezone":"Europe/London"}')" 'Forbidden: instance:manage'
+      -d '{"timezone":"Europe/London"}')" '"permission":"instance:manage"'
 # …and a monitoring credential may READ it (#124's split)
 assert "timezone: reading the instance default is instance:read" \
   "$(curl -s -X PUT $B/api/timezone -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' \
@@ -800,7 +810,7 @@ assert "webhook: an unknown event name is refused, not stored" \
   "$(curl -s -X POST $B/api/webhooks -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' \
       -d '{"url":"https://example.com/h","events":"run.finished"}')" 'events must be'
 assert "webhook: a member may not configure one" \
-  "$(curl -s $B/api/webhooks -H "Authorization: Bearer $BOB")" 'Forbidden: webhooks:manage'
+  "$(curl -s $B/api/webhooks -H "Authorization: Bearer $BOB")" '"permission":"webhooks:manage"'
 WH_SECRET="$WHSEC" WH_LOG="$WH_LOG" WH_FAIL_FIRST=1 python3 "$WH_DIR/receiver.py" $WH_PORT &
 WH_PID=$!
 tries=0; until (exec 3<>/dev/tcp/127.0.0.1/$WH_PORT) 2>/dev/null; do tries=$((tries+1)); [ $tries -gt 20000 ] && break; done; exec 3>&- 2>/dev/null || true
@@ -928,7 +938,7 @@ FD_LOG="$FD_LOG" FD_PORT="$FD_PORT" python3 "$FD_DIR/source.py" $FD_PORT & FD_PI
 for _ in $(seq 1 40); do curl -s -o /dev/null "http://127.0.0.1:$FD_PORT/api/items" && break; sleep 0.25; done
 
 assert "feed: a member may not configure one" \
-  "$(curl -s $B/api/feeds -H "Authorization: Bearer $BOB")" 'Forbidden: feeds:manage'
+  "$(curl -s $B/api/feeds -H "Authorization: Bearer $BOB")" '"permission":"feeds:manage"'
 assert "feed: the closed kind vocabulary is published" \
   "$(curl -s $B/api/feeds -H "Authorization: Bearer $OP")" '"kinds":['
 # #193: the four #114 named and had no adapter for. `FEED-KINDS` is DERIVED from
@@ -1136,9 +1146,9 @@ kill $FD_PID 2>/dev/null; rm -rf "$FD_DIR"
 # does NOT fire immediately.
 assert "schedule: a member may not commit the team to recurring spend" \
   "$(curl -s -X POST $B/api/schedules -H "Authorization: Bearer $BOB" -H 'Content-Type: application/json' \
-      -d '{"kind":"chat","interval_seconds":3600}')" 'Forbidden: jobs:schedule'
+      -d '{"kind":"chat","interval_seconds":3600}')" '"permission":"jobs:schedule"'
 assert "schedule: reading one is held to the same permission as writing it" \
-  "$(curl -s $B/api/schedules -H "Authorization: Bearer $BOB")" 'Forbidden: jobs:schedule'
+  "$(curl -s $B/api/schedules -H "Authorization: Bearer $BOB")" '"permission":"jobs:schedule"'
 # An unknown kind would enqueue work nothing can run, on a timer, for ever —
 # refused where somebody is present to read the answer.
 assert "schedule: an unregistered kind is refused at create" \
@@ -1252,7 +1262,7 @@ curl -s -X DELETE "$B/api/repo-obj/$SVGID" -H "Authorization: Bearer $OP" >/dev/
 rm -f /tmp/tmx-smoke.svg
 
 # a colleague cannot read someone else's private document, or even see it listed
-assert "repo private 403"   "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $BOB")" 'Forbidden: files:read'
+assert "repo private 403"   "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $BOB")" '"permission":"files:read"'
 # seeded sample documents live in the repository now, so the listing is never
 # empty — what must be hidden is the PRIVATE key itself
 BOBLIST=$(curl -s "$B/api/repo" -H "Authorization: Bearer $BOB")
@@ -1266,8 +1276,8 @@ assert "repo shared read"   "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization:
 # ---- sharing with permissions (slice 56, DSH-1…6) ---------------------------------
 SHARE="$B/api/repo-obj/$RID/share"; UNSHARE="$B/api/repo-obj/$RID/unshare"
 # a VIEWER cannot forward what they were shown (DSH-2)
-assert "share: viewer no re-share" "$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $BOB" -d "{\"user_id\":\"$CAROL_ID\"}")" 'Forbidden: files:manage'
-assert "share: carol still out"   "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" 'Forbidden: files:read'
+assert "share: viewer no re-share" "$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $BOB" -d "{\"user_id\":\"$CAROL_ID\"}")" '"permission":"files:manage"'
+assert "share: carol still out"   "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" '"permission":"files:read"'
 # the grant list names a CAPABILITY, not a permission string
 assert "share: grants list"       "$(curl -s "$B/api/repo-obj/$RID/grants" -H "Authorization: Bearer $OP")" '"capability":"view"'
 # expiry (DSH-3): the past is refused, garbage is refused, the future opens and is listed
@@ -1277,16 +1287,16 @@ SH=$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $OP" -d "{\"principal_ty
 assert "share: edit capability"   "$SH" '"capability":"edit"'
 assert "share: expiry listed"     "$SH" '"expires_at":"2099-01-01T00:00:00Z"'
 assert "share: editor reads"      "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" '"key":"reports/q3.pdf"'
-assert "share: editor no re-share" "$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $CAROL" -d "{\"user_id\":\"$BOBID\"}")" 'Forbidden: files:manage'
+assert "share: editor no re-share" "$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $CAROL" -d "{\"user_id\":\"$BOBID\"}")" '"permission":"files:manage"'
 # revoke removes every row the principal held
 curl -s -X POST "$UNSHARE" -H "Authorization: Bearer $OP" -d "{\"principal_type\":\"user\",\"principal_id\":\"$CAROL_ID\"}" >/dev/null
-assert "share: revoked"           "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" 'Forbidden: files:read'
+assert "share: revoked"           "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" '"permission":"files:read"'
 # a TEAM is a principal (DSH-6): every member reads it, nobody needed a row
 TEAMID=$(curl -s $B/api/whoami -H "Authorization: Bearer $OP" | grep -oP '"team_id":\s*"\K[^"]+')
 assert "share: team grant"        "$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $OP" -d "{\"principal_type\":\"team\",\"principal_id\":\"$TEAMID\"}")" '"principal_type":"team"'
 assert "share: team member reads" "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" '"key":"reports/q3.pdf"'
 curl -s -X POST "$UNSHARE" -H "Authorization: Bearer $OP" -d "{\"principal_type\":\"team\",\"principal_id\":\"$TEAMID\"}" >/dev/null
-assert "share: team revoked"      "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" 'Forbidden: files:read'
+assert "share: team revoked"      "$(curl -s "$B/api/repo-obj/$RID" -H "Authorization: Bearer $CAROL")" '"permission":"files:read"'
 # `manage` delegates stewardship of ONE document: bob, a plain member, may now share it onward
 curl -s -X POST "$SHARE" -H "Authorization: Bearer $OP" -d "{\"user_id\":\"$BOBID\",\"capability\":\"manage\"}" >/dev/null
 assert "share: manage re-shares"  "$(curl -s -X POST "$SHARE" -H "Authorization: Bearer $BOB" -d "{\"user_id\":\"$CAROL_ID\"}")" '"ok":true'
@@ -1472,11 +1482,11 @@ assert "retention: …and reads back, naming which layer set it" \
 NOFILES=$(curl -s -X POST $B/api/tokens -H "Authorization: Bearer $OP" \
             -d '{"name":"nofiles","scopes":["notes:read"]}' | grep -oP '"token":"\K[^"]+')
 assert "retention: a token without files:read cannot READ the rules" \
-  "$(curl -s "$B/api/retention" -H "Authorization: Bearer $NOFILES")" 'Forbidden: files:read'
+  "$(curl -s "$B/api/retention" -H "Authorization: Bearer $NOFILES")" '"permission":"files:read"'
 assert "retention: …nor the plan" \
-  "$(curl -s "$B/api/retention/plan" -H "Authorization: Bearer $NOFILES")" 'Forbidden: files:read'
+  "$(curl -s "$B/api/retention/plan" -H "Authorization: Bearer $NOFILES")" '"permission":"files:read"'
 assert "retention: a plain member cannot set the team's rules" \
-  "$(curl -s -X PUT "$B/api/retention" -H "Authorization: Bearer $BOB" -d '{"max_age_days":1}')" 'Forbidden'
+  "$(curl -s -X PUT "$B/api/retention" -H "Authorization: Bearer $BOB" -d '{"max_age_days":1}')" '"permission":'
 # the hold: placed through the stewardship permission, and audited
 HOLDOBJ=$(curl -s -X PUT "$B/api/repo/holdme.txt" -H "Authorization: Bearer $OP" \
           -H 'Content-Type: text/plain' --data-binary 'under litigation')
@@ -1535,7 +1545,7 @@ assert "features: the instance switch reads back"  \
   "$(curl -s $B/api/instance-features -H "Authorization: Bearer $OP")" '"known"'
 assert "features: a member cannot set it" \
   "$(curl -s -X PUT $B/api/instance-features -H "Authorization: Bearer $BOB" -d '{"features":{}}')" \
-  'Forbidden: instance:manage'
+  '"permission":"instance:manage"'
 # an unknown feature is REFUSED, not stored: a flag that does nothing is how an
 # operator concludes the switch is broken
 assert "features: an unknown feature is refused" \
@@ -1551,12 +1561,12 @@ assert "features: the instance can turn one off" \
 assert "features: ...and the team's listing says WHICH layer did it" \
   "$(curl -s $B/api/features -H "Authorization: Bearer $OP")" '"disabled_by":"instance"'
 # The endpoint itself refuses, which is the point of the switch — and it refuses
-# through `require-feature`, whose message is `Forbidden: <feature>`. That the
-# wording is unchanged is the evidence that matters: the instance layer resolves
-# inside `feature-enabled?`, so every gate that already asked is now covered
-# without being touched.
+# through `require-feature`, which names the FEATURE in the refusal's `permission`
+# field. That the field carries the feature name is the evidence that matters: the
+# instance layer resolves inside `feature-enabled?`, so every gate that already
+# asked is now covered without being touched.
 assert "features: ...and the feature's endpoint refuses" \
-  "$(curl -s "$B/api/search?q=anything" -H "Authorization: Bearer $OP")" 'Forbidden: search'
+  "$(curl -s "$B/api/search?q=anything" -H "Authorization: Bearer $OP")" '"permission":"search"'
 # THE DECISION: a team may tighten and may never loosen
 assert "features: a team cannot turn back on what the instance disabled" \
   "$(curl -s -X POST $B/api/features/search -H "Authorization: Bearer $OP" -d '{"enabled":true}')" \
@@ -1712,7 +1722,7 @@ assert "reads: ...naming what was lacking"          "$AR2" 'files:read'
 # fixture.
 assert "reads: a member may not enumerate who looked" \
   "$(curl -s "$B/api/repo-obj/$AOID/reads" -H "Authorization: Bearer $BOB")" \
-  'Forbidden: files:read'
+  '"permission":"files:read"'
 
 # ---- r3: the chain and the export, over HTTP --------------------------------------
 # Single-tenant, so every entry this run wrote has no org: `-` is that bucket and
@@ -1750,17 +1760,17 @@ assert "export: the export is itself recorded" \
 # an operator permission, not a team one
 assert "chain: a member cannot verify the instance's log" \
   "$(curl -s "$B/api/admin/audit/verify" -H "Authorization: Bearer $BOB")" \
-  'Forbidden: instance:read'
+  '"permission":"instance:read"'
 assert "chain: ...nor export it" \
   "$(curl -s "$B/api/admin/audit/export" -H "Authorization: Bearer $BOB")" \
-  'Forbidden: instance:manage'
+  '"permission":"instance:manage"'
 assert "chain: an unknown org is a 404, not an empty export" \
   "$(curl -s "$B/api/admin/audit/export?org=nope" -H "Authorization: Bearer $OP")" 'no such org'
 
 echo "== object metadata =="
 assert "a member may not define the team's fields" \
   "$(curl -s -X PUT $B/api/repo-fields -H "Authorization: Bearer $BOB" -d '{"fields":[]}')" \
-  'Forbidden: settings:manage'
+  '"permission":"settings:manage"'
 assert "an unknown setting on a field is refused, not dropped" \
   "$(curl -s -X PUT $B/api/repo-fields -H "Authorization: Bearer $OP" \
        -d '{"fields":[{"key":"structure","label":"Structure","pattern":"^x$"}]}')" \
@@ -1917,7 +1927,7 @@ assert "model roles: unknown executor refused" "$(curl -s -X PUT $B/api/model-ro
 assert "model roles: unknown role refused"     "$(curl -s -X PUT $B/api/model-roles -H "Authorization: Bearer $OP" -d '{"roles":{"fancy":null}}')" 'unknown role'
 ROLE_EX=$(curl -s -X POST $B/api/executors -H "Authorization: Bearer $OP" -d '{"name":"cheap-box","mode":"pull","model":"small"}' | grep -oP '"name":"\K[^"]+' | head -1)
 assert "model roles: set to an executor"       "$(curl -s -X PUT $B/api/model-roles -H "Authorization: Bearer $OP" -d '{"roles":{"utility":"cheap-box"}}')" '"utility":"cheap-box"'
-assert "model roles: a member cannot set"      "$(curl -s -X PUT $B/api/model-roles -H "Authorization: Bearer $BOB" -d '{"roles":{"utility":null}}')" 'Forbidden: settings:manage'
+assert "model roles: a member cannot set"      "$(curl -s -X PUT $B/api/model-roles -H "Authorization: Bearer $BOB" -d '{"roles":{"utility":null}}')" '"permission":"settings:manage"'
 assert "model roles: cleared"                  "$(curl -s -X PUT $B/api/model-roles -H "Authorization: Bearer $OP" -d '{"roles":{"utility":null}}')" '"utility":null'
 
 # ---- issue #40: identity headers still work from LOOPBACK (local tooling), and
@@ -2004,18 +2014,18 @@ assert "…and can verify the audit chain" \
 # BOTH HALVES. Only the second one is the bug: a credential that can read the
 # fleet and also reset a password is what was reported.
 assert "…but NOT reset a password"  \
-  "$(curl -s -X POST $B/api/admin/users/$CAROL_ID/password -H "Authorization: Bearer $MONTOK" -d '{"new_password":"hijacked1"}')" 'Forbidden: instance:manage'
+  "$(curl -s -X POST $B/api/admin/users/$CAROL_ID/password -H "Authorization: Bearer $MONTOK" -d '{"new_password":"hijacked1"}')" '"permission":"instance:manage"'
 assert "…nor write instance branding" \
-  "$(curl -s -X PUT $B/api/branding -H "Authorization: Bearer $MONTOK" -d '{"title":"nope"}')" 'Forbidden: instance:manage'
+  "$(curl -s -X PUT $B/api/branding -H "Authorization: Bearer $MONTOK" -d '{"title":"nope"}')" '"permission":"instance:manage"'
 # NOT /api/orgs: the multi-tenancy flag gate answers 404 before any permission
 # is consulted (#110 r2's load-bearing order), so single-tenant it would pass for
 # the wrong reason.
 assert "…nor tighten the instance session policy" \
-  "$(curl -s -X PUT $B/api/session-policy -H "Authorization: Bearer $MONTOK" -d '{"idle_seconds":60}')" 'Forbidden: instance:manage'
+  "$(curl -s -X PUT $B/api/session-policy -H "Authorization: Bearer $MONTOK" -d '{"idle_seconds":60}')" '"permission":"instance:manage"'
 # the audit EXPORT hands over the log itself, so it is deliberately NOT a read
 # this permission opens — "no tenant names, no document content" was the line
 assert "…and NOT the audit export, which hands over the log" \
-  "$(curl -s "$B/api/admin/audit/export" -H "Authorization: Bearer $MONTOK")" 'Forbidden: instance:manage'
+  "$(curl -s "$B/api/admin/audit/export" -H "Authorization: Bearer $MONTOK")" '"permission":"instance:manage"'
 # the compatibility half: the operator keeps every route they had
 assert "an operator still reads the fleet" "$(curl -s $B/api/admin/workers -H "Authorization: Bearer $OP")" '"executors":'
 assert "…and still exports the audit log"  "$(curl -s "$B/api/admin/audit/export" -H "Authorization: Bearer $OP")" '"action":'
@@ -2039,9 +2049,9 @@ assert "…and it is a never-expiring token"  "$SVC" '"expires_at":null'
 assert "…and it speaks for that account" \
   "$(curl -s $B/api/whoami -H "Authorization: Bearer $SVCTOK")" '"user_id":"'"$BOBID"'"'
 assert "…and its scopes do not widen the account" \
-  "$(curl -s $B/api/admin/status -H "Authorization: Bearer $SVCTOK")" 'Forbidden: instance:read'
+  "$(curl -s $B/api/admin/status -H "Authorization: Bearer $SVCTOK")" '"permission":"instance:read"'
 assert "…and it cannot administer" \
-  "$(curl -s -X POST $B/api/admin/users/$CAROL_ID/password -H "Authorization: Bearer $SVCTOK" -d '{"new_password":"hijacked1"}')" 'Forbidden: instance:manage'
+  "$(curl -s -X POST $B/api/admin/users/$CAROL_ID/password -H "Authorization: Bearer $SVCTOK" -d '{"new_password":"hijacked1"}')" '"permission":"instance:manage"'
 # the audit names the ACCOUNT the token speaks for, not only the operator who acted
 # the export carries `meta` VERBATIM as the string it was stored as, so the quotes
 # inside it are escaped in the JSONL
@@ -2049,7 +2059,7 @@ assert "…and the audit names the account it speaks for" \
   "$(curl -s "$B/api/admin/audit/export" -H "Authorization: Bearer $OP")" 'subject\":\"bob\"'
 # a member cannot mint for anybody, including itself through this route
 assert "a member cannot issue one" \
-  "$(curl -s -X POST $B/api/admin/users/$BOBID/tokens -H "Authorization: Bearer $BOB" -d '{"ttl":"never"}')" 'Forbidden: instance:manage'
+  "$(curl -s -X POST $B/api/admin/users/$BOBID/tokens -H "Authorization: Bearer $BOB" -d '{"ttl":"never"}')" '"permission":"instance:manage"'
 # an operator account is refused: this route is for a service account, and minting an
 # operator token through it would clone operator credentials somewhere the operator
 # list does not show
@@ -2058,7 +2068,7 @@ assert "an operator account is refused" \
   "$(curl -s -X POST $B/api/admin/users/$OP_SELF/tokens -H "Authorization: Bearer $OP" -d '{"ttl":"never"}')" 'not for an operator'
 assert "…and an unknown user is a 404" \
   "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/admin/users/nobody/tokens -H "Authorization: Bearer $OP" -d '{"ttl":"never"}')" '404'
-assert "a plain member reaches none of it" "$(curl -s $B/api/metrics -H "Authorization: Bearer $BOB")" 'Forbidden: instance:read'
+assert "a plain member reaches none of it" "$(curl -s $B/api/metrics -H "Authorization: Bearer $BOB")" '"permission":"instance:read"'
 
 echo "== the external anchor (#66) =="
 # The public key for the fixed seed exported at the top of this file. An auditor
@@ -2156,13 +2166,13 @@ refute "anchor: ...and does not claim the file is empty"     "$AWRONG" "nothing 
 # retention credential can pull a series — which is how one gets retained — while
 # emitting is a write and stays instance:manage.
 assert "anchor: a member cannot read the anchor status" \
-  "$(curl -s "$B/api/admin/anchor" -H "Authorization: Bearer $BOB")" 'Forbidden: instance:read'
+  "$(curl -s "$B/api/admin/anchor" -H "Authorization: Bearer $BOB")" '"permission":"instance:read"'
 assert "anchor: ...nor emit a receipt" \
-  "$(curl -s -X POST "$B/api/admin/anchor/emit" -H "Authorization: Bearer $BOB")" 'Forbidden: instance:manage'
+  "$(curl -s -X POST "$B/api/admin/anchor/emit" -H "Authorization: Bearer $BOB")" '"permission":"instance:manage"'
 assert "anchor: the monitoring token may read receipts" \
   "$(curl -s "$B/api/admin/anchor/receipts" -H "Authorization: Bearer $MONTOK")" '"receipts":'
 assert "anchor: ...and may NOT emit one" \
-  "$(curl -s -X POST "$B/api/admin/anchor/emit" -H "Authorization: Bearer $MONTOK")" 'Forbidden: instance:manage'
+  "$(curl -s -X POST "$B/api/admin/anchor/emit" -H "Authorization: Bearer $MONTOK")" '"permission":"instance:manage"'
 # emitting is audited, and the entry carries the acting operator's team or it
 # would be invisible to everybody (audit-list filters on team_id)
 assert "anchor: the emission is recorded in the trail" \
@@ -2197,7 +2207,7 @@ SVEN_ID=$(printf '%s' "$SI" | grep -oP '"user_id":\s*"\K[^"]+')
 # #118: a member reads their OWN sessions with no permission at all. The team's
 # API tokens stay behind settings:manage, which is a different route.
 assert "a member is refused the team's tokens" \
-  "$(curl -s $B/api/tokens -H "Authorization: Bearer $SVEN")" 'Forbidden: settings:manage'
+  "$(curl -s $B/api/tokens -H "Authorization: Bearer $SVEN")" '"permission":"settings:manage"'
 SESS=$(curl -s $B/api/sessions -H "Authorization: Bearer $SVEN")
 assert "…but reads their own sessions"        "$SESS" '"sessions":['
 assert "…and the one they are holding is marked" "$SESS" '"current":true'
@@ -2526,7 +2536,7 @@ RVERIFY=$(curl -s "$B/api/reviews/verify" -H "Authorization: Bearer $OP")
 assert "the decision chain verifies"       "$RVERIFY" '"ok":true'
 assert "...having actually checked a link" "$RVERIFY" '"checked":1'
 assert "verifying the chain is an auditor's act, not a reviewer's" \
-  "$(curl -s "$B/api/reviews/verify" -H "Authorization: Bearer $BOB")" 'Forbidden: audit:read'
+  "$(curl -s "$B/api/reviews/verify" -H "Authorization: Bearer $BOB")" '"permission":"audit:read"'
 
 assert "the decision is in the audit log" \
   "$(curl -s "$B/api/audit?limit=5" -H "Authorization: Bearer $OP")" 'review.approve'
@@ -2556,7 +2566,7 @@ assert "dana is a member" "$(curl -s $B/api/members -H "Authorization: Bearer $O
 
 assert "a member may not change roles" \
   "$(curl -s -X PATCH $B/api/members/$DANA_ID -H "Authorization: Bearer $DANA" -d '{"role":"admin"}')" \
-  'Forbidden: members:manage'
+  '"permission":"members:manage"'
 assert "an unknown role is refused" \
   "$(curl -s -X PATCH $B/api/members/$DANA_ID -H "Authorization: Bearer $OP" -d '{"role":"wizard"}')" \
   'unknown role'
@@ -2603,7 +2613,7 @@ assert "...and the new password signs in" \
 # the way back in for somebody who cannot sign in at all
 assert "a member may not reset another's password" \
   "$(curl -s -X POST $B/api/admin/users/$EVE_ID/password -H "Authorization: Bearer $BOB" -d '{"new_password":"zzz-999"}')" \
-  'Forbidden: instance:manage'
+  '"permission":"instance:manage"'
 assert "a short reset is refused" \
   "$(curl -s -X POST $B/api/admin/users/$EVE_ID/password -H "Authorization: Bearer $OP" -d '{"new_password":"x"}')" \
   'min 8'
@@ -2659,7 +2669,7 @@ assert "matrix: the read says the instance has a homeserver" "$MXR" '"configured
 assert "matrix: …and publishes the closed event vocabulary to filter on" "$MXR" '"review.decided"'
 refute "matrix: the read never carries the access token" "$MXR" 'syt_sm0ke-t0ken'
 assert "matrix: a member may not decide where this instance sends notifications" \
-  "$(curl -s "$B/api/x/matrix/rooms" -H "Authorization: Bearer $BOB")" 'Forbidden: webhooks:manage'
+  "$(curl -s "$B/api/x/matrix/rooms" -H "Authorization: Bearer $BOB")" '"permission":"webhooks:manage"'
 # An ALIAS can be repointed at another room by whoever controls it, which would
 # silently redirect a team's notifications.
 assert "matrix: an alias is refused, not resolved" \
@@ -2788,7 +2798,7 @@ VH=$(curl -s -X POST $B/api/members -H "Authorization: Bearer $OP" -d '{"usernam
 VERA=$(printf '%s' "$VH" | grep -oP '"token":\s*"\K[^"]+')
 assert "upload: a viewer may not begin one" \
   "$(curl -s -X POST "$B/api/uploads" -H "Authorization: Bearer $VERA" -H 'Content-Type: application/json' \
-      -d '{"key":"voice/no.mp3"}')" 'Forbidden: files:write'
+      -d '{"key":"voice/no.mp3"}')" '"permission":"files:write"'
 assert "upload: and a stranger gets 401" \
   "$(curl -s -X POST "$B/api/uploads" -H 'Content-Type: application/json' -d '{"key":"a"}')" \
   'Authentication required'
@@ -2820,7 +2830,7 @@ assert "help: a missing question is a 400" \
 # first went green for the wrong reason.
 assert "help: a viewer may read the docs and may not spend on them" \
   "$(curl -s -X POST "$B/api/help" -H "Authorization: Bearer $VERA" -H 'Content-Type: application/json' \
-      -d '{"question":"anything"}')" 'Forbidden: chat:use'
+      -d '{"question":"anything"}')" '"permission":"chat:use"'
 assert "help: and a stranger gets 401 before any mention of a permission" \
   "$(curl -s -X POST "$B/api/help" -H 'Content-Type: application/json' -d '{"question":"anything"}')" \
   'Authentication required'
@@ -2966,7 +2976,7 @@ refute "…and gone with the note" "$(curl -s $B/api/note-tags -H "Authorization
 # HELP-7's lesson, which paid for exactly this with chat:use.
 assert "autotag refuses a viewer" \
   "$(curl -s -X POST $B/api/notes/$TAGID/autotag -H "Authorization: Bearer $VERA" -d '{}')" \
-  'Forbidden: notes:write'
+  '"permission":"notes:write"'
 # with no model configured it is a NAMED refusal rather than a silent no-op
 AT=$(curl -s -X POST $B/api/notes/$TAGID/autotag -H "Authorization: Bearer $OP" -d '{}')
 case "$AT" in
@@ -3049,7 +3059,7 @@ assert "format: a plain member may write an org note" "$MEMORG" '"format":"org"'
 # …and a VIEWER still may not write one, for the reason they may not write any
 assert "format: a viewer still cannot" \
   "$(curl -s -X POST $B/api/notes -H "Authorization: Bearer $VERA" \
-      -d '{"title":"nope","format":"org"}')" 'Forbidden: notes:write'
+      -d '{"title":"nope","format":"org"}')" '"permission":"notes:write"'
 
 echo "== what a note links to (#246 slice 2) ====================================="
 # ORG-7 — the edges are extracted on WRITE and resolved on READ, so nothing here
@@ -3270,7 +3280,7 @@ assert "org file: an empty body is a named 400" \
 assert "org file: a viewer cannot import" \
   "$(curl -s -X POST "$B/api/notes/import" -H "Authorization: Bearer $VERA" \
       -H 'Content-Type: text/plain' --data-binary 'x')" \
-  'Forbidden: notes:write'
+  '"permission":"notes:write"'
 # a file with no #+TITLE: imports UNTITLED rather than this inventing one — and
 # the cost is worth stating: a link resolves a TITLE, so it is reachable by id
 assert "org file: no #+TITLE: imports untitled" \
@@ -3650,7 +3660,7 @@ curl -s -o /dev/null -X PUT $B/api/email-transport -H "Authorization: Bearer $OP
 assert "email: a viewer cannot configure the transport" \
   "$(curl -s -X PUT $B/api/email-transport -H "Authorization: Bearer $VERA" \
      -H 'Content-Type: application/json' -d '{"host":"h","port":25,"from_address":"a@b.test"}')" \
-  'Forbidden'
+  '"permission":'
 
 echo "== email: the probe (#85's ping) =="
 # IT ANSWERS 200 EVEN WHEN THE RELAY REFUSED — the test ran, and whether the
@@ -3760,7 +3770,7 @@ refute "email: the message carries no prompt"      "$MONE" 'mail probe'
 assert "email: a team may read ONE of its own deliveries, with the message" \
   "$(curl -s "$B/api/email-deliveries/$MDID" -H "Authorization: Bearer $OP")" '"body":'
 assert "email: …a viewer may not" \
-  "$(curl -s "$B/api/email-deliveries/$MDID" -H "Authorization: Bearer $VERA")" 'Forbidden'
+  "$(curl -s "$B/api/email-deliveries/$MDID" -H "Authorization: Bearer $VERA")" '"permission":'
 assert "email: …and an id that does not exist is a 404, not an empty 200" \
   "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/email-deliveries/no-such-delivery" -H "Authorization: Bearer $OP")" '404'
 # REDELIVERY: the row goes back to pending with its attempts RESET, and the id
@@ -3776,7 +3786,7 @@ assert "email: …and asking twice is a 404, because a pending row is nothing to
 assert "email: a monitoring token reads one of the instance's deliveries" \
   "$(curl -s "$B/api/admin/email-deliveries/$MDID" -H "Authorization: Bearer $MONTOK")" '"recipient"'
 assert "email: …and may not redeliver it" \
-  "$(curl -s -X POST $B/api/admin/email-deliveries/$MDID/redeliver -H "Authorization: Bearer $MONTOK")" 'Forbidden'
+  "$(curl -s -X POST $B/api/admin/email-deliveries/$MDID/redeliver -H "Authorization: Bearer $MONTOK")" '"permission":'
 
 echo "== email: a person's own opt-out =="
 OPTOUT=$(curl -s -X PUT $B/api/email-prefs -H "Authorization: Bearer $OP" \
@@ -3876,11 +3886,11 @@ assert "email: a monitoring token reads the instance's deliveries" \
   "$(curl -s "$B/api/admin/email-deliveries" -H "Authorization: Bearer $MONTOK")" '"deliveries"'
 # …and is capped away from the team plane, and from the write
 assert "email: …and not the team's" \
-  "$(curl -s "$B/api/email-deliveries" -H "Authorization: Bearer $MONTOK")" 'Forbidden'
+  "$(curl -s "$B/api/email-deliveries" -H "Authorization: Bearer $MONTOK")" '"permission":'
 assert "email: …nor the transport's password" \
   "$(curl -s -X PUT $B/api/email-transport -H "Authorization: Bearer $MONTOK" \
      -H 'Content-Type: application/json' -d '{"host":"h","port":25,"from_address":"a@b.test"}')" \
-  'Forbidden'
+  '"permission":'
 
 echo "== email: a team's view and the operator's differ =="
 # The two transactional messages belong to NO team, so a team's listing excludes
@@ -4086,7 +4096,7 @@ echo "== research: the archive (#191 slice 1) =="
 # assertion made against one would pass against a server that checks nothing —
 # HELP-7's lesson, and the third place in this file it applies.
 assert "research: a viewer may not use the archive" \
-  "$(curl -s $B/api/research -H "Authorization: Bearer $VERA")" 'Forbidden: research:use'
+  "$(curl -s $B/api/research -H "Authorization: Bearer $VERA")" '"permission":"research:use"'
 assert "research: …and a stranger gets 401" \
   "$(curl -s $B/api/research)" 'Authentication required'
 assert "research: a member sees an empty archive" \
@@ -4160,7 +4170,7 @@ RSE=$(curl -s $B/api/research/$RSID/entities -H "Authorization: Bearer $OP")
 assert "research: a bookmark with no archived page says so" "$RSE" '"reason":"not-archived"'
 assert "research: …with an empty entity list beside it" "$RSE" '"entities":[]'
 assert "research: a viewer may not ask what a page said either" \
-  "$(curl -s $B/api/research/$RSID/entities -H "Authorization: Bearer $VERA")" 'Forbidden: research:use'
+  "$(curl -s $B/api/research/$RSID/entities -H "Authorization: Bearer $VERA")" '"permission":"research:use"'
 assert "research: another team's bookmark is a 404 here too" \
   "$(curl -s $B/api/research/00000000-0000-0000-0000-000000000000/entities -H "Authorization: Bearer $OP")" \
   'no such bookmark'
@@ -4192,9 +4202,9 @@ assert "refetch: a member may read the setting" \
   "$(curl -s $B/api/research/refetch -H "Authorization: Bearer $CAROL")" '"enabled":false'
 assert "refetch: …and may not turn it on" \
   "$(curl -s -X PUT $B/api/research/refetch -H "Authorization: Bearer $CAROL" -H 'Content-Type: application/json' \
-       -d '{"every_seconds":86400}')" 'Forbidden: jobs:schedule'
+       -d '{"every_seconds":86400}')" '"permission":"jobs:schedule"'
 assert "refetch: a viewer may not read it" \
-  "$(curl -s $B/api/research/refetch -H "Authorization: Bearer $VERA")" 'Forbidden: research:use'
+  "$(curl -s $B/api/research/refetch -H "Authorization: Bearer $VERA")" '"permission":"research:use"'
 assert "refetch: an interval under an hour is refused by name" \
   "$(curl -s -X PUT $B/api/research/refetch -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' \
        -d '{"every_seconds":600}')" 'at least 3600'
@@ -4312,7 +4322,7 @@ assert "cited: a URL in another spelling still names the bookmark" \
 assert "cited: the bookmark list carries the count the caller may see" \
   "$(curl -s $B/api/research -H "Authorization: Bearer $CAROL")" '"cited_by":1'
 assert "cited: the bookmark route still needs research:use" \
-  "$(curl -s $B/api/research/$BKMID/notes -H "Authorization: Bearer $VERA")" 'Forbidden: research:use'
+  "$(curl -s $B/api/research/$BKMID/notes -H "Authorization: Bearer $VERA")" '"permission":"research:use"'
 assert "cited: an unknown document is 404" \
   "$(curl -s -o /dev/null -w '%{http_code}' $B/api/repo-obj/nope/notes -H "Authorization: Bearer $OP")" '404'
 
@@ -4433,7 +4443,7 @@ assert "trjob: text is required" \
 # checks nothing — HELP-7's lesson, and this is its sixth place.
 assert "trjob: a viewer may not spend the team's model budget" \
   "$(curl -s -X POST "$B/api/translate/job" -H "Authorization: Bearer $VERA" \
-      -H 'Content-Type: application/json' -d '{"text":"hi","target_lang":"ja"}')" 'Forbidden: chat:use'
+      -H 'Content-Type: application/json' -d '{"text":"hi","target_lang":"ja"}')" '"permission":"chat:use"'
 assert "trjob: and a stranger gets 401" \
   "$(curl -s -X POST "$B/api/translate/job" -H 'Content-Type: application/json' \
       -d '{"text":"hi","target_lang":"ja"}')" 'Authentication required'

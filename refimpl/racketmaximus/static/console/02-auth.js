@@ -28,6 +28,7 @@ function authView(){
     <div class="langtog" style="margin:10px 0 18px">${langBtns()}</div>
     <div class="card">
       <h2>${t('signin')}</h2>
+      ${S.authNote ? `<p class="muted">${esc(tRaw(S.authNote))}</p>` : ''}
       <label>${t('user')}</label><input id="lu" autofocus>
       <label>${t('pass')}</label><input id="lp" type="password">
       <label>${t('code')}</label><input id="lc">

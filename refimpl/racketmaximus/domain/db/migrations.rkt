@@ -2831,6 +2831,39 @@
     (lambda (conn)
       (exec* conn "ALTER TABLE notes ADD COLUMN is_template INTEGER NOT NULL DEFAULT 0"))))
 
+;; 0084, because main took 0083 for the anchor receipt's post-quantum signature while this
+;; branch was open. The number is the only thing that changed: a migration that has not run
+;; on an instance yet is not part of its history, so renumbering it is free.
+;;
+;; The bundle ticket (#43) was a `make-hash` in the server process, and that is wrong in two ways
+;; that only show up on a real deployment. A ticket minted by one replica was unknown to the
+;; replica that served the next request, so a load-balanced instance answered 401 on a ticket it
+;; had just issued — the one failure the ticket exists to prevent. And the hash was swept only
+;; when another ticket was minted, so an instance that stopped minting kept every ticket it had
+;; ever issued until the process restarted.
+;;
+;; A row is the natural home: the platform already has a connection on the request path, and two
+;; replicas agree by construction. `expires_epoch` is BIGINT and not a TEXT timestamp because the
+;; sweep compares it in SQL and `CURRENT_TIMESTAMP`'s format differs by dialect — the trap
+;; migrations 0038 through 0041, 0046 and 0048 each name.
+;;
+;; `token` is the PRIMARY KEY, so a collision is a refused insert rather than a silently replaced
+;; ticket. `plugin` is a COLUMN rather than something the caller compares afterwards: a ticket is
+;; scoped to one plugin's bundle, and a check the caller has to remember is one it can forget.
+(define m-0084-bundle-tickets
+  (migration "0084-bundle-tickets"
+    (lambda (conn)
+      (exec* conn (string-append
+                   "CREATE TABLE bundle_tickets ("
+                   "  token TEXT PRIMARY KEY,"
+                   "  plugin TEXT NOT NULL,"
+                   "  user_id TEXT NOT NULL,"
+                   "  team_id TEXT NOT NULL,"
+                   "  created_epoch BIGINT NOT NULL,"
+                   "  expires_epoch BIGINT NOT NULL)"))
+      ;; the sweep's own query: every row past its expiry, across every plugin
+      (exec* conn "CREATE INDEX IF NOT EXISTS idx_bundle_tickets_expiry ON bundle_tickets (expires_epoch)"))))
+
 ;; 0083 — anchor receipts carry a second, post-quantum signature (ANCHOR-11).
 ;; Both columns are NULL on every existing receipt and on every receipt an
 ;; instance with no TMACH_ANCHOR_PQ_KEY emits, so the upgrade changes nothing.
@@ -2855,4 +2888,4 @@
                              m-0074-note-links m-0075-job-progress m-0076-plugin-seals
                              m-0077-email-contacts m-0078-email-external
                              m-0079-inbound-mailbox m-0080-dkim m-0081-inbound-messages
-                             m-0082-note-template m-0083-anchor-pq))
+                             m-0082-note-template m-0083-anchor-pq m-0084-bundle-tickets))

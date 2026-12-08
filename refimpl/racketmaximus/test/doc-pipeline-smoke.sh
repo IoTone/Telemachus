@@ -192,7 +192,7 @@ for id in $FID $FORMID $JAID; do
   OBJ=$(G "/api/repo-obj/$id")
   assert "private like the source ($id)" "$OBJ" '"visibility":"private"'
   assert "bob's inherited grant reads it" "$(curl -s "$B/api/repo-obj/$id" -H "Authorization: Bearer $BOB")" '"key":"inbox/'
-  assert "carol has no grant" "$(curl -s "$B/api/repo-obj/$id" -H "Authorization: Bearer $CAROL")" 'Forbidden: files:read'
+  assert "carol has no grant" "$(curl -s "$B/api/repo-obj/$id" -H "Authorization: Bearer $CAROL")" '"permission":"files:read"'
 done
 DER=$(G "/api/repo-obj/$JAID/derivations")
 assert "provenance names the run"  "$DER" "\"run_id\":\"$RID\""
@@ -958,9 +958,9 @@ assert "…and the refusal says so"             "$RUNJSON" 'does not list that l
 # instance's own backends, and what a team member needs from it is in the refusal.
 HMEM=$(P /api/members '{"username":"hmem","password":"pw-pw-pw1","role":"member"}' | jq_ 'd["token"]')
 assert "a member cannot read the policy" \
-  "$(curl -s $B/api/executor-policy -H "Authorization: Bearer $HMEM")" 'Forbidden: instance:manage'
+  "$(curl -s $B/api/executor-policy -H "Authorization: Bearer $HMEM")" '"permission":"instance:manage"'
 assert "a member cannot write one" \
-  "$(curl -s -X PUT $B/api/executor-policy -H "Authorization: Bearer $HMEM" -d "$HPOL")" 'Forbidden: instance:manage'
+  "$(curl -s -X PUT $B/api/executor-policy -H "Authorization: Bearer $HMEM" -d "$HPOL")" '"permission":"instance:manage"'
 
 # RED-34 AND THE WAY THIS BLOCK FOUND IT. `PUT {"labels":{}}` above is still a
 # CONFIGURED policy, so it refuses every label it does not mention — and leaving
@@ -1532,7 +1532,7 @@ TRG=$(P /api/doc-triggers "{\"workflow_slug\":\"process-upload\",\"match_prefix\
 TID=$(printf '%s' "$TRG" | jq_ 'd["id"]')
 assert "trigger created"  "$TRG" '"match_prefix":"inbox/auto/"'
 assert "trigger listed with the team budget" "$(G /api/doc-triggers)" '"budget":{'
-assert "a member cannot create one" "$(curl -s -X POST $B/api/doc-triggers -H "Authorization: Bearer $BOB" -d '{"workflow_slug":"process-upload"}')" 'Forbidden: workflows:write'
+assert "a member cannot create one" "$(curl -s -X POST $B/api/doc-triggers -H "Authorization: Bearer $BOB" -d '{"workflow_slug":"process-upload"}')" '"permission":"workflows:write"'
 # bob uploads: the run is bob's
 printf 'INVOICE\nAcme Corp\nWidgets 1000\nShipping 250.50\nTotal 1250.50\n' > "$TMACH_DATA_DIR/auto.txt"
 AUTO=$(curl -s -X PUT "$B/api/repo/inbox/auto/scan-001.txt" -H "Authorization: Bearer $BOB" -H 'Content-Type: text/plain' --data-binary @"$TMACH_DATA_DIR/auto.txt")

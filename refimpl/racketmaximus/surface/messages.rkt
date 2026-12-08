@@ -14,8 +14,11 @@
          msg-beta-field-required msg-beta-field-digits
          msg-beta-field-short msg-beta-field-long)
 
-(define (msg-forbidden perm)
-  (t "authz.forbidden" #:default "Forbidden: {perm}" #:args (hasheq 'perm perm)))
+;; A person reads this, so it says what happened and what to do about it, and it names
+;; no permission: `settings:manage` is an identifier for the code and the log, not a thing
+;; to say to somebody. The permission travels as its own field on the 403 body.
+(define (msg-forbidden)
+  (t "authz.forbidden" #:default "You cannot do this. Ask a team administrator."))
 
 (define (msg-bootstrap-done user team)
   (t "authz.bootstrap_done"

@@ -43,7 +43,7 @@
          create-user! create-team! add-member!
          create-org! team-org user-org set-user-org-role!
          seed-builtin-roles! bootstrap!
-         user-permissions
+         user-permissions principal-permissions
          can? require-perm
          ;; the visibility vocabulary, and its one refusal — the writers and the
          ;; reachability rule above read the same set
@@ -57,6 +57,8 @@
          login-delay-for login-lock-after
          ;; issue #38: callers name the kind of credential they are minting
          (all-from-out "session-policy.rkt")
+         ;; why a bearer did not resolve, so a 401 can say which it was
+         current-auth-failure
          hash-token legacy-hash-token token-pepper-is-default?
          grant! revoke!
          audit! audit-list
@@ -553,6 +555,34 @@
      (define rid (query-maybe-value conn "SELECT id FROM roles WHERE key = ? AND team_id IS NULL" rk))
      (if rid (query-list conn "SELECT permission FROM role_permissions WHERE role_id = ?" rid) '())]))
 
+;; THE PERMISSIONS A PRINCIPAL EFFECTIVELY HOLDS, as a list, for a surface that has to decide what
+;; to SHOW. `can?` stays the authority: this enumerates the GRANTS, and two of the things `can?`
+;; admits are not grants at all — a resource owner and a per-resource share — so a caller must
+;; never read an absence here as a refusal.
+;;
+;; What it must not do is UNDER-report, and it did, twice. The org role was left out, so an
+;; org_owner was shown their team role alone and every company-plane control looked unavailable to
+;; the one role that runs the company. And token scopes were ignored, so a token issued with
+;; `files:read` was shown everything its issuer could do — a screen offering work the token will be
+;; refused, which is the failure `canPerm`'s own comment says it exists to avoid.
+;;
+;; The scope cap is `can?`'s rule asked the other way round: there, a REQUIRED permission must be
+;; covered by some scope; here, a HELD permission is kept only when some scope covers it. One
+;; predicate, so the two cannot disagree about what a scope means.
+(define (principal-permissions conn p)
+  (cond
+    [(principal-is-operator p) '("*:*")]
+    [else
+     (define granted (remove-duplicates
+                      (append (user-permissions conn (principal-user-id p) (principal-team-id p))
+                              (user-org-permissions conn p))))
+     (define scopes (principal-token-scopes p))
+     (cond
+       [(not scopes) granted]
+       [else (for/list ([g (in-list granted)]
+                        #:when (for/or ([s (in-list scopes)]) (perm-matches? s g)))
+               g)])]))
+
 ;; The org this check happens in: the resource's team's org, else the principal's
 ;; acting team's org, else their home org.
 ;; does the principal's ORG role (not its team role) cover this permission?
@@ -1020,16 +1050,26 @@
   (query-exec conn "DELETE FROM login_throttle WHERE username = ?" username))
 
 ;; bearer token -> principal (capped by scopes), or #f if unknown/inactive.
+;; WHY A BEARER DID NOT RESOLVE. `resolve-token` answers #f for five different
+;; things — no such token, a token that does not match, a revoked one, an expired one,
+;; and a session past its idle or absolute clock — and every one of them became the same
+;; bare 401. A client could not tell "sign in" from "your session ended", so it guessed,
+;; and the guess was shown to a person. This is a parameter rather than a second return
+;; value because `resolve-token` is called by tests and plugins that want the principal
+;; and nothing else; a parameter is invisible to them.
+(define current-auth-failure (make-parameter #f))
+
 (define (resolve-token conn bearer)
   (define row (token-row conn bearer))
+  (current-auth-failure #f)
   (cond
-    [(not row) #f]
+    [(not row) (current-auth-failure 'no_session) #f]
     ;; the database matched by equality; recheck in constant time so nothing in
     ;; THIS process compares a secret byte by byte with an early exit
-    [(not (constant-time=? (vector-ref row 5) (hash-token bearer))) #f]
-    [(not (equal? (vector-ref row 3) "active")) #f]
+    [(not (constant-time=? (vector-ref row 5) (hash-token bearer))) (current-auth-failure 'bad_token) #f]
+    [(not (equal? (vector-ref row 3) "active")) (current-auth-failure 'revoked) #f]
     ;; issue #13: enforced here, at the one place a bearer becomes a principal
-    [(token-expired? (vector-ref row 4)) #f]
+    [(token-expired? (vector-ref row 4)) (current-auth-failure 'expired) #f]
     [else
      (define user-id (vector-ref row 0))
      (define team-id (vector-ref row 1))
@@ -1055,6 +1095,7 @@
         (query-exec conn "UPDATE api_tokens SET status = ? WHERE token_hash = ?"
                     (if (eq? reason 'idle) "expired-idle" "expired-absolute")
                     (vector-ref row 5))
+        (current-auth-failure 'expired)
         #f]
        [else
         (query-exec conn

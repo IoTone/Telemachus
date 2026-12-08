@@ -127,7 +127,9 @@
 (define (sse-error-event e rid)
   (cond
     [(exn:fail:forbidden? e)
-     (values (hasheq 'error (msg-forbidden (exn:fail:forbidden-permission e))) #f)]
+     ;; The same shape as the HTTP refusal: a sentence for the person, the permission
+     ;; as its own field for the code.
+     (values (hasheq 'error (msg-forbidden) 'permission (exn:fail:forbidden-permission e)) #f)]
     [(exn:fail:user? e) (values (hasheq 'error (exn-message e)) #f)]
     ;; the model server's failure, named — see `named-fault-status`
     [(named-fault-status e) (values (hasheq 'error (exn-message e)) #f)]

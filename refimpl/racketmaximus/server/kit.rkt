@@ -20,10 +20,14 @@
 ;; so requiring this module costs nothing until a query runs.
 
 (provide client-ip-of (all-defined-out)
+         ;; imported and re-exported, because main.rkt reaches every handler's helpers through
+         ;; this module and the ticket's lifetime is part of the answer it gives
+         BUNDLE-TICKET-SECONDS
          ;; re-exported so every handler keeps reaching them through kit
          (all-from-out "errors.rkt"))
 
 (require racket/string
+         racket/hash
          racket/file
          racket/system
          racket/port
@@ -45,9 +49,17 @@
          "../domain/features/features.rkt"
          "../domain/audit/reads.rkt"                      ; the read context a request carries (#84)
          "../domain/agent/plugins.rkt"                    ; plugin-dir — where a plugin's pages live
-         (only-in "../domain/db/id.rkt" new-id random-token)
+         ;; `random-token` was here for the ticket, which mints its own now — an import with no
+         ;; consumer is a thing the next reader has to assume is load-bearing (#110 r4)
+         (only-in "../domain/db/id.rkt" new-id)
          "errors.rkt"
          "body.rkt"
+         ;; #43's ticket store, in its own module so a unit test can drive it without the pool
+         (only-in "bundle-tickets.rkt" BUNDLE-TICKET-SECONDS)
+         (rename-in "bundle-tickets.rkt"
+                    [bundle-ticket-mint! ticket-mint!]
+                    [bundle-ticket-valid? ticket-valid?]
+                    [bundle-ticket-sweep! ticket-sweep!])
          "../surface/messages.rkt")
 
 ;; ---- HTTP methods -----------------------------------------------------------
@@ -211,6 +223,9 @@
                  #:loopback? (loopback-trust-on? (tmach-env "LOOPBACK_TRUST"))))
 
 (define (current-principal req)
+  ;; Reset per request: a parameter is per thread and a pooled thread serves many
+  ;; requests, so a stale reason would be reported for a request that never had a bearer.
+  (current-auth-failure #f)
   (define auth (req-header req #"authorization"))
   (cond
     [(and auth (string-prefix? auth "Bearer ")) (resolve-token db-conn (substring auth 7))]
@@ -220,19 +235,29 @@
      (define team (req-header req #"x-telemachus-team"))
      (and u team (principal-for db-conn u team))]))
 
-(define (perms-of p)
-  (if (principal-is-operator p) '("*:*")
-      (user-permissions db-conn (principal-user-id p) (principal-team-id p))))
+;; The rule lives in authz.rkt beside `can?`, because it is the same rule asked the other way
+;; round: the team role UNION the org role, capped by the token's scopes. Spelling it here left
+;; the org role out and ignored scopes, so an org owner was shown their team role alone and a
+;; scoped token was shown everything its issuer could do.
+(define (perms-of p) (principal-permissions db-conn p))
 
 ;; ---- responses --------------------------------------------------------------
 (define (err msg code) (json-response (hasheq 'error msg) #:code code))
+
+;; The same refusal with the facts a client can act on beside the sentence: a 403 names
+;; the permission it wanted, a 401 names why the bearer did not resolve. The sentence is
+;; for the person and never carries an identifier; these fields are for the code.
+(define (err* msg code fields)
+  (json-response (hash-union (hasheq 'error msg) fields) #:code code))
 
 ;; #123's error rule, the request id and `req-header` live in server/errors.rkt
 ;; — a module with NO DATABASE in it, so a unit test can require them. Putting
 ;; them here was wrong for a reason worth keeping: requiring THIS module
 ;; instantiates the pool, and CI's SQLite leg sets DATABASE_URL to the empty
 ;; string, so the test failed there and nowhere else.
-(define (unauthorized) (err (msg-unauthorized) 401))
+(define (unauthorized)
+  (define why (current-auth-failure))
+  (err* (msg-unauthorized) 401 (if why (hasheq 'code (symbol->string why)) (hasheq))))
 
 ;; CORS for the public beta API: a Tier-C template renders in a SANDBOXED, opaque-
 ;; origin iframe, so its fetches to these already-public endpoints are cross-origin.
@@ -370,21 +395,12 @@
 ;; at sign-in: nothing ambient rides on the JSON API, so the API keeps its
 ;; no-cookie, no-CSRF-surface property; this one is HttpOnly, SameSite=Strict and
 ;; reaches exactly one plugin's static files.
-(define BUNDLE-TICKET-SECONDS (* 30 60))
-(define bundle-tickets (make-hash))          ; token -> (list plugin user team expiry)
-(define (bundle-ticket-sweep!)
-  (define now (current-seconds))
-  (for ([(k v) (in-hash (hash-copy bundle-tickets))])
-    (when (< (list-ref v 3) now) (hash-remove! bundle-tickets k))))
-(define (bundle-ticket-mint! plugin p)
-  (bundle-ticket-sweep!)
-  (define t (random-token 24))
-  (hash-set! bundle-tickets t (list plugin (principal-user-id p) (principal-team-id p)
-                                    (+ (current-seconds) BUNDLE-TICKET-SECONDS)))
-  t)
-(define (bundle-ticket-valid? t plugin)
-  (define v (and (string? t) (hash-ref bundle-tickets t #f)))
-  (and v (equal? (car v) plugin) (>= (list-ref v 3) (current-seconds)) v))
+;; THE STORE IS A TABLE NOW (migration 0084), and these three are the pool's connection handed to
+;; it. A `make-hash` here meant a second replica refused a ticket the first had just minted, and
+;; that the store was swept only when another ticket was minted — see server/bundle-tickets.rkt.
+(define (bundle-ticket-mint! plugin p) (ticket-mint! db-conn plugin p))
+(define (bundle-ticket-valid? t plugin) (ticket-valid? db-conn t plugin))
+(define (bundle-ticket-sweep!) (ticket-sweep! db-conn))
 ;; the cookie the first bundle response sets, so sub-resources carry it
 (define (bundle-cookie-of req)
   (define h (req-header req #"cookie"))

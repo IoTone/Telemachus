@@ -659,7 +659,8 @@
                  [current-request-id rid])
     (with-security-headers
      (with-handlers ([exn:fail:forbidden?
-                      (lambda (e) (err (msg-forbidden (exn:fail:forbidden-permission e)) 403))]
+                      (lambda (e) (err* (msg-forbidden) 403
+                                        (hasheq 'permission (exn:fail:forbidden-permission e))))]
                      ;; a refused workflow spec is the caller's mistake — and the
                      ;; detail is the whole point of rejecting rather than ignoring
                      [exn:fail:spec? (lambda (e) (err (exn-message e) 400))]
@@ -932,6 +933,13 @@
   ;; else's server.
   (define last-inbound-poll (box 0))
   (define INBOUND-POLL-EVERY 120)
+  ;; The bundle-ticket sweep (#43) is the TENTH thing on this seam, and it is here because the
+  ;; store used to be swept only when another ticket was minted: an instance that stopped minting
+  ;; kept every ticket it had ever issued. A minute is far finer than the thirty-minute lifetime,
+  ;; so the table holds at most the tickets minted in the last half hour plus a minute's worth,
+  ;; and the query is one indexed delete that usually finds nothing.
+  (define last-ticket-sweep (box 0))
+  (define TICKET-SWEEP-EVERY 60)
   ;; The anchor receipt (#66) is the EIGHTH thing on this seam, and the longest
   ;; interval of the lot. It is OFF unless `TELEMACHUS_ANCHOR_KEY` is configured
   ;; (ANCHOR-7): a real default would start emitting a receipt series on every
@@ -1043,6 +1051,13 @@
          (when (or (> (hash-ref r 'bounces) 0) (> (hash-ref r 'replies) 0))
            (printf "inbound: ~a bounce(s), ~a reply(ies)\n"
                    (hash-ref r 'bounces) (hash-ref r 'replies)))))
+     (when (> (- (current-seconds) (unbox last-ticket-sweep)) TICKET-SWEEP-EVERY)
+       (set-box! last-ticket-sweep (current-seconds))
+       ;; its own handler, like every other sweep here: a table that will not answer must not
+       ;; take the lease reaper down with it
+       (with-handlers ([exn:fail? (lambda (e)
+                                    (eprintf "bundle ticket sweep: ~a\n" (exn-message e)))])
+         (bundle-ticket-sweep!)))
      (when (> (- (current-seconds) (unbox last-audit-seal)) AUDIT-SEAL-EVERY)
        (set-box! last-audit-seal (current-seconds))
        ;; its own handler too, for the reason the other two have one

@@ -30,6 +30,7 @@
          racket/list
          racket/path
          racket/runtime-path
+         racket/set
          racket/string
          "../domain/agent/plugins.rkt"
          "../surface/csp.rkt")
@@ -166,9 +167,27 @@
 (define (page-markup html)
   (regexp-replace* #px"<!--[\\s\\S]*?-->" html ""))
 
+;; THE SCRIPT TYPES A BROWSER EXECUTES. Everything else is a DATA BLOCK, and `script-src`
+;; never sees one: HTML's "prepare the script element" returns with a null type before it
+;; reaches the Content-Security-Policy step, so a data block needs no `src`, no nonce and no
+;; hash, and a `src` on one is invalid markup rather than a fix. Four pages carry their corpus
+;; as `<script type="application/json">`, and the first version of this gate demanded a `src`
+;; on those too, which is a false positive that would have pushed somebody to break them.
+(define JS-TYPES
+  (set "" "text/javascript" "application/javascript" "text/ecmascript"
+       "application/ecmascript" "module"))
+
+(define (executable-script? tag)
+  (define m (regexp-match #px"\\btype\\s*=\\s*\"([^\"]*)\"" tag))
+  (cond
+    [(not m) #t]
+    [else (set-member? JS-TYPES
+                       (string-downcase
+                        (string-trim (car (string-split (cadr m) ";")))))]))
+
 (define (page-scripts markup)
-  ;; every `<script …>` open tag, as its attribute text
-  (regexp-match* #px"<script\\b[^>]*>" markup))
+  ;; every `<script …>` open tag the browser would RUN, as its attribute text
+  (filter executable-script? (regexp-match* #px"<script\\b[^>]*>" markup)))
 
 (test-case "no shipped bundle page carries an inline script or an inline handler"
   (define pages
@@ -176,27 +195,78 @@
                (append (html-pages (build-path plugins-dir d "bundle"))
                        (html-pages (build-path plugins-dir d "landing"))))))
   (check-true (>= (length pages) 4) "the four pages this policy was migrated for")
+  ;; EVERY offender, not the first. `check-true` raises, so a check inside a `for` ends the
+  ;; test-case at the first failure: the first version of this gate reported one inline script
+  ;; per run and would have needed one fix-and-rerun cycle per page. Collecting first and
+  ;; asserting once means a run names every page that still has to change.
+  (define inline-scripts '())
+  (define inline-handlers '())
   (for ([p (in-list pages)])
     (define markup (page-markup (file->string p)))
     (define where (path->string p))
-    ;; `.html` pages are the ones the bundle routes serve; a `<script>` with no
+    ;; `.html` pages are the ones the bundle routes serve; an executable `<script>` with no
     ;; `src` is exactly what `script-src 'self'` refuses
-    (for ([tag (in-list (page-scripts markup))])
-      (check-true (regexp-match? #px"\\bsrc=" tag)
-                  (format "~a: <script> needs a src under the strict policy: ~a" where tag)))
+    (for ([tag (in-list (page-scripts markup))] #:unless (regexp-match? #px"\\bsrc=" tag))
+      (set! inline-scripts (cons (format "~a: ~a" where tag) inline-scripts)))
     ;; an `on*=` attribute is the other thing the policy refuses (and could not
     ;; authorize even with a nonce). `\son` needs the whitespace, so `content=`
     ;; inside a <meta> is not a false positive.
-    (define evt (regexp-match #px"\\son[a-z]+\\s*=\\s*[\"']" markup))
-    (check-false evt (format "~a: inline event handler ~a" where (and evt (car evt))))
+    (for ([m (in-list (regexp-match* #px"\\son[a-z]+\\s*=\\s*[\"']" markup))])
+      (set! inline-handlers (cons (format "~a: ~a" where m) inline-handlers))))
+  (check-equal? (reverse inline-scripts) '()
+                "an inline script is refused by script-src 'self'; move it to a file")
+  (check-equal? (reverse inline-handlers) '()
+                "an inline handler is refused by script-src 'self' and no nonce can authorise it")
+  (for ([p (in-list pages)])
+    (define markup (page-markup (file->string p)))
+    (define where (path->string p))
     ;; every same-bundle `src` names a file that is really there — a migration
     ;; that points at a script nobody wrote is a page that does not work either
     (for ([m (in-list (regexp-match* #px"<script\\b[^>]*\\bsrc=\"([^\"]+)\"" markup #:match-select cadr))])
+      ;; THE CACHE TOKEN IS NOT PART OF THE NAME. These pages carry `?v=12` on their assets,
+      ;; and the first version of this check looked for a file literally called
+      ;; `jml-tool-context.js?v=12`, which never exists. It went unnoticed because the inline
+      ;; -script check above aborted the test-case first; fixing that exposed this one.
+      (define bare (car (string-split m "?")))
       (cond
-        [(string-prefix? m "/")
-         ;; an absolute path is served by a core route, not the bundle
-         (check-equal? m "/beta-sdk.js" (format "~a: the only absolute script is the SDK" where))
+        ;; TWO absolute routes, not one. `/beta-sdk.js` is the core SDK, and
+        ;; `/beta/bundle/<plugin>/…` is a plugin's own PUBLIC landing bundle: a landing page is
+        ;; served by the public bundle route, so its entry script is absolute by design. The
+        ;; first version of this check allowed only the SDK and failed the plugin's landing
+        ;; page for doing the one thing that page is for.
+        ;;
+        ;; The route maps to `plugins/<plugin>/landing/`, NOT `bundle/` (server/kit.rkt:347),
+        ;; which is why the file is looked for there. Getting that wrong is how the second
+        ;; version of this fix reported `entry.js` missing on a page that ships it.
+        [(equal? bare "/beta-sdk.js")
          (check-true (file-exists? (build-path static-dir "beta-sdk.js")))]
+        [(regexp-match #px"^/beta/bundle/([^/]+)/(.+)$" bare)
+         => (lambda (m)
+              (define f (build-path plugins-dir (cadr m) "landing" (caddr m)))
+              (check-true (file-exists? f) (format "~a: script ~a is missing" where bare)))]
+        [(string-prefix? bare "/")
+         (check-true #f (format "~a: absolute script ~a is not a route this policy knows" where bare))]
         [else
-         (define f (build-path (path-only p) (string-replace m "./" "")))
+         (define f (build-path (path-only p) (string-replace bare "./" "")))
          (check-true (file-exists? f) (format "~a: script ~a is missing" where m))]))))
+
+;; The gate above can only fail on a page that has the fault, so its own two rules are pinned
+;; here. Both were wrong in the first version and neither would have been noticed: the data
+;; block rule because no page had been fixed yet, and the cache-token rule because the inline
+;; -script check aborted the test-case before it ran.
+(test-case "the gate knows a data block from a script, and a cache token from a filename"
+  ;; a data block is not a script: `script-src` never sees it, so it needs no `src`
+  (check-false (executable-script? "<script type=\"application/json\">"))
+  (check-false (executable-script? "<script id=\"corpus\" type=\"application/json\">"))
+  (check-false (executable-script? "<script type=\"text/template\">"))
+  ;; …and everything a browser runs is a script, however it is spelled
+  (check-true (executable-script? "<script>"))
+  (check-true (executable-script? "<script id=\"app\">"))
+  (check-true (executable-script? "<script type=\"text/javascript\">"))
+  (check-true (executable-script? "<script type=\"application/javascript\">"))
+  (check-true (executable-script? "<script type=\"module\">"))
+  ;; a MIME parameter does not make a JavaScript type into something else
+  (check-true (executable-script? "<script type=\"text/javascript; charset=utf-8\">"))
+  ;; the cache token is not part of the name the file is looked up by
+  (check-equal? (car (string-split "jml-tool-context.js?v=12" "?")) "jml-tool-context.js")
+  (check-equal? (car (string-split "entry.js" "?")) "entry.js"))

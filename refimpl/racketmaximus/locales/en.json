@@ -2500,8 +2500,8 @@
       "hash": "c8d1650c41717eab582e6d326f7036c1060d88b5"
     },
     "authz.forbidden": {
-      "text": "Forbidden: {perm}",
-      "hash": "55300596a09f48634bde05b8d4d93ff0dcbf9b1b"
+      "text": "You cannot do this. Ask a team administrator.",
+      "hash": "ff6f7384e11183df0d1515679cffb8627d9ee29e"
     },
     "doc.tool.research_list_stale": {
       "text": "List bookmarked URLs whose archived page is still behind: the text has not been extracted for search yet, or it has and no facts have been taken out of it for the knowledge graph. Returns repository object ids — the archived pages, not the bookmark rows — capped at a batch; run the workflow again to continue. A page that was read and had no text in it is NOT listed, because it would otherwise be offered for ever.",
@@ -5350,6 +5350,14 @@
     "doc.route.get.api.research.id.notes": {
       "text": "The notes that cite this bookmark with a `[[bookmark:…]]` link, by its id or by any URL with the same canonical form. Only notes the caller may read are listed, and nothing counts the others.",
       "hash": "822f3c0fe419804ad017bbd261e87ed0bfd7b731"
+    },
+    "ui.signedout": {
+      "text": "Signed out.",
+      "hash": "05d2a79ce815ba0e927d27776b9519e80db8c35d"
+    },
+    "ui.sessionended": {
+      "text": "Your session ended. Sign in again.",
+      "hash": "cc87705116d50df899d6c8cbaf86acf78f8a703e"
     }
   }
 }

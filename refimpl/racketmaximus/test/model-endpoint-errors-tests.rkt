@@ -16,7 +16,7 @@
 ;; and becoming a contract violation, i.e. a 500 again — lived in the transport
 ;; and no composer test could have seen it.
 ;;
-;; Ports 8971 and 8972, grepped for first.   raco test test/model-endpoint-errors-tests.rkt
+;; Ports are taken from the kernel, not fixed.   raco test test/model-endpoint-errors-tests.rkt
 
 (require rackunit
          racket/tcp
@@ -127,6 +127,23 @@
 
 ;; ---- 5. real sockets, through `model-exchange` ----------------------------------
 ;; One connection, one canned answer, then close.
+;; A PORT THIS TEST NEEDS IS NOT A PORT THIS TEST OWNS. The two below were fixed numbers, grepped
+;; free when they were written, and a second project running on the same machine takes them: found
+;; 2026-12-07 with the ops-hero dev stack holding 8971 and 8972, which turned "nothing listening" into
+;; a 404 from somebody else's server and failed a test about this platform's error handling. A free
+;; port is asked for instead, and the one that is found is used.
+(define (free-port)
+  ;; A candidate that binds is a port nothing else holds. `(tcp-listen 0 ...)` would be the obvious
+  ;; way to ask, but `tcp-addresses` on a listener reports the address it was given rather than the
+  ;; one the kernel chose, so the number comes back as 0.
+  (let loop ([tries 50])
+    (define candidate (+ 20000 (random 20000)))
+    (with-handlers ([exn:fail?
+                     (lambda (e)
+                       (if (> tries 1) (loop (sub1 tries)) (raise e)))])
+      (tcp-close (tcp-listen candidate 4 #t "127.0.0.1"))
+      candidate)))
+
 (define (serve-once! port status content-type body)
   (define l (tcp-listen port 4 #t "127.0.0.1"))
   (define t
@@ -158,15 +175,16 @@
                     (model-exchange (list (hasheq 'role "user" 'content "hi")) #:who 'run-chat))))))))
 
 (test-case "a plain-text 405 is named, and is no longer a contract violation"
-  (define stop! (serve-once! 8971 405 "text/plain" "405 method not allowed"))
-  (define e (dynamic-wind void (lambda () (exchange-against 8971)) stop!))
+  (define port (free-port))
+  (define stop! (serve-once! port 405 "text/plain" "405 method not allowed"))
+  (define e (dynamic-wind void (lambda () (exchange-against port)) stop!))
   (check-true (exn:fail:misconfigured? e)
               (format "expected the named refusal, got: ~a" (and e (exn-message e))))
   (check-true (string-contains? (exn-message e) "405 method not allowed")))
 
 (test-case "nothing listening is the server's failure, with no status"
-  ;; 8972 is grepped free and nothing listens on it here
-  (define e (exchange-against 8972))
+  ;; a port that was free a moment ago and that nothing is listening on
+  (define e (exchange-against (free-port)))
   (check-true (exn:fail:upstream? e) (format "got: ~a" (and e (exn-message e))))
   (check-false (exn:fail:upstream-status e))
   (check-true (string-contains? (exn-message e) "Check TMACH_MODEL_URL"))
