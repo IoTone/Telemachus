@@ -29,6 +29,8 @@
 #   STAGE_BIND          TMach's listen address (default 127.0.0.1). 0.0.0.0 lets
 #                       a device on the LAN reach it, over plain HTTP: the
 #                       token crosses the network in the clear.
+#   STAGE_WHISPER_GPU   auto | off — on Linux, give whisper.cpp the NVIDIA driver
+#                       through Vulkan (default auto; see prepare_gpu below)
 #   STAGE_SPEECH_VOICE  the Kokoro voice TMach speaks with (default af_heart;
 #                       jf_alpha for Japanese). Kokoro answers at 24 kHz.
 #
@@ -93,8 +95,11 @@ launch() {  # name cmd... ; runs inside a nix shell
 engines_inside() {
   cd "$ROOT"
   local want=" $1 "
+  local gpuenv=()
+  [ -f "$STAGE/gpu/nvidia_icd.json" ] &&
+    gpuenv=(LD_LIBRARY_PATH="$STAGE/gpu" VK_ICD_FILENAMES="$STAGE/gpu/nvidia_icd.json")
   case $want in *" wcpp "*)
-    launch wcpp whisper-server -m "$WCPP_MODEL" --host 127.0.0.1 --port "$P_WCPP" \
+    launch wcpp env ${gpuenv[@]+"${gpuenv[@]}"} whisper-server -m "$WCPP_MODEL" --host 127.0.0.1 --port "$P_WCPP" \
       --inference-path /v1/audio/transcriptions -l auto --convert ;; esac
   case $want in *" piper "*)
     launch piper env PIPER_VOICES="$VOICE/piper" PIPER_PORT="$P_PIPER" \
@@ -134,7 +139,57 @@ precheck() {
     || die "Piper voices missing from $VOICE/piper — see 'Piper' in docs/ops/voice-engines.md"
   [ "$RECOGNISER" = mlx ] && ! apple_silicon && die "STAGE_RECOGNISER=mlx needs Apple Silicon"
   case $RECOGNISER in mlx|whispercpp) ;; *) die "STAGE_RECOGNISER must be mlx or whispercpp" ;; esac
+  if [ "$(uname -s)" = Linux ] && ! command -v ldd >/dev/null; then
+    die "ldd is needed to find the GPU driver's libraries"
+  fi
   # Kokoro and MLX fetch their models into $VOICE/hf on first start; that needs the network once.
+}
+
+# whisper.cpp on Linux is the Vulkan build. On NixOS the loader finds the driver
+# through /run/opengl-driver. Elsewhere (Ubuntu, say) Nix's Vulkan loader cannot
+# see the distribution's NVIDIA driver, and putting the distribution's library
+# directory on LD_LIBRARY_PATH would load its older glibc into a Nix process and
+# break it. So: a directory holding the NVIDIA driver's own libraries and their
+# non-libc dependencies, and an ICD manifest naming the driver's EGL entry point.
+# The GLX entry point, which the distribution's manifest names, loads and then
+# refuses to create an instance (measured on red5buntu, driver 595, no display).
+# Only whisper-server is given this environment.
+prepare_gpu() {
+  local d="${STAGE:?}/gpu" icd="" f egl n p
+  case $d in */gpu) [ -L "$d" ] || rm -rf "$d" ;; esac
+  [ "$(uname -s)" = Linux ] || return 0
+  [ "${STAGE_WHISPER_GPU:-auto}" = off ] && { log "  whisper.cpp: GPU off (STAGE_WHISPER_GPU=off)"; return 0; }
+  [ -d /run/opengl-driver ] && return 0
+  for f in /etc/vulkan/icd.d/nvidia_icd.json /usr/share/vulkan/icd.d/nvidia_icd.json; do
+    [ -f "$f" ] && { icd=$f; break; }
+  done
+  egl=$( (command -v ldconfig >/dev/null && ldconfig -p || /sbin/ldconfig -p) 2>/dev/null |
+    awk '/libEGL_nvidia\.so\.0 / && /x86-64|AArch64/ {print $NF; exit}')
+  if [ -z "$icd" ] || [ -z "$egl" ]; then
+    log "  whisper.cpp: no NVIDIA Vulkan driver found; it will transcribe on the CPU"
+    return 0
+  fi
+  mkdir -p "$d"
+  ln -s "$egl" "$d/"
+  for p in "$(dirname "$egl")"/libnvidia-*.so.*; do [ -e "$p" ] && ln -sf "$p" "$d/"; done
+  ldd "$egl" | awk '/=> \// {print $1, $3}' | while read -r n p; do
+    case $n in
+      libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*|libstdc++*|libgcc_s*) ;;
+      *) [ -e "$d/$n" ] || ln -s "$p" "$d/$n" ;;
+    esac
+  done
+  sed "s#\"library_path\": *\"[^\"]*\"#\"library_path\": \"$d/libEGL_nvidia.so.0\"#" "$icd" >"$d/nvidia_icd.json"
+}
+
+# What whisper.cpp itself said it is running on, read from its log.
+wcpp_device() {
+  local line
+  line=$(grep -oE 'found GPU device [0-9]+: [^ ]+|no GPU found' "$STAGE/wcpp.log" 2>/dev/null | head -1)
+  case $line in
+    "found GPU device"*) echo "GPU (${line##*: })" ;;
+    "no GPU found") echo "CPU" ;;
+    *) echo "unknown" ;;
+  esac
 }
 
 WANT=""
@@ -242,10 +297,16 @@ cmd_start() {
   log "engines:"
   to_start $SERVICES
   if [ -n "$WANT" ]; then
+    case $WANT in *" wcpp"*) prepare_gpu ;; esac
     (cd "$ROOT" && STAGE_INNER=1 nix develop .#voice --command bash "$SELF" _engines "$WANT") >"$STAGE/nix-voice.log" 2>&1 \
       || die "the voice shell failed — see $STAGE/nix-voice.log"
   fi
   for s in $SERVICES; do IFS=: read -r name port mark <<<"$s"; wait_healthy "$name" "$port" 300; done
+  log "  whisper.cpp is running on: $(wcpp_device)"
+  if [ -d "$STAGE/gpu" ] && [ "$(wcpp_device)" = CPU ]; then
+    log "  note: an NVIDIA driver was found but whisper.cpp fell back to the CPU (about ten times"
+    log "        slower); see $STAGE/wcpp.log, or set STAGE_WHISPER_GPU=off to stop trying"
+  fi
   log "TMach:"
   to_start "$APP"
   if [ -n "$WANT" ]; then
@@ -289,6 +350,7 @@ cmd_status() {
     IFS=: read -r name port mark <<<"$s"
     if p=$(pid_of "$name" "$mark"); then
       if healthy "$port"; then echo "$name :$port pid $p healthy"; else echo "$name :$port pid $p NOT answering"; fi
+      [ "$name" = wcpp ] && echo "  whisper.cpp device: $(wcpp_device)"
     else
       echo "$name :$port not running"
     fi
