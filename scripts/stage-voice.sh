@@ -256,7 +256,7 @@ bootstrap() {
 # to read a 1,930-token prompt) against 0.6 s. Each step here is best-effort: a
 # failure is a note, never a reason to stop a stage that is otherwise up.
 warm_engines() {
-  local turl wav ollama warmed=""
+  local turl wav ollama tags m warmed=""
   if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
   else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
   # half a second of silence, 16 kHz mono 16-bit, written byte for byte
@@ -273,7 +273,16 @@ warm_engines() {
   else log "  note: Kokoro did not answer a warm-up request"; fi
   # Loading the chat model is ollama's native API; another server is left alone.
   ollama="${MODEL_URL%/v1/*}"
-  if curl -s -o /dev/null -f -m 3 "$ollama/api/tags"; then
+  if tags=$(curl -s -f -m 3 "$ollama/api/tags"); then
+    # A model ollama does not have fails later and vaguely (a turn's error, or /ask
+    # finding nothing), so name it here. qwen2.5:7b-instruct, the default, is not
+    # on every box; red5buntu has qwen2.5:7b.
+    for m in "$MODEL" $([ "${EMBED_URL%/v1/*}" = "$ollama" ] && echo "$EMBED_MODEL"); do
+      case $tags in
+        *"\"name\":\"$m\""*|*"\"name\":\"$m:latest\""*) ;;
+        *) log "  note: ollama has no model called $m — ollama pull $m, or set STAGE_MODEL / STAGE_EMBED_MODEL" ;;
+      esac
+    done
     if curl -s -o /dev/null -f -m 180 -H 'Content-Type: application/json' \
          -d "{\"model\":\"$MODEL\",\"keep_alive\":\"5m\"}" "$ollama/api/generate"; then
       warmed="$warmed model"
@@ -284,6 +293,11 @@ warm_engines() {
     if [ "$(uname -s)" = Darwin ] && [ -z "$(launchctl getenv OLLAMA_KEEP_ALIVE 2>/dev/null)" ]; then
       log "  note: ollama unloads $MODEL after 5 idle minutes, and the next turn then takes ~2 s longer."
       log "        To keep it loaded: launchctl setenv OLLAMA_KEEP_ALIVE 2h, then quit and reopen Ollama."
+    elif [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null &&
+         systemctl show ollama -p LoadState 2>/dev/null | grep -q '=loaded' &&
+         ! systemctl show ollama -p Environment 2>/dev/null | grep -q OLLAMA_KEEP_ALIVE; then
+      log "  note: ollama unloads $MODEL after 5 idle minutes, and the next turn then takes longer."
+      log "        To keep it loaded: sudo systemctl edit ollama, add Environment=OLLAMA_KEEP_ALIVE=2h, restart it."
     fi
   fi
   [ -n "$warmed" ] && log "  warmed: ${warmed# }"
