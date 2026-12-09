@@ -6398,6 +6398,25 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/x/diana/ask": {
+      "post": {
+        "description": "話した、または入力した質問に、チームの文書の一つのコーパス（キーの接頭辞）から答える。出典を示し、答えを音声でも返す。",
+        "operationId": "post.api.x.diana.ask",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/diana/gemini/generate": {
       "post": {
         "description": "Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。",
@@ -7031,6 +7050,117 @@
         "x-tmach-permission": "webhooks:manage",
         "x-tmach-permission-checked": "role",
         "x-tmach-plugin": "matrix"
+      }
+    },
+    "/api/x/public-diana/ask": {
+      "post": {
+        "description": "公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text | audio, messages?}。アドレスごと・コーパスごとに回数を制限する。",
+        "operationId": "post.api.x.public-diana.ask",
+        "security": [],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "public",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/c/{slug}": {
+      "get": {
+        "description": "公開: 公開中のコーパスのタイトル。公開されたことがない、一時停止中、公開者が退出した、のいずれでも同じ拒否を返す。",
+        "operationId": "get.api.x.public-diana.c.slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "public",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/corpora": {
+      "get": {
+        "description": "チームが公開しているコーパスの一覧。それぞれが参照する文書の数と、除外される非公開文書の数を含む。",
+        "operationId": "get.api.x.public-diana.corpora",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/corpora/{slug}": {
+      "delete": {
+        "description": "コーパスの公開を取り消す。公開ページはただちに応答しなくなる。",
+        "operationId": "delete.api.x.public-diana.corpora.slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
+      },
+      "put": {
+        "description": "チームの文書の一つのコーパス（キーの接頭辞）を Diana の公開音声ページに公開する: {prefix, title?, active?}。質問は公開者として実行され、非公開の文書は引用せず、チームの予算を消費する。",
+        "operationId": "put.api.x.public-diana.corpora.slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
       }
     },
     "/api/x/{plugin}/bundle-ticket": {

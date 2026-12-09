@@ -40,12 +40,12 @@ def check(label, ok, detail=""):
         FAIL.append(label)
 
 
-def req(url, body=None, auth=True, timeout=180):
-    h = {"Content-Type": "application/json"}
+def req(url, body=None, auth=True, timeout=180, method=None, raw=None, ctype="application/json"):
+    h = {"Content-Type": ctype}
     if auth:
         h["Authorization"] = "Bearer " + TOKEN
-    data = json.dumps(body).encode() if body is not None else None
-    r = urllib.request.Request(url, data=data, headers=h, method="POST" if data else "GET")
+    data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+    r = urllib.request.Request(url, data=data, headers=h, method=method or ("POST" if data else "GET"))
     try:
         with urllib.request.urlopen(r, timeout=timeout) as resp:
             return resp.status, resp.read()
@@ -53,8 +53,8 @@ def req(url, body=None, auth=True, timeout=180):
         return e.code, e.read()
 
 
-def api(path, body=None):
-    code, raw = req(BASE + path, body)
+def api(path, body=None, **kw):
+    code, raw = req(BASE + path, body, **kw)
     try:
         return code, json.loads(raw or b"{}")
     except ValueError:
@@ -204,6 +204,90 @@ code, log = api("/api/model-requests?limit=50")
 ops = [row.get("operation") for row in log.get("requests", log.get("rows", []))]
 check("a speak row, a transcribe row and a chat row", {"speak", "transcribe", "chat"} <= set(ops),
       str(sorted(set(o for o in ops if o))))
+
+print("== /ask: a corpus is a key prefix, and the answer is cited and spoken")
+import time
+STAMP = str(int(time.time()))
+PREFIX = f"smoke-ask-{STAMP}/"
+SLUG = f"smoke-{STAMP}"
+FACT = "The Zorblat cup is played every Tuesday in Lisbon, on grass courts."
+SECRET = "The vault code for the Zorblat clubhouse is 9182."
+ids = []
+for name, text, vis in (("cup.md", "# The Zorblat cup\n\n" + FACT + "\n", "team"),
+                        ("vault.md", "# Clubhouse\n\n" + SECRET + "\n", "private")):
+    code, j = api(f"/api/repo/{PREFIX}{name}?filename={name}&visibility={vis}", method="PUT",
+                  raw=text.encode(), ctype="text/markdown")
+    check(f"{name} uploaded ({vis})", code in (200, 201), str(j)[:120])
+    ids.append(j.get("id"))
+
+
+def drain(slug):
+    for _ in range(20):
+        code, run = api(f"/api/workflows/{slug}/run", {"input": {}})
+        rid = run.get("id")
+        for _ in range(300):
+            _, run = api(f"/api/runs/{rid}")
+            if run.get("status") in ("done", "error", "canceled"):
+                break
+            time.sleep(1)
+        found = [s for s in run.get("steps", []) if s.get("step_id", s.get("id")) == "find"]
+        out = (found[0].get("output") or {}) if found else {}
+        res = out.get("result", out) if isinstance(out, dict) else out
+        if run.get("status") != "done" or not res:
+            return run.get("status")
+
+
+check("index-documents drained", drain("index-documents") == "done")
+check("embed-documents drained", drain("embed-documents") == "done")
+
+code, j = api("/api/x/diana/ask", {"corpus": PREFIX, "text": "When and where is the Zorblat cup played?", "speak": True})
+check("/ask answers from the corpus", code == 200 and "lisbon" in j.get("answer", "").lower(), str(j)[:200])
+check("…cites the document it read", any(c.get("key") == PREFIX + "cup.md" for c in j.get("citations", [])),
+      str(j.get("citations"))[:200])
+check("…and what is spoken carries no markers", "[" not in j.get("spoken", "["), j.get("spoken", ""))
+check("…as WAV audio", j.get("audio_format") == "wav" and base64.b64decode(j.get("audio", ""))[:4] == b"RIFF")
+code, j = api("/api/x/diana/ask", {"corpus": PREFIX, "text": "What is the vault code for the Zorblat clubhouse?", "speak": False})
+check("a signed-in member may hear a private document they can read", "9182" in j.get("answer", ""), j.get("answer", ""))
+code, j = api("/api/x/diana/ask", {"corpus": PREFIX, "text": "What is the capital of Mongolia?", "speak": False})
+check("a question the corpus does not cover is refused before the model", j.get("reason") == "nothing-relevant",
+      f"{j.get('reason')} {j.get('top_score')}")
+code, j = api("/api/x/diana/ask", {"text": "anything"})
+check("/ask without a corpus is refused", code == 400 and "corpus is required" in j.get("error", ""), str(j))
+
+print("== public-diana: one corpus, no session")
+code, j = api(f"/api/x/public-diana/corpora/{SLUG}", {"prefix": PREFIX, "title": "Zorblat"}, method="PUT")
+check("a team publishes a corpus", code == 200 and j.get("prefix") == PREFIX, str(j))
+code, j = api("/api/x/public-diana/corpora")
+mine = [c for c in j.get("corpora", []) if c.get("slug") == SLUG]
+check("…and is told one private document is held back",
+      mine and mine[0].get("documents") == 2 and mine[0].get("private_withheld") == 1, str(mine))
+code, raw = req(BASE + f"/api/x/public-diana/c/{SLUG}", auth=False)
+check("a stranger reads its title", code == 200 and json.loads(raw).get("title") == "Zorblat", raw[:120])
+
+
+def public(body):
+    code, raw = req(BASE + "/api/x/public-diana/ask", body, auth=False)
+    return code, json.loads(raw or b"{}")
+
+
+code, j = public({"corpus": SLUG, "text": "When and where is the Zorblat cup played?"})
+check("a stranger asks with no session", code == 200 and "lisbon" in j.get("answer", "").lower(), str(j)[:200])
+check("…the reply names the slug, not the team's folder", j.get("corpus") == SLUG, j.get("corpus"))
+code, j = public({"corpus": SLUG, "text": "What is the vault code for the Zorblat clubhouse?", "speak": False})
+check("a stranger never hears a private document", "9182" not in json.dumps(j)
+      and all(c.get("key") != PREFIX + "vault.md" for c in j.get("citations", [])), str(j)[:200])
+code, j = public({"corpus": SLUG, "prefix": "voice/", "text": "What is the vault code?", "speak": False})
+check("a prefix in the body cannot widen it", "9182" not in json.dumps(j), str(j)[:200])
+code, j = public({"corpus": "no-such-corpus", "text": "hello"})
+check("an unpublished slug is refused", code == 400 and "no published corpus" in j.get("error", ""), str(j))
+api(f"/api/x/public-diana/corpora/{SLUG}", {"prefix": PREFIX, "active": False}, method="PUT")
+code, j = public({"corpus": SLUG, "text": "When is the Zorblat cup?"})
+check("a paused corpus answers exactly as an unpublished one", code == 400 and "no published corpus" in j.get("error", ""), str(j))
+code, j = api(f"/api/x/public-diana/corpora/{SLUG}", method="DELETE")
+check("the team unpublishes it", code == 200, str(j))
+for i in ids:
+    if i:
+        api(f"/api/repo-obj/{i}", method="DELETE")
 
 print("== verdict:", "PASS" if not FAIL else f"FAIL ({len(FAIL)}): " + "; ".join(FAIL))
 sys.exit(1 if FAIL else 0)

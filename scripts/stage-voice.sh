@@ -22,6 +22,10 @@
 #                       (default mlx on Apple Silicon, whispercpp elsewhere)
 #   STAGE_MODEL_URL     chat model endpoint (default ollama on 127.0.0.1:11434)
 #   STAGE_MODEL         chat model name (default qwen2.5:7b-instruct)
+#   STAGE_EMBED_URL     embedding endpoint, for Diana's /ask and search by meaning
+#                       (default ollama's /v1/embeddings on 127.0.0.1:11434)
+#   STAGE_EMBED_MODEL   embedding model (default bge-m3; `ollama pull bge-m3` once).
+#                       Changing it later means re-embedding every document.
 #   STAGE_BIND          TMach's listen address (default 127.0.0.1). 0.0.0.0 lets
 #                       a device on the LAN reach it, over plain HTTP: the
 #                       token crosses the network in the clear.
@@ -41,6 +45,8 @@ BASE=${STAGE_ENGINE_BASE:-8961}
 P_WCPP=$BASE; P_PIPER=$((BASE + 1)); P_KOKORO=$((BASE + 2)); P_MLX=$((BASE + 3))
 MODEL_URL=${STAGE_MODEL_URL:-http://127.0.0.1:11434/v1/chat/completions}
 MODEL=${STAGE_MODEL:-qwen2.5:7b-instruct}
+EMBED_URL=${STAGE_EMBED_URL:-http://127.0.0.1:11434/v1/embeddings}
+EMBED_MODEL=${STAGE_EMBED_MODEL:-bge-m3}
 BIND=${STAGE_BIND:-127.0.0.1}
 WCPP_MODEL="$VOICE/models/ggml-large-v3-turbo.bin"
 USERNAME=stage-admin
@@ -113,6 +119,7 @@ app_inside() {
   launch tmach env PORT="$APP_PORT" TMACH_BIND="$BIND" TMACH_HOME=login \
     TMACH_DATA_DIR="$STAGE/data" DATABASE_URL="sqlite:///$STAGE/data/telemachus.db" \
     TMACH_MODEL_URL="$MODEL_URL" TMACH_MODEL="$MODEL" \
+    TMACH_EMBED_URL="$EMBED_URL" TMACH_EMBED_MODEL="$EMBED_MODEL" \
     TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL=whisper-large-v3-turbo \
     TMACH_SPEECH_URL="http://127.0.0.1:$P_KOKORO/v1/audio/speech" TMACH_SPEECH_MODEL=kokoro \
     TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-af_heart}" \

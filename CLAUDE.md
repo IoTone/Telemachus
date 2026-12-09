@@ -4122,6 +4122,48 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # every rou
   help. Which model answers Diana is open (VAG‑25): 7b is fast and often answers
   in the wrong language; 14b is right in English and about 1 s slower.
 
+## Asking Diana about a corpus, signed in or in public (VAG‑26…30)
+
+`POST /api/x/diana/ask` answers a spoken or typed question from one corpus of
+the team's documents, and `plugins/public-diana` publishes one corpus to
+strangers. Pages: `/api/x/diana/bundle/` (opened from the console) and
+`/beta/bundle/public-diana/?c=<slug>`. Decisions VAG‑26…30.
+
+```sh
+python3 -I scripts/load-corpus.py --token-file ~/tmach-stage/token \
+  --dir refimpl/racketmaximus/examples/corpora/pickleball --prefix pickleball/ --raise-budget
+raco test test/chunksearch-tests.rkt test/diana-plugin-tests.rkt test/public-diana-tests.rkt
+python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and the public door
+```
+
+- **A corpus is a key prefix, and the scope is the caller's.** `passages-for`
+  and `chunks-nearest` take `#:prefix`, applied in SQL through PATH‑9's one
+  escaping rule; `can?` per document is unchanged. Needs `TMACH_EMBED_URL`
+  (the stage defaults to bge-m3 on ollama).
+- **The public door runs as the publisher**, with the row's prefix, never a
+  private document, and only while the publisher is an active member. One
+  refusal for unpublished, paused and publisher-gone. Questions spend the
+  publishing team's budgets, behind per-address and per-corpus throttles.
+- **A plugin handler gets `client_ip`** (`client-ip-of`). Do not read
+  `X-Forwarded-For` in a plugin: it is whatever the caller wrote.
+- **A plugin id may not be a prefix of another's**: `diana-public` was refused
+  at load because `x_diana_` would cover its tables. Hence `public-diana`.
+- **The page's script is shared**: `plugins/diana/landing/voice.js` and
+  `voice.css`, loaded by both pages, because the public page cannot read the
+  authenticated bundle. It sends a 16 kHz WAV it builds from raw samples.
+- **Whisper answers silence with "Thank you."**, which would then be asked of
+  the corpus. The page does not send a recording whose loudest 100 ms is below
+  speech level.
+- **Chromium's `--use-file-for-fake-audio-capture` delivered silence here**
+  (headless and headed, 22 and 48 kHz); the built-in tone worked. A browser
+  check replaces `getUserMedia` with a stream playing the WAV instead
+  (`page.addInitScript`), which exercises the page's own capture code.
+- **`label { display: flex }` beats the `hidden` attribute**; the stylesheet
+  carries `[hidden] { display: none !important; }`.
+- **Answer quality is the model** (VAG‑30): qwen2.5:14b misread "touching the
+  line" until the document said it outright, and it cites a passage while
+  declining. Write corpus documents with the rule stated, not implied.
+
 ## An embedding wire, a label store, a meter (EMB‑1…11, issue #163)
 
 Built 28 Oct 2026 — #87 requirement 2c, split out because this build had no

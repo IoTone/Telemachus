@@ -1,0 +1,34 @@
+/* plugins/diana/landing/voice.css — shared by the signed-in and public pages. */
+:root { --bg:#0f1115; --panel:#181b22; --ink:#e8eaf0; --muted:#9aa3b2; --accent:#6aa9ff; --bad:#ff7a7a; --q:#232836; }
+@media (prefers-color-scheme: light) {
+  :root { --bg:#f6f7f9; --panel:#ffffff; --ink:#1b1f27; --muted:#5d6675; --accent:#2266cc; --bad:#b3261e; --q:#e9edf5; }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 16px; min-height: 100svh;
+  display: flex; flex-direction: column; gap: 12px; }
+header h1 { margin: 0; font-size: 1.3rem; }
+header p { margin: 2px 0 0; color: var(--muted); font-size: .9rem; }
+label { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: .9rem; }
+input { flex: 1; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid #3a4150;
+  border-radius: 10px; padding: 10px 12px; min-width: 0; }
+#log { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+.q { align-self: flex-end; background: var(--q); padding: 8px 12px; border-radius: 14px 14px 4px 14px; max-width: 85%; }
+.a { background: var(--panel); padding: 10px 12px; border-radius: 14px 14px 14px 4px; max-width: 92%; }
+.a p { margin: 0 0 6px; }
+.note { color: var(--muted); font-size: .85rem; }
+.cite { font-size: .85rem; color: var(--muted); margin-top: 4px; }
+.cite summary { cursor: pointer; color: var(--accent); }
+#status { min-height: 1.4em; color: var(--muted); font-size: .85rem; }
+#status.bad { color: var(--bad); }
+#talk { font: inherit; font-size: 1.1rem; font-weight: 600; width: 100%; padding: 18px; border: 0;
+  border-radius: 16px; background: var(--accent); color: #fff; touch-action: manipulation; }
+#talk.live { background: var(--bad); animation: pulse 1.2s ease-in-out infinite; }
+#talk:disabled { opacity: .55; }
+@keyframes pulse { 50% { opacity: .7; } }
+@media (prefers-reduced-motion: reduce) { #talk.live { animation: none; } }
+form { display: flex; gap: 8px; }
+form button { font: inherit; border: 1px solid #3a4150; background: var(--panel); color: var(--ink);
+  border-radius: 10px; padding: 10px 14px; }

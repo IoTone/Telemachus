@@ -16,6 +16,13 @@
 ;;   POST /api/x/diana/speak        text -> PCM, base64
 ;;   POST /api/x/diana/transcribe   a recording -> text, with no model call
 ;;   POST /api/x/diana/warm         load the model and have it read the device's prompt
+;;   POST /api/x/diana/ask          a spoken or typed question, answered from ONE corpus
+;;                                  of the team's documents (a key prefix), cited and spoken
+;;
+;; `ask` is the other direction from `turn`: the platform runs the conversation,
+;; and the knowledge is the caller's own documents. Its page is `bundle/`, opened
+;; from the console like any plugin page; `ask-corpus` is exported for the
+;; public-diana plugin, which publishes one corpus without a session.
 ;;
 ;; Audio travels as base64 inside JSON, both ways. The device already streams
 ;; base64 to and from its hosted model this way without holding it in memory, and
@@ -38,11 +45,16 @@
          (only-in "../../domain/repo/voice-tools.rkt"
                   transcribe-object! meter-transcribe! meter-speak!)
          (only-in "../../domain/orgs/orgs.rkt" tenant-quota-check tenant-quota-record!)
-         (only-in "../../domain/tools/faults.rkt" exn:fail:misconfigured?))
+         (only-in "../../domain/tools/faults.rkt" exn:fail:misconfigured?)
+         (only-in "../../domain/repo/passages.rkt" passages-for)
+         (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?))
 
 (provide routes
+         ;; for the public-diana plugin, which answers the same question without a session
+         ask-corpus corpus-prefix
          ;; exported for the test: the pure halves
-         pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words)
+         pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words
+         compose-ask spoken-text ASK-SCORE-FLOOR)
 
 ;; ---- audio ---------------------------------------------------------------------
 
@@ -482,6 +494,162 @@
           (list (hasheq 'content (hasheq 'role "model" 'parts (list (hasheq 'text plain)))
                         'finishReason "STOP"))))
 
+;; ---- ask: a corpus, answered aloud ----------------------------------------------
+;;
+;; A CORPUS IS A KEY PREFIX (PATH-1), so "Diana knows about pickleball" is a
+;; folder of the team's documents and nothing new in the schema. The scope is the
+;; caller's: `passages-for` scans the caller's team and asks `can?` per document,
+;; so membership decides what she can quote, exactly as it decides what search
+;; shows. The prefix only narrows that further; it never widens it.
+;;
+;; THE RULES ARE HELP'S (HELP-15/16/22, one home in citations.rkt): a score floor
+;; before the model is asked, every citation resolved against what was offered,
+;; and an answer that cites everything it was shown has cited nothing. What
+;; differs is the reader: a person LISTENING, so the answer is short and the
+;; markers are taken out of what is spoken and kept for the page.
+
+;; PROVISIONAL, as HELP-SCORE-FLOOR is: it answers "is anything in this corpus
+;; near the question at all", not "is this the right passage", and it depends on
+;; the embedding model. Measured on bge-m3 against the pickleball corpus; see
+;; VAG-26.
+(define ASK-SCORE-FLOOR 0.35)
+(define ASK-PASSAGES 5)
+(define ASK-HISTORY 6)
+
+(define ASK-SYSTEM
+  (string-join
+   (list
+    "You are Diana, a friendly voice assistant. You answer questions using ONLY the numbered passages given to you."
+    ""
+    "Rules:"
+    "- Answer from the passages. Do not use anything you know from elsewhere."
+    "- Your answer will be spoken aloud: one to three short sentences, plain words,"
+    "  no lists, no markdown, no headings, no emoji."
+    "- After each sentence, cite the passage it came from by its number in square brackets, like [2]."
+    "- If the passages do not answer the question, say plainly that your documents do not cover it,"
+    "  and cite nothing. Do not guess."
+    "- Answer in the same language as the question.")
+   "\n"))
+
+;; "pickleball", "/pickleball", "pickleball/" all name one corpus: "pickleball/".
+;; The trailing slash is what stops `pickle` from also meaning `pickleball/`.
+;; Refused when empty — the whole team is not a corpus — or when it could not be
+;; a key prefix at all.
+(define (corpus-prefix v)
+  (define s (and (string? v) (string-trim (string-trim v) "/" #:right? #f)))
+  (unless (and s (> (string-length s) 0))
+    (raise-user-error 'diana "corpus is required: the key prefix of the documents to answer from, like pickleball/"))
+  (define c (if (regexp-match? #rx"/$" s) s (string-append s "/")))
+  (unless (and (<= (string-length c) 200)
+               (not (regexp-match? #px"(^|/)\\.\\.(/|$)" c))
+               (for/and ([ch (in-string c)]) (and (char>=? ch #\space) (not (char=? ch #\\)))))
+    (raise-user-error 'diana "corpus is not a key prefix: ~a" (substring c 0 (min 60 (string-length c)))))
+  c)
+
+;; The user message: the question and the numbered passages, each with its key.
+(define (compose-ask question passages)
+  (string-join
+   (append (list (format "Question: ~a" question) "" "Passages:")
+           (for/list ([x (in-list passages)] [i (in-naturals 1)])
+             (format "~a. [~a]\n~a" i (hash-ref x 'key) (string-trim (hash-ref x 'text)))))
+   "\n"))
+
+;; What is spoken: the answer without its citation markers, which a listener
+;; cannot use and a speech model would read out as "bracket two".
+(define (spoken-text text)
+  (string-trim (regexp-replace* #px"[ \t]+([.,;:!?])"
+                                (regexp-replace* #px"[ \t]*\\[[^\\]\\[]*\\]" text "")
+                                "\\1")))
+
+;; The history a page sends back: role and content only, the last few turns, so a
+;; follow-up ("and in doubles?") reads as one. Nothing else in a message is passed
+;; to the model, so a page cannot smuggle a system prompt in through it.
+(define (ask-history b)
+  (define v (hash-ref b 'messages '()))
+  (define ok
+    (for/list ([m (in-list (if (list? v) v '()))]
+               #:when (and (hash? m) (member (hash-ref m 'role #f) '("user" "assistant"))
+                           (string? (hash-ref m 'content #f))))
+      (hasheq 'role (hash-ref m 'role) 'content (hash-ref m 'content))))
+  (if (> (length ok) ASK-HISTORY) (list-tail ok (- (length ok) ASK-HISTORY)) ok))
+
+(define (ms-since t0) (inexact->exact (round (- (current-inexact-milliseconds) t0))))
+
+;; ONE answer for both doors. `p` is the caller on the signed-in route and the
+;; publisher on the public one; `admit-object?` is the public door's extra rule
+;; (only documents that are not private) and lets everything through here.
+;; Audio is never kept for an `ask`: a question to a corpus is not a voice note.
+(define (ask-corpus conn p b #:prefix prefix #:admit-object? [admit? (lambda (_) #t)])
+  (define t0 (current-inexact-milliseconds))
+  (define-values (heard _o) (transcript-of conn p (hash-set b 'keep_audio #f)))
+  (define t-heard (ms-since t0))
+  (define question (string-trim (or heard (str b 'text) "")))
+  (define history (ask-history b))
+  (define base (append (hasheq-maybe 'transcript heard) (list (cons 'corpus prefix))))
+  (cond
+    [(string=? question "")
+     (if heard
+         (alist->hasheq (append base (list (cons 'answer "") (cons 'heard_nothing #t))))
+         (raise-user-error 'diana "send audio or text"))]
+    [else
+     ;; retrieval reads the previous question as well, so a follow-up that names
+     ;; nothing ("and in doubles?") still finds the passages it is about
+     (define prev (for/last ([m (in-list history)] #:when (equal? (hash-ref m 'role) "user"))
+                    (hash-ref m 'content)))
+     (define t1 (current-inexact-milliseconds))
+     (define rep (as-refusal (lambda ()
+                               (passages-for conn p (if prev (string-append prev "\n" question) question)
+                                             #:limit ASK-PASSAGES #:prefix prefix))))
+     (define ps (filter (lambda (x) (admit? (hash-ref x 'object_id))) (hash-ref rep 'passages)))
+     (define top (and (pair? ps) (hash-ref (car ps) 'score)))
+     (define t-found (ms-since t1))
+     (define t2 (current-inexact-milliseconds))
+     (define-values (text reason citations tokens mdl)
+       (cond
+         [(not (floor-admits? top ASK-SCORE-FLOOR))
+          (values "I don't have anything about that in my documents." "nothing-relevant" '() 0 'null)]
+         [else
+          (define wire (append (list (hasheq 'role "system" 'content ASK-SYSTEM))
+                               history
+                               (list (hasheq 'role "user" 'content (compose-ask question ps)))))
+          (define-values (t _calls tok m) (answer! conn p wire (quote ()) 0 #:max-tokens 300))
+          (define offered (for/list ([x (in-list ps)]) (hash-ref x 'key)))
+          (define verdict (verify-citations t offered))
+          (define kept (hash-ref verdict 'kept))
+          (values t (hash-ref verdict 'reason) 
+                  (for/list ([k (in-list kept)])
+                    (define x (for/first ([x (in-list ps)] #:when (equal? (hash-ref x 'key) k)) x))
+                    (hasheq 'key k 'object_id (hash-ref x 'object_id)
+                            'score (hash-ref x 'score)
+                            'excerpt (let ([s (string-trim (hash-ref x 'text))])
+                                       (if (> (string-length s) 240) (string-append (substring s 0 240) "…") s))))
+                  tok (if (string? m) m 'null))]))
+     (define t-answered (ms-since t2))
+     (define spoken (spoken-text text))
+     (define t3 (current-inexact-milliseconds))
+     (define audio
+       (and (flag b 'speak #t) (> (string-length spoken) 0)
+            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p spoken (str b 'voice))))])
+              (b64 (pcm->wav pcm rate)))))
+     (alist->hasheq
+      (append base
+              (list (cons 'question question)
+                    (cons 'answer text)
+                    (cons 'spoken spoken)
+                    (cons 'citations citations)
+                    (cons 'reason (or reason 'null))
+                    (cons 'top_score (or top 'null))
+                    (cons 'passages (length ps))
+                    (cons 'tokens tokens)
+                    (cons 'model mdl)
+                    (cons 'timings (hasheq 'transcribe t-heard 'retrieve t-found 'answer t-answered
+                                           'speak (ms-since t3))))
+              (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]))
+
+(define (ask conn p args)
+  (define b (body-of args))
+  (ask-corpus conn p b #:prefix (corpus-prefix (hash-ref b 'corpus #f))))
+
 (define routes
   (list (list "POST" "/turn" "chat:use" turn
               "One turn: a recording or text, the device's history and tools; answers text and tool calls.")
@@ -489,6 +657,8 @@
               "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.")
         (list "POST" "/transcribe" "chat:use" transcribe
               "Transcribe a recording without calling the chat model.")
+        (list "POST" "/ask" "chat:use" ask
+              "A spoken or typed question answered from one corpus of the team's documents (a key prefix), with citations and the answer spoken.")
         (list "POST" "/warm" "chat:use" warm
               "Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm.")
         (list "POST" "/gemini/generate" "chat:use" gemini-generate

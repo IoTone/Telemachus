@@ -466,8 +466,16 @@
 
 ;; Everything a plugin handler may read, in one place, for both doors: the path
 ;; params the pattern bound, the query string, the JSON body and the headers.
+;;
+;; `client_ip` is `client-ip-of`'s answer — the connection's peer, or the caller a
+;; TRUSTED proxy names (TMACH_TRUSTED_PROXIES). A public route has no principal,
+;; so this is the only key it has for a throttle, and the raw headers cannot stand
+;; in for it: `X-Forwarded-For` read by a plugin is whatever the caller wrote. One
+;; asker of "who is calling" for a peer gate, an audit entry, a limiter and now a
+;; plugin, so no two of them can answer it differently.
 (define (plugin-route-args req names vals)
-  (hasheq 'params (for/hasheq ([n (in-list names)] [v (in-list vals)]) (values (string->symbol n) v))
+  (hasheq 'client_ip (client-ip-of req)
+          'params (for/hasheq ([n (in-list names)] [v (in-list vals)]) (values (string->symbol n) v))
           'query (for/hasheq ([kv (in-list (url-query (request-uri req)))] #:when (cdr kv))
                    (values (car kv) (cdr kv)))
           'body (read-json-value req)

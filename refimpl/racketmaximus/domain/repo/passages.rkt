@@ -66,7 +66,8 @@
 ;;
 ;; Answers ONE hash: 'passages, plus the scan's own report and the model the
 ;; comparison was made under.
-(define (passages-for conn p question #:limit [k PASSAGE-LIMIT])
+;; `#:prefix` is `chunks-nearest`'s: the corpus, as a key prefix.
+(define (passages-for conn p question #:limit [k PASSAGE-LIMIT] #:prefix [prefix #f])
   (require-perm conn p "files:read")
   (require-perm conn p "chat:use")
   (unless (embed-configured?)
@@ -87,7 +88,7 @@
   (unless (and (list? vs) (= (length vs) 1))
     (error 'passages-for "the embedder answered ~a vector(s) for one question"
            (if (list? vs) (length vs) 0)))
-  (define rep (chunks-nearest conn p (car vs) model #:k want))
+  (define rep (chunks-nearest conn p (car vs) model #:k want #:prefix prefix))
   ;; VEC‑36 — THE TEXT COMES FROM `repo_text` AND IS MEMOISED PER DOCUMENT. The
   ;; store holds offsets and a vector and no text at all (VEC‑32), so a passage is
   ;; a substring of the extracted text — which also means the unseal happens
