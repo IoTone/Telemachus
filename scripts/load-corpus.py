@@ -3,6 +3,8 @@
 
     python3 -I scripts/load-corpus.py --token-file ~/tmach-stage/token \
         --dir refimpl/racketmaximus/examples/corpora/pickleball --prefix pickleball/
+    python3 -I scripts/load-corpus.py --credentials-file ~/tmach-stage/credentials \
+        --dir ~/tmach-stage/corpora/kendo/en --prefix kendo-en/ --publish kendo --title Kendo
 
 Every *.md in --dir except README.md is uploaded to <prefix><file name>
 (PUT /api/repo/<key>), which adds a version when the key already exists. Then the
@@ -10,8 +12,12 @@ two drains run, in order, until each reports nothing left: Index Documents
 (extract the text) and Embed Documents (chunk and embed it). Diana's /ask, and
 search by meaning, read only what Embed Documents has finished.
 
-The token is read from a file and never printed. --base defaults to the staged
-instance (scripts/stage-voice.sh). --raise-budget sets the team's daily
+Authenticate with --token-file (a session token) or --credentials-file (the
+username=/password= file scripts/stage-voice.sh writes; the script signs in, so
+a token that has idled out is no obstacle). Neither the token nor the password
+is printed. --base defaults to the staged instance (scripts/stage-voice.sh).
+--publish SLUG publishes the prefix on Diana's public page as that corpus, with
+--title as its name, once both drains have finished. --raise-budget sets the team's daily
 ai.requests and ai.tokens.total limits high enough for a demo; it needs an
 operator or team owner token (quota:manage). Exit 0 when every file landed and
 both drains finished.
@@ -27,31 +33,40 @@ import urllib.request
 
 ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 ap.add_argument("--base", default="http://127.0.0.1:8965")
-ap.add_argument("--token-file", required=True)
+auth = ap.add_mutually_exclusive_group(required=True)
+auth.add_argument("--token-file")
+auth.add_argument("--credentials-file")
 ap.add_argument("--dir", required=True)
 ap.add_argument("--prefix", required=True)
 ap.add_argument("--visibility", default="team", choices=["team", "private"])
 ap.add_argument("--raise-budget", action="store_true")
+ap.add_argument("--publish", metavar="SLUG")
+ap.add_argument("--title")
 args = ap.parse_args()
 
 BASE = args.base.rstrip("/")
 prefix = args.prefix.strip().strip("/") + "/"
 folder = pathlib.Path(args.dir).expanduser()
-token_path = pathlib.Path(args.token_file).expanduser()
 if not folder.is_dir():
     sys.exit(f"load-corpus: no directory {folder}")
-if not token_path.is_file():
-    sys.exit(f"load-corpus: no token file {token_path}")
-TOKEN = token_path.read_text().strip()
+if args.title and not args.publish:
+    sys.exit("load-corpus: --title names a published corpus; give --publish SLUG too")
+TOKEN = ""
+if args.token_file:
+    token_path = pathlib.Path(args.token_file).expanduser()
+    if not token_path.is_file():
+        sys.exit(f"load-corpus: no token file {token_path}")
+    TOKEN = token_path.read_text().strip()
 
 
 def call(method, path, body=None, content_type="application/json"):
     data = None
     if body is not None:
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
-    req = urllib.request.Request(BASE + path, data=data, method=method,
-                                 headers={"Authorization": "Bearer " + TOKEN,
-                                          "Content-Type": content_type})
+    headers = {"Content-Type": content_type}
+    if TOKEN:
+        headers["Authorization"] = "Bearer " + TOKEN
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             return r.status, json.loads(r.read() or b"{}")
@@ -65,6 +80,19 @@ def call(method, path, body=None, content_type="application/json"):
     except urllib.error.URLError as e:
         sys.exit(f"load-corpus: cannot reach {BASE}: {e.reason}")
 
+
+if args.credentials_file:
+    cred_path = pathlib.Path(args.credentials_file).expanduser()
+    if not cred_path.is_file():
+        sys.exit(f"load-corpus: no credentials file {cred_path}")
+    cred = dict(line.split("=", 1) for line in cred_path.read_text().splitlines() if "=" in line)
+    if not cred.get("username") or not cred.get("password"):
+        sys.exit(f"load-corpus: {cred_path} needs username= and password= lines")
+    st, j = call("POST", "/api/login", {"username": cred["username"], "password": cred["password"]})
+    if st != 200 or not j.get("token"):
+        sys.exit(f"load-corpus: signing in as {cred['username']} answered {st}: {j.get('error')}")
+    TOKEN = j["token"]
+    print(f"signed in as {cred['username']}")
 
 if args.raise_budget:
     for dim in ("ai.requests", "ai.tokens.total"):
@@ -121,3 +149,12 @@ def drain(slug, label):
 drain("index-documents", "index")
 drain("embed-documents", "embed")
 print(f"done: {len(files)} document(s) under {prefix}")
+
+if args.publish:
+    body = {"prefix": prefix}
+    if args.title:
+        body["title"] = args.title
+    st, j = call("PUT", "/api/x/public-diana/corpora/" + urllib.parse.quote(args.publish, safe=""), body)
+    if st not in (200, 201):
+        sys.exit(f"load-corpus: publishing {args.publish} answered {st}: {j.get('error')}")
+    print(f"published: {args.publish} -> {j.get('url') or '(no url returned)'}")
