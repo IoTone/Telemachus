@@ -31,7 +31,7 @@
 
 (require db-kit/portable racket/flonum
          (only-in "../authz/authz.rkt" require-perm principal-team-id)
-         (only-in "../repo/repo.rkt" repo-readable?)
+         (only-in "../repo/repo.rkt" repo-readable? prefix-pattern LIKE-ESCAPED)
          (only-in "vectors.rkt" vec-normalize vec-nearest)
          (only-in "chunkstore.rkt" unseal-chunk-vector))
 
@@ -99,9 +99,17 @@
 ;; Answers ONE hash rather than several values, because `(void (f …))` on a
 ;; multi-value function is an arity error and this file's own neighbours have
 ;; cost four runs to that shape (`vec-nearest` is the most recent).
+;; `#:prefix` restricts the window to documents whose key starts with it — a
+;; corpus is a key prefix (PATH-1), so "ask the pickleball documents" is this and
+;; nothing new in the schema. It narrows the WINDOW in SQL, before the cap, so a
+;; corpus of forty documents in a team of forty thousand is still scanned whole;
+;; filtering afterwards would let the rest of the team fill the window first. The
+;; pattern goes through PATH-9's one escaping rule: an `_` in a prefix is a
+;; literal, and without the named ESCAPE it matched nothing on SQLite.
 (define (chunks-nearest conn p query model
                         #:k [k NEAREST-K]
-                        #:scan [scan NEAREST-SCAN])
+                        #:scan [scan NEAREST-SCAN]
+                        #:prefix [prefix #f])
   (require-perm conn p "files:read")
   (unless (exact-positive-integer? k)
     (error 'chunks-nearest "k must be a positive integer, given ~e" k))
@@ -118,15 +126,21 @@
            (string-append "the query embedded to a vector with no direction (all zeros, or a "
                           "NaN component) — an embedder answers one for empty input, so the "
                           "query text is the thing to look at")))
+  ;; The clause and its parameter are chosen TOGETHER, never a conditional clause
+  ;; beside a fixed argument list — the shape this tree has paid for four times.
+  (define-values (key-clause key-args)
+    (if (and (string? prefix) (> (string-length prefix) 0))
+        (values (string-append "AND o.key " LIKE-ESCAPED " ") (list (prefix-pattern prefix)))
+        (values "" '())))
   (define rows
-    (query-rows conn
+    (apply query-rows conn
       (string-append
        "SELECT c.id, c.object_id, c.version_id, c.idx, c.start_off, c.end_off, o.key, c.vector "
        "FROM repo_chunks c "
        "JOIN repo_objects o ON o.id = c.object_id AND o.current_version_id = c.version_id "
-       "WHERE o.team_id = ? AND o.deleted_at IS NULL AND c.model = ? "
+       "WHERE o.team_id = ? AND o.deleted_at IS NULL AND c.model = ? " key-clause
        "ORDER BY c.created_epoch DESC, c.object_id ASC, c.idx ASC LIMIT ?")
-      (principal-team-id p) model scan))
+      (append (list (principal-team-id p) model) key-args (list scan))))
   ;; `vec-nearest` is handed (key . bytes) and knows nothing about who asked
   ;; (VEC‑17). The key is the whole row, so the winners carry their offsets with
   ;; them and nothing has to be looked up again.

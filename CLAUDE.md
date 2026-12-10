@@ -4061,6 +4061,109 @@ bash test/doc-pipeline-smoke.sh     # §9 — the ONLY end-to-end multipart path
   not exist. "Jump to where this was said" is LAY‑5 gaining an optional time
   range, which is its own decision.
 
+## Text to speech, and a device that runs its own conversation (VAG‑19…25)
+
+Built 8 Dec 2026. `speak-exchange` in `domain/ai/executor.rkt` (the fourth model
+seam); `ai.speech.total`; the `diana` plugin (`plugins/diana/`), which serves
+DianaCardputer, an ESP32 voice assistant, in place of a hosted model. **No
+migration and no new permission.**
+
+```sh
+raco test test/diana-plugin-tests.rkt                    # the WAV framing, the tool and Gemini translation
+scripts/stage-voice.sh start                             # engines + TMach, speech pointed at Kokoro
+python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # every route, a real model
+```
+
+- **`TMACH_SPEECH_URL` / `_MODEL` / `_VOICE` / `_KEY`**, OpenAI's
+  `/v1/audio/speech`. It asks for WAV, because the header is the only place the
+  sample rate is stated (Kokoro 24 kHz, a Piper voice its own), and refuses a
+  200 that is not RIFF. `http-post-data` takes `#:raw? #t` for it, so there is
+  still one transport. Metered by characters (`ai.speech.total`) plus one
+  `ai.requests`; logged as operation `speak` with the text digested and the
+  audio not logged.
+- **The device runs the conversation, so it is not `/api/agent`.** Most of its
+  24 tools act on the device (IR, AC, music, timers, WiFi, memory). A turn
+  carries the device's tool list in, and the model's tool calls go back out for
+  the device to run; the results come in on the next turn. Gemini's
+  `functionDeclarations` with upper-case types are accepted as sent.
+- **Two wires.** `/turn`, `/speak`, `/transcribe` are plain JSON. `/gemini/*`
+  answers in Gemini's own request and reply shapes, because the firmware keeps
+  its history in that shape: the device changes where it connects, not what it
+  says. The device takes its transcript from a `>> what was said` line at the
+  head of a voice reply; the plugin writes that line from its own transcription
+  and drops one the model wrote.
+- **A recording is kept by default** as a private voice note under
+  `voice/diana/`, transcribed through the same handler as `doc_transcribe`
+  (exported as `transcribe-object!`), so it is searchable like any other.
+  `keep_audio: false` keeps nothing; a wake-phrase check is never kept.
+- **A plugin route answers JSON only**, so audio travels as base64 both ways.
+  The device already streams base64 in and out without holding it in memory.
+- **A misconfigured seam is turned into a 400 in the plugin** (`as-refusal`):
+  `exn:fail:misconfigured` would otherwise be a plugin route's 500.
+- **`content->text` answers two values** (text, problem). Taking one is a
+  result arity mismatch, which is what the first smoke run found as a 500.
+- **Racket's regexps do not allow `\p{L}` inside a bracketed class.** The wake
+  phrase is normalized character by character instead, which also keeps
+  Japanese letters.
+- **`scripts/check-config-reference.sh` reads `scripts/` too**, so any
+  `TMACH_*` name in a script must be a documented operator variable. The stage
+  script's own settings are `STAGE_*` for that reason; #333 shipped two
+  `TMACH_*` ones and turned main red.
+- **A cold first turn is the model, not the network** (VAG‑23). Measured with
+  Diana's 1,930-token prompt: a model call is 2.9 s cold and 0.6 s warm, and
+  ollama unloads after five idle minutes. `POST /api/x/diana/warm` has it read
+  the device's prompt and tools ahead of the turn; the stage loads the model at
+  start. **ollama's OpenAI endpoint ignores `keep_alive`** (tested), so only
+  `OLLAMA_KEEP_ALIVE` on the server keeps it loaded, and the stage only says so.
+- **The warm request and the turns must send the same system prompt and tools**,
+  or the cached prefix does not match and the warm-up buys nothing.
+- **A local model copies the device's markers into its words** (VAG‑24):
+  `tidy-reply` strips them. A format note in the prompt was measured and did not
+  help. Which model answers Diana is open (VAG‑25): 7b is fast and often answers
+  in the wrong language; 14b is right in English and about 1 s slower.
+
+## Asking Diana about a corpus, signed in or in public (VAG‑26…30)
+
+`POST /api/x/diana/ask` answers a spoken or typed question from one corpus of
+the team's documents, and `plugins/public-diana` publishes one corpus to
+strangers. Pages: `/api/x/diana/bundle/` (opened from the console) and
+`/beta/bundle/public-diana/?c=<slug>`. Decisions VAG‑26…30.
+
+```sh
+python3 -I scripts/load-corpus.py --token-file ~/tmach-stage/token \
+  --dir refimpl/racketmaximus/examples/corpora/pickleball --prefix pickleball/ --raise-budget
+raco test test/chunksearch-tests.rkt test/diana-plugin-tests.rkt test/public-diana-tests.rkt
+python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and the public door
+```
+
+- **A corpus is a key prefix, and the scope is the caller's.** `passages-for`
+  and `chunks-nearest` take `#:prefix`, applied in SQL through PATH‑9's one
+  escaping rule; `can?` per document is unchanged. Needs `TMACH_EMBED_URL`
+  (the stage defaults to bge-m3 on ollama).
+- **The public door runs as the publisher**, with the row's prefix, never a
+  private document, and only while the publisher is an active member. One
+  refusal for unpublished, paused and publisher-gone. Questions spend the
+  publishing team's budgets, behind per-address and per-corpus throttles.
+- **A plugin handler gets `client_ip`** (`client-ip-of`). Do not read
+  `X-Forwarded-For` in a plugin: it is whatever the caller wrote.
+- **A plugin id may not be a prefix of another's**: `diana-public` was refused
+  at load because `x_diana_` would cover its tables. Hence `public-diana`.
+- **The page's script is shared**: `plugins/diana/landing/voice.js` and
+  `voice.css`, loaded by both pages, because the public page cannot read the
+  authenticated bundle. It sends a 16 kHz WAV it builds from raw samples.
+- **Whisper answers silence with "Thank you."**, which would then be asked of
+  the corpus. The page does not send a recording whose loudest 100 ms is below
+  speech level.
+- **Chromium's `--use-file-for-fake-audio-capture` delivered silence here**
+  (headless and headed, 22 and 48 kHz); the built-in tone worked. A browser
+  check replaces `getUserMedia` with a stream playing the WAV instead
+  (`page.addInitScript`), which exercises the page's own capture code.
+- **`label { display: flex }` beats the `hidden` attribute**; the stylesheet
+  carries `[hidden] { display: none !important; }`.
+- **Answer quality is the model** (VAG‑30): qwen2.5:14b misread "touching the
+  line" until the document said it outright, and it cites a passage while
+  declining. Write corpus documents with the rule stated, not implied.
+
 ## An embedding wire, a label store, a meter (EMB‑1…11, issue #163)
 
 Built 28 Oct 2026 — #87 requirement 2c, split out because this build had no

@@ -408,3 +408,27 @@
                 (for/list ([i (in-range (sub1 (length new-cs)))]) i)
                 "the cut kept a random subset of the document rather than its prefix")
   (close-db! conn))
+
+;; ---- a corpus is a key prefix --------------------------------------------------
+;; The prefix narrows the WINDOW, so `scanned` is the assertion that matters: a
+;; prefix applied after the scan would rank the same hits and read every row.
+;; `pick_ball/` carries an `_`, which is a LIKE wildcard: without PATH-9's escape
+;; it would also take `pickXball/`, and on SQLite without the named ESCAPE it
+;; matched nothing at all.
+(test-case "a prefix restricts the window to one corpus, and its `_` is a literal"
+  (define conn (fresh))
+  (define-values (uid tid) (bootstrap! conn #:username "alice"))
+  (define p (user-principal conn uid tid))
+  (define-values (o1 cs1) (seed-doc conn p #:key "pick_ball/rules.md"))
+  (define-values (o2 cs2) (seed-doc conn p #:key "pickXball/other.md"))
+  (define-values (o3 cs3) (seed-doc conn p #:key "notes/elsewhere.md"))
+  (define all (chunks-nearest conn p (fake-embedding 2.0) MODEL #:k 3))
+  (check-equal? (hash-ref all 'scanned) (+ (length cs1) (length cs2) (length cs3)))
+  (define rep (chunks-nearest conn p (fake-embedding 2.0) MODEL #:k 3 #:prefix "pick_ball/"))
+  (check-equal? (hash-ref rep 'scanned) (length cs1) "the prefix did not narrow the window")
+  (check-true (for/and ([h (in-list (hash-ref rep 'hits))])
+                (equal? (hash-ref h 'object_id) (hash-ref o1 'id)))
+              "a hit came from outside the corpus")
+  (check-equal? (hash-ref (chunks-nearest conn p (fake-embedding 2.0) MODEL #:prefix "") 'scanned)
+                (hash-ref all 'scanned) "an empty prefix is no restriction")
+  (close-db! conn))

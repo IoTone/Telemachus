@@ -327,6 +327,14 @@ Routes contributed by loaded plugins, mounted under `/api/x/<plugin>/`. **Auth**
 
 | Method | Path | Plugin | Auth | Permission | Checked | Description |
 |---|---|---|---|---|---|---|
+| POST | `/api/x/diana/turn` | `diana` | bearer | `chat:use` | role | One turn: a recording or text, the device's history and tools; answers text and tool calls. |
+| POST | `/api/x/diana/speak` | `diana` | bearer | `chat:use` | role | Speak text with the configured speech model; answers base64 16-bit PCM and its rate. |
+| POST | `/api/x/diana/transcribe` | `diana` | bearer | `chat:use` | role | Transcribe a recording without calling the chat model. |
+| POST | `/api/x/diana/ask` | `diana` | bearer | `chat:use` | role | A spoken or typed question answered from one corpus of the team's documents (a key prefix), with citations and the answer spoken. |
+| POST | `/api/x/diana/warm` | `diana` | bearer | `chat:use` | role | Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm. |
+| POST | `/api/x/diana/gemini/generate` | `diana` | bearer | `chat:use` | role | The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line. |
+| POST | `/api/x/diana/gemini/speak` | `diana` | bearer | `chat:use` | role | Speech in the shape of Gemini's TTS reply: one inlineData part of 16-bit PCM. |
+| POST | `/api/x/diana/gemini/transcribe` | `diana` | bearer | `chat:use` | role | A recording's words in Gemini's reply shape, lower case and without punctuation; no chat model is called. |
 | GET | `/api/x/example-tools/word-count` | `example-tools` | bearer | `chat:use` | role | Count the words in ?text=. |
 | POST | `/api/x/example-tools/word-count` | `example-tools` | bearer | `chat:use` | role | Count the words in {text}. |
 | GET | `/api/x/example-tools/ping` | `example-tools` | public | — | — | A public liveness ping: the plain text `pong`, with no token and no principal. Declared public in the route table; it reads no team data. |
@@ -349,4 +357,9 @@ Routes contributed by loaded plugins, mounted under `/api/x/<plugin>/`. **Auth**
 | PATCH | `/api/x/matrix/rooms/:id` | `matrix` | bearer | `webhooks:manage` | role | Change a subscription's `events`, `label` or `active`. |
 | DELETE | `/api/x/matrix/rooms/:id` | `matrix` | bearer | `webhooks:manage` | role | Stop notifying a room. |
 | POST | `/api/x/matrix/rooms/:id/test` | `matrix` | bearer | `webhooks:manage` | role | Send a test notification through the same job a real one takes. |
+| PUT | `/api/x/public-diana/corpora/:slug` | `public-diana` | bearer | `settings:manage` | role | Publish one corpus (a key prefix) of the team's documents to Diana's public voice page: {prefix, title?, active?}. Questions run as the publisher, never quote a private document, and spend the team's budgets. |
+| GET | `/api/x/public-diana/corpora` | `public-diana` | bearer | `settings:manage` | role | The team's published corpora, with how many documents each reaches and how many private ones are held back. |
+| DELETE | `/api/x/public-diana/corpora/:slug` | `public-diana` | bearer | `settings:manage` | role | Unpublish a corpus; its public page stops answering at once. |
+| GET | `/api/x/public-diana/c/:slug` | `public-diana` | public | — | — | Public: the title of a published corpus, or the same refusal whether it was never published, is paused, or its publisher has left. |
+| POST | `/api/x/public-diana/ask` | `public-diana` | public | — | — | Public: a spoken or typed question to one published corpus, {corpus: slug, text \| audio, messages?}. Throttled per address and per corpus. |
 

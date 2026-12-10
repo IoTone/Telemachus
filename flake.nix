@@ -155,7 +155,12 @@
             appleSilicon = pkgs.stdenv.hostPlatform.isDarwin && pkgs.stdenv.hostPlatform.isAarch64;
           in pkgs.mkShell {
             packages = [
-              pkgs.whisper-cpp
+              # On Linux the plain build is CPU-only; the Vulkan one reaches an
+              # NVIDIA or AMD card, is in the binary cache and needs no unfree
+              # licence (CUDA would need both a compile and allowUnfree). On a
+              # non-NixOS host the loader cannot find the distribution's driver by
+              # itself; scripts/stage-voice.sh hands it one (docs/ops/voice-engines.md).
+              (if pkgs.stdenv.hostPlatform.isLinux then pkgs.whisper-cpp-vulkan else pkgs.whisper-cpp)
               pkgs.ffmpeg
               (pkgs.python3.withPackages (ps:
                 let

@@ -6398,6 +6398,158 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/x/diana/ask": {
+      "post": {
+        "description": "A spoken or typed question answered from one corpus of the team's documents (a key prefix), with citations and the answer spoken.",
+        "operationId": "post.api.x.diana.ask",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/generate": {
+      "post": {
+        "description": "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.",
+        "operationId": "post.api.x.diana.gemini.generate",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/speak": {
+      "post": {
+        "description": "Speech in the shape of Gemini's TTS reply: one inlineData part of 16-bit PCM.",
+        "operationId": "post.api.x.diana.gemini.speak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/gemini/transcribe": {
+      "post": {
+        "description": "A recording's words in Gemini's reply shape, lower case and without punctuation; no chat model is called.",
+        "operationId": "post.api.x.diana.gemini.transcribe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/speak": {
+      "post": {
+        "description": "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.",
+        "operationId": "post.api.x.diana.speak",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/transcribe": {
+      "post": {
+        "description": "Transcribe a recording without calling the chat model.",
+        "operationId": "post.api.x.diana.transcribe",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/turn": {
+      "post": {
+        "description": "One turn: a recording or text, the device's history and tools; answers text and tool calls.",
+        "operationId": "post.api.x.diana.turn",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
+    "/api/x/diana/warm": {
+      "post": {
+        "description": "Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm.",
+        "operationId": "post.api.x.diana.warm",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/example-tools/ping": {
       "get": {
         "description": "A public liveness ping: the plain text `pong`, with no token and no principal. Declared public in the route table; it reads no team data.",
@@ -6898,6 +7050,117 @@
         "x-tmach-permission": "webhooks:manage",
         "x-tmach-permission-checked": "role",
         "x-tmach-plugin": "matrix"
+      }
+    },
+    "/api/x/public-diana/ask": {
+      "post": {
+        "description": "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?}. Throttled per address and per corpus.",
+        "operationId": "post.api.x.public-diana.ask",
+        "security": [],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "public",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/c/{slug}": {
+      "get": {
+        "description": "Public: the title of a published corpus, or the same refusal whether it was never published, is paused, or its publisher has left.",
+        "operationId": "get.api.x.public-diana.c.slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "public",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/corpora": {
+      "get": {
+        "description": "The team's published corpora, with how many documents each reaches and how many private ones are held back.",
+        "operationId": "get.api.x.public-diana.corpora",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/corpora/{slug}": {
+      "delete": {
+        "description": "Unpublish a corpus; its public page stops answering at once.",
+        "operationId": "delete.api.x.public-diana.corpora.slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
+      },
+      "put": {
+        "description": "Publish one corpus (a key prefix) of the team's documents to Diana's public voice page: {prefix, title?, active?}. Questions run as the publisher, never quote a private document, and spend the team's budgets.",
+        "operationId": "put.api.x.public-diana.corpora.slug",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:public-diana",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
       }
     },
     "/api/x/{plugin}/bundle-ticket": {

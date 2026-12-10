@@ -1,0 +1,278 @@
+{
+ "en": [
+  {
+   "slug": "kendo",
+   "title": "Kendo"
+  },
+  {
+   "slug": "shinai",
+   "title": "Shinai"
+  },
+  {
+   "slug": "bogu",
+   "title": "Bōgu"
+  },
+  {
+   "slug": "bokken",
+   "title": "Bokken"
+  },
+  {
+   "slug": "keikogi",
+   "title": "Keikogi"
+  },
+  {
+   "slug": "hakama",
+   "title": "Hakama"
+  },
+  {
+   "slug": "kiai",
+   "title": "Kiai"
+  },
+  {
+   "slug": "zanshin",
+   "title": "Zanshin"
+  },
+  {
+   "slug": "kamae",
+   "title": "Kamae"
+  },
+  {
+   "slug": "maai",
+   "title": "Maai"
+  },
+  {
+   "slug": "dan-rank",
+   "title": "Dan (rank)"
+  },
+  {
+   "slug": "kyu",
+   "title": "Kyū"
+  },
+  {
+   "slug": "renshi",
+   "title": "Renshi"
+  },
+  {
+   "slug": "all-japan-kendo-federation",
+   "title": "All Japan Kendo Federation"
+  },
+  {
+   "slug": "international-kendo-federation",
+   "title": "International Kendo Federation"
+  },
+  {
+   "slug": "all-japan-kendo-championship",
+   "title": "All Japan Kendo Championship"
+  },
+  {
+   "slug": "itto-ryu",
+   "title": "Ittō-ryū"
+  },
+  {
+   "slug": "hokushin-itto-ryu",
+   "title": "Hokushin Ittō-ryū"
+  },
+  {
+   "slug": "kenjutsu",
+   "title": "Kenjutsu"
+  },
+  {
+   "slug": "dai-nippon-butoku-kai",
+   "title": "Dai Nippon Butoku Kai"
+  },
+  {
+   "slug": "seiza",
+   "title": "Seiza"
+  },
+  {
+   "slug": "men",
+   "title": "Men (kendo)"
+  },
+  {
+   "slug": "fudoshin",
+   "title": "Fudōshin"
+  },
+  {
+   "slug": "mushin",
+   "title": "No-mind"
+  },
+  {
+   "slug": "shuhari",
+   "title": "Shuhari"
+  },
+  {
+   "slug": "niten-ichi-ryu",
+   "title": "Niten Ichi-ryū"
+  },
+  {
+   "slug": "yamaoka-tesshu",
+   "title": "Yamaoka Tesshū"
+  },
+  {
+   "slug": "sakakibara-kenkichi",
+   "title": "Sakakibara Kenkichi"
+  },
+  {
+   "slug": "dojo",
+   "title": "Dojo"
+  },
+  {
+   "slug": "sensei",
+   "title": "Sensei"
+  },
+  {
+   "slug": "tenugui",
+   "title": "Tenugui"
+  },
+  {
+   "slug": "kirikaeshi",
+   "title": "Kirikaeshi"
+  }
+ ],
+ "ja": [
+  {
+   "slug": "kendo",
+   "title": "剣道"
+  },
+  {
+   "slug": "nihon-kendo-kata",
+   "title": "日本剣道形"
+  },
+  {
+   "slug": "shinai",
+   "title": "竹刀"
+  },
+  {
+   "slug": "bogu",
+   "title": "防具 (剣道)"
+  },
+  {
+   "slug": "bokuto",
+   "title": "木刀"
+  },
+  {
+   "slug": "hakama",
+   "title": "袴"
+  },
+  {
+   "slug": "zanshin",
+   "title": "残心"
+  },
+  {
+   "slug": "maai",
+   "title": "間合い"
+  },
+  {
+   "slug": "seme",
+   "title": "攻め"
+  },
+  {
+   "slug": "dankyu",
+   "title": "段級位制"
+  },
+  {
+   "slug": "renshi",
+   "title": "錬士"
+  },
+  {
+   "slug": "kyoshi",
+   "title": "教士"
+  },
+  {
+   "slug": "hanshi",
+   "title": "範士"
+  },
+  {
+   "slug": "all-japan-kendo-federation",
+   "title": "全日本剣道連盟"
+  },
+  {
+   "slug": "international-kendo-federation",
+   "title": "国際剣道連盟"
+  },
+  {
+   "slug": "world-kendo-championships",
+   "title": "世界剣道選手権大会"
+  },
+  {
+   "slug": "all-japan-kendo-championship",
+   "title": "全日本剣道選手権大会"
+  },
+  {
+   "slug": "itto-ryu",
+   "title": "一刀流"
+  },
+  {
+   "slug": "hokushin-itto-ryu",
+   "title": "北辰一刀流"
+  },
+  {
+   "slug": "ono-ha-itto-ryu",
+   "title": "小野派一刀流"
+  },
+  {
+   "slug": "kenjutsu",
+   "title": "剣術"
+  },
+  {
+   "slug": "bokuto-kihon-waza",
+   "title": "木刀による剣道基本技稽古法"
+  },
+  {
+   "slug": "dai-nippon-butoku-kai",
+   "title": "大日本武徳会"
+  },
+  {
+   "slug": "seiza",
+   "title": "正座"
+  },
+  {
+   "slug": "sonkyo",
+   "title": "蹲踞"
+  },
+  {
+   "slug": "gekiken-kogyo",
+   "title": "撃剣興行"
+  },
+  {
+   "slug": "tsuba",
+   "title": "鍔"
+  },
+  {
+   "slug": "nitoryu",
+   "title": "二刀流"
+  },
+  {
+   "slug": "takano-sasaburo",
+   "title": "高野佐三郎"
+  },
+  {
+   "slug": "yamaoka-tesshu",
+   "title": "山岡鉄舟"
+  },
+  {
+   "slug": "sakakibara-kenkichi",
+   "title": "榊原鍵吉"
+  },
+  {
+   "slug": "mochida-moriji",
+   "title": "持田盛二"
+  },
+  {
+   "slug": "keiko",
+   "title": "稽古"
+  },
+  {
+   "slug": "dojo",
+   "title": "道場"
+  },
+  {
+   "slug": "gogyo-no-kamae",
+   "title": "五行の構え"
+  },
+  {
+   "slug": "budo",
+   "title": "武道"
+  }
+ ]
+}

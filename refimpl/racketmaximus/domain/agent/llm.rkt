@@ -162,7 +162,11 @@
   (http-post-data url (jsexpr->bytes body-jsexpr) headers #:timeout secs #:retries tries))
 
 (define (http-post-data url data headers
-                        #:timeout [secs (model-timeout)] #:retries [tries (model-retries)])
+                        #:timeout [secs (model-timeout)] #:retries [tries (model-retries)]
+                        ;; #:raw? #t answers a 200's body as BYTES (synthesised speech,
+                        ;; VAG-5). Anything else is still read as JSON, because that
+                        ;; is where an OpenAI-compatible server puts its error.
+                        #:raw? [raw? #f])
   (define-values (host port ssl? path) (url-parts url))
   (define (once)
     (call-with-deadline secs 'model
@@ -185,23 +189,29 @@
                 (http-conn-sendrecv! hc path #:method #"POST"
                                      #:headers headers #:data data))
               (define code (status-code status))
-              (define body (port->string in))
+              (define raw-body (port->bytes in))
               (close-input-port in)
-              ;; Only an OBJECT is a parsed body. A proxy's plain-text refusal can
-              ;; parse as JSON too — ollama answers a POST to `/` with
-              ;; "405 method not allowed", which reads as the number 405 — and a
-              ;; number handed back as the response made the caller's
-              ;; `(hash-ref resp 'error)` raise a contract violation, i.e. a 500
-              ;; that hid the 405.
-              (define j (let ([v (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr body))])
-                          (and (hash? v) v)))
-              ;; A 200 whose body is not JSON is a proxy or a gateway answering for
-              ;; the model; it used to raise an opaque read error deep in the parser.
-              (when (and (= code 200) (not j))
-                (retryable! 'malformed "model returned HTTP 200 with a body that is not JSON: ~a"
-                            (substring body 0 (min 200 (string-length body)))))
-              (list code (or j (hasheq 'error (substring body 0 (min 400 (string-length body)))))))
+              (define body (bytes->string/utf-8 raw-body #\?))
+              (if (and raw? (= code 200))
+                  (list code raw-body)
+                  (json-result code body)))
             (lambda () (http-conn-close! hc)))))))
+  ;; the JSON reading of a body, for every answer that is not a raw 200
+  (define (json-result code body)
+    ;; Only an OBJECT is a parsed body. A proxy's plain-text refusal can
+    ;; parse as JSON too — ollama answers a POST to `/` with
+    ;; "405 method not allowed", which reads as the number 405 — and a
+    ;; number handed back as the response made the caller's
+    ;; `(hash-ref resp 'error)` raise a contract violation, i.e. a 500
+    ;; that hid the 405.
+    (define j (let ([v (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr body))])
+                (and (hash? v) v)))
+    ;; A 200 whose body is not JSON is a proxy or a gateway answering for
+    ;; the model; it used to raise an opaque read error deep in the parser.
+    (when (and (= code 200) (not j))
+      (retryable! 'malformed "model returned HTTP 200 with a body that is not JSON: ~a"
+                  (substring body 0 (min 200 (string-length body)))))
+    (list code (or j (hasheq 'error (substring body 0 (min 400 (string-length body)))))))
   (let loop ([left tries] [n 1])
     (define out
       (with-handlers ([exn:fail:model-retryable?

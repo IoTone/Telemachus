@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ask Diana</title>
+<!-- Diana's PUBLIC voice page, /beta/bundle/public-diana/?c=<slug>. No session:
+     it asks /api/x/public-diana/ask with the corpus's slug, and the server
+     decides what that slug may reach. The script and stylesheet are diana's
+     shared ones; see plugins/diana/landing/voice.js. -->
+<link rel="stylesheet" href="/beta/bundle/diana/voice.css">
+</head>
+<body data-endpoint="/api/x/public-diana/ask" data-auth="none" data-info="/api/x/public-diana/c/">
+<main>
+  <header>
+    <h1 id="title">Ask Diana</h1>
+    <p>Diana answers from a published set of documents, and says which one she read. Your questions are not stored.</p>
+  </header>
+  <label hidden>Folder <input id="corpus"></label>
+  <section id="log" aria-live="polite"></section>
+  <div id="status" role="status"></div>
+  <button id="talk" type="button">Tap to talk</button>
+  <form id="ask"><input id="text" placeholder="…or type a question" autocomplete="off" maxlength="500"><button id="send" type="submit">Ask</button></form>
+</main>
+<script src="/beta/bundle/diana/voice.js"></script>
+</body>
+</html>
