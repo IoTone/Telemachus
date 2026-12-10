@@ -219,6 +219,16 @@ spoken, plus one `ai.requests` per call.
 | `TMACH_SPEECH_VOICE_JA` | — | The voice Diana speaks an answer with when the answer is mostly Japanese (or Chinese) script and the caller named no voice, such as Kokoro's `jf_alpha`. Unset, `TMACH_SPEECH_VOICE` speaks everything, and an English voice spells Japanese text out rather than saying it. |
 | `TMACH_SPEECH_KEY` | — | Bearer token for the speech endpoint. |
 
+### Staging the audio path (`scripts/stage-voice.sh`)
+
+Read by the staging script, never by the server. See
+[Staging the whole audio path](voice-engines.md#staging-the-whole-audio-path).
+
+| Variable | Default | What it does |
+|---|---|---|
+| `STAGE_DIR` | `~/tmach-stage` | Where the staged instance keeps its pidfiles, logs, database, `credentials` and `token`. |
+| `STAGE_VOICE_CACHE` | `~/.cache/tmach-voice` | Where the speech models and voices are found. |
+
 ## Jobs, scheduling and shutdown
 
 | Variable | Default | What it does |
