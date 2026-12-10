@@ -2,7 +2,13 @@
 // Lists with citations, no graph library (KG-6): an entity browser, and for one
 // entity its relations and every mention with a link to the document. Everything
 // shown passed the mention rule server-side.
-S.kg={q:'',type:'',sel:null};
+//
+// The entity view also DRAWS the entity's neighbourhood, with the Research tab's
+// card (`entityGraphCard`, 22-research.js) and so the note graph's layout. It is
+// on by default and can be hidden; the choice is a per-viewer convenience, so it
+// lives in localStorage, wrapped, and a failure there means "shown".
+S.kg={q:'',type:'',sel:null,hops:1,graph:kgGraphPref()};
+function kgGraphPref(){ try { return localStorage.getItem('tmx_kggraph') !== 'off'; } catch (e) { return true; } }
 async function knowledgeView(){
   const r=await api('/api/kg/entities?q='+encodeURIComponent(S.kg.q)+'&type='+encodeURIComponent(S.kg.type));
   if(!r.ok) return `<h2>${t('knowledge')}</h2><div class="card"><p class="muted">${esc(r.json.error||'unavailable')}</p></div>`;
@@ -29,7 +35,26 @@ async function knowledgeView(){
     <div id="kgdetail">${S.kg.sel?await kgDetailHtml(S.kg.sel):''}</div>`;
 }
 function kgSearch(){ S.kg.q=val('kgq'); S.kg.type=val('kgtype'); S.kg.sel=null; renderTab(); }
-async function kgOpen(id){ S.kg.sel=id; const el=document.getElementById('kgdetail'); if(el) el.innerHTML=await kgDetailHtml(id); }
+async function kgOpen(id){ S.kg.sel=id; const el=document.getElementById('kgdetail'); if(el){ el.innerHTML=await kgDetailHtml(id); revealEl('kgdetail'); } }
+// A hops change or a toggle swaps the picture, not the tab (NPG-10): the search
+// box above is a plain input.
+async function kgGraphSwap(){
+  const el=document.getElementById('kggraph');
+  if(el) el.innerHTML = (S.kg.sel && S.kg.graph) ? await kgGraphHtml(S.kg.sel) : '';
+  const b=document.getElementById('kggraphbtn');
+  if(b) b.textContent = tRaw(S.kg.graph ? 'kg_hidegraph' : 'kg_showgraph');
+}
+function kgSetHops(v){ const n=parseInt(v,10); S.kg.hops=(n===2)?2:1; kgGraphSwap(); }
+function kgToggleGraph(){
+  S.kg.graph=!S.kg.graph;
+  try { localStorage.setItem('tmx_kggraph', S.kg.graph ? 'on' : 'off'); } catch (e) {}
+  kgGraphSwap();
+}
+// A node refocuses the whole entity view, relations and mentions included.
+function kgGraphHtml(id){
+  return entityGraphCard(id, { hops: S.kg.hops, cardId: 'kggraphcard', svgId: 'kgsvg',
+    onHops: kgSetHops, onNode: kgOpen });
+}
 async function kgExtract(){
   const r=await api('/api/kg/extract',{method:'POST'});
   if(r.ok){ toast(tRaw('kg_queued'),true); go('workflows'); S.wfRun=r.json.id; S.wfPoll++; renderTab(); } else toast(r.json.error||'error');
@@ -49,8 +74,10 @@ async function kgDetailHtml(id){
   return `<div class="card" style="margin-top:14px">
     <div class="row" style="justify-content:space-between;align-items:center">
       <h3 style="margin:0">${esc(e.name)} <span class="badge">${esc(e.type)}</span></h3>
-      <div style="flex:none"><button class="btn sm ghost" data-h-click="${H((el,ev)=>{S.kg.sel=null;document.getElementById('kgdetail').innerHTML=''})}">${t('close')}</button></div></div>
+      <div style="flex:none"><button class="btn sm ghost" id="kggraphbtn" data-h-click="${H((el,ev)=>kgToggleGraph())}">${t(S.kg.graph?'kg_hidegraph':'kg_showgraph')}</button>
+        <button class="btn sm ghost" data-h-click="${H((el,ev)=>{S.kg.sel=null;document.getElementById('kgdetail').innerHTML=''})}">${t('close')}</button></div></div>
     ${e.description?`<p class="muted" style="margin:6px 0 0">${esc(e.description)}</p>`:''}
+    <div id="kggraph">${S.kg.graph?await kgGraphHtml(id):''}</div>
     <h4 style="margin:12px 0 6px">${t('kg_relations')}</h4>
     ${rels?`<table><tbody>${rels}</tbody></table>`:`<p class="muted">${t('kg_norelations')}</p>`}
     <h4 style="margin:12px 0 6px">${t('kg_mentions')}</h4>

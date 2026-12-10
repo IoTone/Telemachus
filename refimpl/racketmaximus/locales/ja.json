@@ -1928,6 +1928,14 @@
       "text": "まだ関係ありません。",
       "hash": "4a6068428c1138cbb6c24f3cc1bc07edce04ec85"
     },
+    "ui.kg_showgraph": {
+      "text": "グラフを表示",
+      "hash": "ac56a0edd85d1f3aa752e19aec23e3bef34c13f3"
+    },
+    "ui.kg_hidegraph": {
+      "text": "グラフを隠す",
+      "hash": "0a1c333fc22bd186b51a80337219ce84a9a8e7e9"
+    },
     "doc.workflow.classify-backfill.name": {
       "text": "滞留分を分類する",
       "hash": "0448b01abbb0765143d0754f9d13a6da48fc8e3f"

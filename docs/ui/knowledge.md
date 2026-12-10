@@ -32,6 +32,17 @@ says better.
 **mentions** — each one the document, the version, and the passage that said
 it.
 
+**The picture.** The entity view also draws the entity's neighbourhood: the
+entity in the middle, the entities it has a relation with around it, and a line
+for each relation (hover a line for what the relation says). **Hops** widens it
+to two steps out. The picture stops at 40 entities, taken in name order, and
+says so when it did. Pressing an entity in the picture opens that entity — its
+picture, relations and mentions together. **Hide graph** turns the picture off
+and the choice is remembered in this browser; **Show graph** brings it back. It
+is the same drawing the Research tab uses for a bookmark, and the
+same rule applies: an entity or relation you have no readable mention of is not
+drawn.
+
 Entities are deduplicated per team by type and a normalised name, so
 `Acme Ltd.` and `Acme Ltd` are one entity. Entities of **different types are
 never merged**, even with the same name.

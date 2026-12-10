@@ -223,28 +223,38 @@ function rsGraph(id){ S.rs.ent = id; S.rs.hops = 1; rsGraphSwap(); }
 function rsSetHops(v){ const n = parseInt(v, 10); S.rs.hops = (n === 2) ? 2 : 1; rsGraphSwap(); }
 
 async function rsGraphHtml(id){
-  const r = await api('/api/kg/entities/' + encodeURIComponent(id) + '/graph?hops=' + S.rs.hops);
+  return entityGraphCard(id, { hops: S.rs.hops, cardId: 'rsgraphcard', svgId: 'rssvg',
+    onHops: rsSetHops, onClose: () => { S.rs.ent = null; rsGraphSwap(); }, onNode: rsGraph });
+}
+
+// ONE card for an entity's neighbourhood, with two askers: a bookmark's
+// entities here and the Knowledge tab's entity view (13-kg.js). Each asker
+// says what a hops change, a close and a node press do, because each swaps its
+// own region (NPG-10) and refocuses its own way.
+async function entityGraphCard(id, o){
+  const r = await api('/api/kg/entities/' + encodeURIComponent(id) + '/graph?hops=' + o.hops);
   if(!r.ok) return `<p class="muted">${esc(r.json.error || 'not found')}</p>`;
   const G = r.json, focus = (G.nodes || []).find(n => n.focus) || {};
-  const sel = [1, 2].map(d => `<option value="${d}"${d === S.rs.hops ? ' selected' : ''}>${d}</option>`).join('');
-  return `<div class="card" id="rsgraphcard" style="margin-top:12px">
+  const sel = [1, 2].map(d => `<option value="${d}"${d === o.hops ? ' selected' : ''}>${d}</option>`).join('');
+  return `<div class="card" id="${o.cardId}" style="margin-top:12px">
     <div class="row" style="gap:8px;align-items:flex-end">
       <div style="flex:1"><h4 style="margin:0">${esc(tRaw('rs_graph').replace('{n}', focus.name || ''))}</h4></div>
       <div style="flex:none"><label>${t('rs_hops')}</label>
-        <select data-h-change="${H(el => rsSetHops(el.value))}">${sel}</select></div>
-      <div style="flex:none"><button class="btn sm ghost" data-h-click="${H(() => { S.rs.ent = null; rsGraphSwap(); })}">${t('close')}</button></div>
+        <select data-h-change="${H(el => o.onHops(el.value))}">${sel}</select></div>
+      ${o.onClose ? `<div style="flex:none"><button class="btn sm ghost" data-h-click="${H(() => o.onClose())}">${t('close')}</button></div>` : ''}
     </div>
     <p class="muted" style="font-size:12px;margin:6px 0 0">${esc(tRaw('rs_graphcount')
       .replace('{n}', (G.nodes || []).length).replace('{e}', (G.edges || []).length))}</p>
     ${G.truncated ? `<p class="muted" style="font-size:12px">${esc(tRaw('rs_truncated').replace('{cap}', G.cap))}</p>` : ''}
-    ${entityGraphSVG(G)}</div>`;
+    ${entityGraphSVG(G, o.onNode, o.svgId)}</div>`;
 }
 
 // The drawing. `graphLayout` and `graphLabel` are 21-notegraph.js's — the same
 // seeded, fixed-tick layout — and the classes are its too, so both pictures
-// read alike. A node REFOCUSES the picture on that entity; the focus itself
+// read alike. A node REFOCUSES the picture on that entity (`onNode`, which
+// each asker supplies); the focus itself
 // has nothing to do, so it offers nothing.
-function entityGraphSVG(G){
+function entityGraphSVG(G, onNode = rsGraph, svgId = 'rssvg'){
   const nodes = (G.nodes || []).map(n => ({ id: n.id, title: n.name, type: n.type, focus: n.focus }));
   const edges = G.edges || [];
   if(!nodes.length) return '';
@@ -266,8 +276,8 @@ function entityGraphSVG(G){
     const label = `<text x="${p.x}" y="${p.y + r + 11}" class="ng-label">${esc(graphLabel(nd.title))}</text>`;
     return nd.focus
       ? `<g class="ng-g">${dot}${label}</g>`
-      : `<g class="ng-g ng-click" data-h-click="${H(() => rsGraph(nd.id))}" role="button" tabindex="0" aria-label="${esc(full)}">${dot}${label}</g>`;
+      : `<g class="ng-g ng-click" data-h-click="${H(() => onNode(nd.id))}" role="button" tabindex="0" aria-label="${esc(full)}">${dot}${label}</g>`;
   }).join('');
-  return `<svg class="ng-svg" id="rssvg" viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" role="img"
+  return `<svg class="ng-svg" id="${svgId}" viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" role="img"
       aria-label="${esc(tRaw('rs_graph').replace('{n}', (nodes.find(n => n.focus) || {}).title || ''))}">${lines}${dots}</svg>`;
 }
