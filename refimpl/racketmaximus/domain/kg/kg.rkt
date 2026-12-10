@@ -30,7 +30,7 @@
 (provide STARTER-TYPES normalize-name normalize-predicate
          kg-upsert! kg-mark-extracted! kg-list-unextracted
          kg-entity kg-find kg-neighbourhood kg-stats
-         kg-entities-on kg-graph KG-GRAPH-CAP
+         kg-entities-on kg-graph kg-overview KG-GRAPH-CAP
          ;; a plugin's delete never reaches the repository's hook, so this is the spelling it
          ;; calls. Only the wrapper is exported: the encoded id has one home in sources.rkt.
          kg-source-forget!)
@@ -547,35 +547,102 @@
                            (set! order (cons (cdr c) order))
                            (set! next (cons oe next))]))))
              (loop next (add1 depth))))
-         (define edges
-           (let ([acc (make-hash)])
-             (for* ([e (in-hash-values seen)]
-                    [r (in-list (hash-ref e 'relations))]
-                    #:when (and (hash-has-key? seen (hash-ref r 'subject_id))
-                                (hash-has-key? seen (hash-ref r 'object_id))))
-               (hash-set! acc (hash-ref r 'id)
-                          (hasheq 'id (hash-ref r 'id) 'from (hash-ref r 'subject_id)
-                                  'to (hash-ref r 'object_id) 'predicate (hash-ref r 'predicate)
-                                  'key (list (hash-ref r 'subject) (hash-ref r 'predicate)
-                                             (hash-ref r 'object) (hash-ref r 'id)))))
-             (for/list ([x (in-list (sort (hash-values acc)
-                                          (lambda (a b)
-                                            (let loop ([a (hash-ref a 'key)] [b (hash-ref b 'key)])
-                                              (cond [(null? a) #f]
-                                                    [(string<? (car a) (car b)) #t]
-                                                    [(string=? (car a) (car b)) (loop (cdr a) (cdr b))]
-                                                    [else #f])))))])
-               (hash-remove x 'key))))
+         (define edges (graph-edges seen))
          (hasheq 'focus id
                  'hops h
                  'cap cap
                  'truncated truncated
                  'nodes (for/list ([nid (in-list (reverse order))])
-                          (define e (hash-ref seen nid))
-                          (hasheq 'id nid 'name (hash-ref e 'name) 'type (hash-ref e 'type)
-                                  'focus (equal? nid id)
-                                  'mention_count (length (hash-ref e 'mentions))))
+                          (graph-node (hash-ref seen nid) (equal? nid id)))
                  'edges edges))))
+
+;; The edges among a set of drawn entities (id -> entity, as `kg-entity` answers
+;; it): a relation is drawn when `kg-entity` returned it, so it has a readable
+;; mention, AND both its ends are in the set. Sorted by (subject, predicate,
+;; object, id) so the same graph gives the same list. Two askers: one entity's
+;; neighbourhood and the team's overview.
+(define (graph-edges seen)
+  (define acc (make-hash))
+  (for* ([e (in-hash-values seen)]
+         [r (in-list (hash-ref e 'relations))]
+         #:when (and (hash-has-key? seen (hash-ref r 'subject_id))
+                     (hash-has-key? seen (hash-ref r 'object_id))))
+    (hash-set! acc (hash-ref r 'id)
+               (hasheq 'id (hash-ref r 'id) 'from (hash-ref r 'subject_id)
+                       'to (hash-ref r 'object_id) 'predicate (hash-ref r 'predicate)
+                       'key (list (hash-ref r 'subject) (hash-ref r 'predicate)
+                                  (hash-ref r 'object) (hash-ref r 'id)))))
+  (for/list ([x (in-list (sort (hash-values acc)
+                               (lambda (a b)
+                                 (let loop ([a (hash-ref a 'key)] [b (hash-ref b 'key)])
+                                   (cond [(null? a) #f]
+                                         [(string<? (car a) (car b)) #t]
+                                         [(string=? (car a) (car b)) (loop (cdr a) (cdr b))]
+                                         [else #f])))))])
+    (hash-remove x 'key)))
+
+(define (graph-node e focus?)
+  (hasheq 'id (hash-ref e 'id) 'name (hash-ref e 'name) 'type (hash-ref e 'type)
+          'focus focus? 'mention_count (length (hash-ref e 'mentions))))
+
+;; THE TEAM'S GRAPH AT A GLANCE: the best-connected part of it, for a picture
+;; with no entity chosen yet. Entities are ranked by how many relations they take
+;; part in (then name, then id), and each seed in that order is walked out to its
+;; whole connected piece before the next seed is taken, so the picture is a few
+;; clusters rather than forty unrelated dots. It stops at `cap` nodes and says
+;; so. Visibility is `kg-entity`'s, asked per node, exactly as in `kg-graph`; the
+;; ranking SQL only orders candidates and never decides what is shown.
+(define (kg-overview conn p #:cap [cap KG-GRAPH-CAP])
+  (require-perm conn p "files:read")
+  (define team (principal-team-id p))
+  (define ranked
+    (for/list ([r (in-list (query-rows conn
+                     (string-append "SELECT e.id, e.name, COUNT(r.id) FROM kg_entities e "
+                                    "JOIN kg_relations r ON r.subject_id = e.id OR r.object_id = e.id "
+                                    "WHERE e.team_id = ? GROUP BY e.id, e.name "
+                                    "ORDER BY COUNT(r.id) DESC, e.name, e.id LIMIT ?")
+                     team (* 10 cap)))])
+      (vector-ref r 0)))
+  (define memo (make-hash))
+  (define (ent id) (hash-ref! memo id (lambda () (kg-entity conn p id))))
+  (define seen (make-hash))
+  (define order '())
+  (define truncated #f)
+  (define (by-name a b)
+    (or (string<? (car a) (car b))
+        (and (string=? (car a) (car b)) (string<? (cdr a) (cdr b)))))
+  (define (add! e) (hash-set! seen (hash-ref e 'id) e) (set! order (cons (hash-ref e 'id) order)))
+  (for ([seed (in-list ranked)] #:unless (hash-has-key? seen seed) #:break truncated)
+    (define se (ent seed))
+    (when se
+      (cond
+        [(>= (hash-count seen) cap) (set! truncated #t)]
+        [else
+         (add! se)
+         (let loop ([queue (list se)])
+           (when (and (pair? queue) (not truncated))
+             (define e (car queue))
+             (define cands
+               (sort (remove-duplicates
+                      (for/list ([r (in-list (hash-ref e 'relations))])
+                        (if (equal? (hash-ref r 'direction) "out")
+                            (cons (hash-ref r 'object) (hash-ref r 'object_id))
+                            (cons (hash-ref r 'subject) (hash-ref r 'subject_id)))))
+                     by-name))
+             (define added
+               (for/list ([c (in-list cands)]
+                          #:unless (hash-has-key? seen (cdr c))
+                          #:break truncated
+                          [oe (in-value (ent (cdr c)))]
+                          #:when oe
+                          #:unless (and (>= (hash-count seen) cap) (begin (set! truncated #t) #t)))
+                 (add! oe)
+                 oe))
+             (loop (append (cdr queue) added))))])))
+  (hasheq 'cap cap
+          'truncated truncated
+          'nodes (for/list ([nid (in-list (reverse order))]) (graph-node (hash-ref seen nid) #f))
+          'edges (graph-edges seen)))
 
 (define (kg-stats conn p)
   (require-perm conn p "files:read")

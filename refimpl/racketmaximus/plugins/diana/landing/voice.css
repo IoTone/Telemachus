@@ -21,6 +21,8 @@ input { flex: 1; font: inherit; color: var(--ink); background: var(--panel); bor
 .note { color: var(--muted); font-size: .85rem; }
 .cite { font-size: .85rem; color: var(--muted); margin-top: 4px; }
 .cite summary { cursor: pointer; color: var(--accent); }
+.entities { font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
+.entities a { color: var(--accent); }
 #status { min-height: 1.4em; color: var(--muted); font-size: .85rem; }
 #status.bad { color: var(--bad); }
 #talk { font: inherit; font-size: 1.1rem; font-weight: 600; width: 100%; padding: 18px; border: 0;

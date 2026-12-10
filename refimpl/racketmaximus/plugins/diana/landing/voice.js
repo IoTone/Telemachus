@@ -225,6 +225,21 @@
     a.appendChild(el('p', null, j.spoken || j.answer));
     if (j.reason === 'nothing-relevant') a.appendChild(el('p', 'note', 'Nothing in “' + j.corpus + '” was close to that question.'));
     else if (j.reason === 'uncited') a.appendChild(el('p', 'note', 'This answer did not cite a document, so treat it with care.'));
+    // The signed-in page only: the entities this answer names, each a link to its
+    // picture on the console's Knowledge tab. The public page is never sent any.
+    if ((j.entities || []).length) {
+      const g = el('p', 'entities', 'In the knowledge graph: ');
+      j.entities.forEach((x, i) => {
+        if (i) g.appendChild(document.createTextNode(' · '));
+        const link = el('a', null, x.name);
+        link.href = '/#/knowledge/entity/' + encodeURIComponent(x.id);
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.title = x.type;
+        g.appendChild(link);
+      });
+      a.appendChild(g);
+    }
     for (const c of j.citations || []) {
       const d = el('details', 'cite');
       d.appendChild(el('summary', null, c.key.replace(/^.*\//, '')));

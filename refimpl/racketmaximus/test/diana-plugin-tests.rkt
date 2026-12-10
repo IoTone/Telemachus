@@ -3,10 +3,11 @@
 ;; Gemini tool declarations becoming OpenAI's. The routes themselves need a model,
 ;; a transcriber and a speech server, so they are driven over HTTP by
 ;; test/diana-smoke.py against a staged instance (scripts/stage-voice.sh).
-(require rackunit json
+(require rackunit json racket/string
          (only-in "../plugins/diana/main.rkt" pcm->wav wav->pcm normalize-tools routes
                   gemini->messages drop-heard-line tidy-reply mime-rate plain-words
-                  corpus-prefix spoken-text compose-ask fit-passages prompt-token-estimate answer-voice))
+                  corpus-prefix spoken-text compose-ask fit-passages prompt-token-estimate answer-voice
+                  answer-entities))
 
 (test-case "pcm->wav then wav->pcm gives back the samples, the rate, mono and 16 bits"
   (define pcm (apply bytes (for/list ([i (in-range 200)]) (modulo (* i 7) 256))))
@@ -180,3 +181,17 @@
       (check-equal? (answer-voice "af_bella" "残心とは何ですか。") "af_bella")))
   (with-ja #f
     (lambda () (check-equal? (answer-voice #f "残心とは何ですか。") #f))))
+
+(test-case "an answer links the entities it names, in the order it names them, once each"
+  (define (e id name) (hasheq 'id id 'name name 'type "concept"))
+  (define cands (list (e "1" "Kendo") (e "2" "Shinai") (e "3" "Bogu") (e "1" "Kendo")
+                      (e "4" "剣道") (e "5" "道") (e "6" "Never mentioned")))
+  (define got (answer-entities "A shinai is the bamboo sword of kendo; 剣道 uses bogu too." cands))
+  (check-equal? (map (lambda (x) (hash-ref x 'name)) got) '("Shinai" "Kendo" "剣道" "Bogu")
+                "case-insensitive, by first position, one per id, and only names she said")
+  (check-false (member "道" (map (lambda (x) (hash-ref x 'name)) got))
+               "a one-character name never matches: a single kanji would match half of any Japanese answer")
+  (check-equal? (answer-entities "nothing here" cands) '())
+  (check-equal? (length (answer-entities (string-append* (for/list ([i 12]) (format "n~a " i)))
+                                         (for/list ([i 12]) (e (format "~a" i) (format "n~a" i)))))
+                8 "at most eight links"))

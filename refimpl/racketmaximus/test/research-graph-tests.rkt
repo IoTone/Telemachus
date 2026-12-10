@@ -164,3 +164,48 @@
   (check-equal? (names (kg-graph c alice a #:hops 2)) '("A" "B" "C"))
   (check-equal? (hash-ref (kg-graph c alice a #:hops 9) 'hops) 2 "clamped to two, never the whole graph")
   (check-equal? (hash-ref (kg-graph c alice a #:hops 0) 'hops) 1 "and never zero, which would draw one dot"))
+
+;; ---- the team's overview (GET /api/kg/overview) --------------------------------
+
+(test-case "the overview starts at the best-connected entity and walks its whole piece first"
+  (define-values (c tid alice bob up!) (world))
+  (define d (up! alice "two-clusters.txt" "doc"))
+  ;; a big cluster around Hub (three spokes) and a small pair, plus a loner with
+  ;; no relation at all, which an overview never draws
+  (kg-upsert! c tid (hash-ref d 'id) (hash-ref d 'version_id)
+              (hasheq 'entities (list (ent "concept" "Hub" "h") (ent "concept" "Spoke 1" "1")
+                                      (ent "concept" "Spoke 2" "2") (ent "concept" "Spoke 3" "3")
+                                      (ent "concept" "Pair A" "pa") (ent "concept" "Pair B" "pb")
+                                      (ent "concept" "Loner" "lo"))
+                      'relations (list (rel "Hub" "links" "Spoke 1" "s1") (rel "Hub" "links" "Spoke 2" "s2")
+                                       (rel "Spoke 2" "links" "Spoke 3" "s3")
+                                       (rel "Pair A" "links" "Pair B" "s4"))))
+  (define g (kg-overview c alice))
+  (check-equal? (names g) '("Hub" "Spoke 1" "Spoke 2" "Spoke 3" "Pair A" "Pair B")
+                "the hub, its piece in walk order, then the next piece; the loner is not drawn")
+  (check-false (hash-ref g 'truncated))
+  (check-equal? (length (hash-ref g 'edges)) 4)
+  (check-false (ormap (lambda (n) (hash-ref n 'focus)) (hash-ref g 'nodes)) "an overview has no focus")
+
+  (define small (kg-overview c alice #:cap 3))
+  (check-equal? (names small) '("Hub" "Spoke 1" "Spoke 2") "the cap cuts the first piece by name")
+  (check-true (hash-ref small 'truncated) "and says it did")
+  (check-equal? (names (kg-overview c alice #:cap 3)) (names small) "the same answer twice"))
+
+(test-case "the overview draws only what the caller has a readable mention of"
+  (define-values (c tid alice bob up!) (world))
+  (define report (up! alice "reports/q3.txt" "report"))
+  (define memo (up! alice "hr/memo.txt" "memo" #:vis "private"))
+  (kg-upsert! c tid (hash-ref report 'id) (hash-ref report 'version_id)
+              (hasheq 'entities (list (ent "organization" "Acme" "a") (ent "person" "Ada" "b"))
+                      'relations (list (rel "Ada" "works_at" "Acme" "s1"))))
+  (kg-upsert! c tid (hash-ref memo 'id) (hash-ref memo 'version_id)
+              (hasheq 'entities (list (ent "organization" "Acme" "a") (ent "concept" "Salary band" "d")
+                                      (ent "concept" "Bonus" "e"))
+                      'relations (list (rel "Acme" "sets" "Salary band" "s2")
+                                       (rel "Salary band" "includes" "Bonus" "s3"))))
+  (check-equal? (sort (names (kg-overview c alice)) string<?) '("Acme" "Ada" "Bonus" "Salary band"))
+  (define gb (kg-overview c bob))
+  (check-equal? (sort (names gb) string<?) '("Acme" "Ada")
+                "a piece only a private document states is not drawn for a colleague")
+  (check-equal? (preds gb) '("works_at")))

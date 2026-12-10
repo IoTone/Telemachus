@@ -2339,6 +2339,24 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/kg/overview": {
+      "get": {
+        "description": "The best-connected part of the team's graph as nodes and edges, for a picture with no entity chosen: entities ranked by how many relations they take part in, each walked out to its connected piece, stopping at `cap` nodes and reporting `truncated` when it did. A node or an edge appears only under the mention rule.",
+        "operationId": "get.api.kg.overview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "kg"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "kg-overview",
+        "x-tmach-permission": "files:read",
+        "x-tmach-permission-checked": "role"
+      }
+    },
     "/api/l10n/coverage": {
       "get": {
         "description": "Per-locale coverage of the Localization Manager's catalog: total, approved, machine, missing, stale.",

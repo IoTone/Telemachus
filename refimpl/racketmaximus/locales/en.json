@@ -1935,6 +1935,14 @@
       "text": "Hide graph",
       "hash": "0a1c333fc22bd186b51a80337219ce84a9a8e7e9"
     },
+    "ui.kg_overview": {
+      "text": "The best-connected entities",
+      "hash": "ab59adcbf0edb6ae4ed8998baab7d9979619664a"
+    },
+    "ui.kg_overviewtrunc": {
+      "text": "Showing the {cap} best-connected entities. There are more.",
+      "hash": "d8f898f1fa4e6845fd5a86e9bf8e5d81c95fb9a8"
+    },
     "doc.workflow.classify-backfill.name": {
       "text": "Classify a backlog",
       "hash": "0448b01abbb0765143d0754f9d13a6da48fc8e3f"
@@ -1950,6 +1958,10 @@
     "doc.route.post.api.x.integrator-demo.eta": {
       "text": "Estimated days for {lane}.",
       "hash": "49ca6d4a241734f256e80e0d3927afab75a7a778"
+    },
+    "doc.route.get.api.kg.overview": {
+      "text": "The best-connected part of the team's graph as nodes and edges, for a picture with no entity chosen: entities ranked by how many relations they take part in, each walked out to its connected piece, stopping at `cap` nodes and reporting `truncated` when it did. A node or an edge appears only under the mention rule.",
+      "hash": "5b0cf01a17770a07b8e628804ebce5b95f3be37c"
     },
     "doc.route.get.api.kg.entities.id.graph": {
       "text": "An entity's neighbourhood as nodes and edges, for a drawing: `?hops=` 1 or 2, clamped. The walk takes neighbours in name order and stops at `cap` nodes, reporting `truncated` when it did, so the same graph gives the same picture on every instance. A node or an edge appears only under the mention rule — a fact the caller has no readable mention of is not drawn. An entity the caller cannot see and one that does not exist are the same 404.",
