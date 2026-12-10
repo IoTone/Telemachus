@@ -40,6 +40,7 @@ function routeFromState(){
   const tab = S.tab || 'chat';
   if (tab === 'workflows' && S.wfRun) return '#/workflows/runs/' + encodeURIComponent(S.wfRun);
   if (tab === 'repository' && S.repoDetail) return '#/repository/' + encodeURIComponent(S.repoDetail);
+  if (tab === 'knowledge' && S.kg && S.kg.sel) return '#/knowledge/entity/' + encodeURIComponent(S.kg.sel);
   if (tab === 'admin' || tab === 'health'){
     // the queue's filter and page, which is what makes "look at page 7 of the
     // queue, filtered to queued" a thing one person can send another
@@ -69,6 +70,7 @@ function applyRoute(hash){
   let wfRun = null, repoDetail = null, qFilter = {}, qOffset = 0;
   if (tab === 'workflows' && seg[1] === 'runs' && seg[2]) wfRun = seg[2];
   if (tab === 'repository' && seg[1]) repoDetail = seg[1];
+  const kgSel = (tab === 'knowledge' && seg[1] === 'entity' && seg[2]) ? seg[2] : null;
   if ((tab === 'admin' || tab === 'health') && seg[1] === 'queue'){
     const p = new URLSearchParams(query);
     for (const k of ['status','kind']) { const v = p.get(k); if (v) qFilter[k] = v; }
@@ -78,6 +80,7 @@ function applyRoute(hash){
     qOffset = (page - 1) * QPAGE;
   }
   S.tab = tab; S.wfRun = wfRun; S.repoDetail = repoDetail;
+  if (tab === 'knowledge' && S.kg) S.kg.sel = kgSel;
   S.qFilter = qFilter; S.qOffset = qOffset;
   return true;
 }

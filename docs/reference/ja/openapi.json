@@ -2339,6 +2339,24 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/kg/overview": {
+      "get": {
+        "description": "チームのグラフのうち最もつながりの多い部分を、エンティティをまだ選んでいないときの図のために、ノードとエッジとして返します。エンティティは関係の数で順位付けし、それぞれをつながっている範囲までたどります。`cap` 個のノードで打ち切り、打ち切った場合は `truncated` で知らせます。ノードとエッジは言及ルールに従ってのみ表示されます。",
+        "operationId": "get.api.kg.overview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "kg"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "kg-overview",
+        "x-tmach-permission": "files:read",
+        "x-tmach-permission-checked": "role"
+      }
+    },
     "/api/l10n/coverage": {
       "get": {
         "description": "ローカライゼーションマネージャーのカタログのロケール別カバレッジ：総数、承認済み、機械翻訳、未翻訳、古いもの。",

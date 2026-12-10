@@ -201,6 +201,8 @@
   "ui.kg_norelations": "No relations yet.",
   "ui.kg_showgraph": "Show graph",
   "ui.kg_hidegraph": "Hide graph",
+  "ui.kg_overview": "The best-connected entities",
+  "ui.kg_overviewtrunc": "Showing the {cap} best-connected entities. There are more.",
   "ui.kg_queued": "Extraction queued",
   "ui.kg_relations": "relations",
   "ui.kg_search": "Find an entity",

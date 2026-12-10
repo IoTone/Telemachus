@@ -513,6 +513,7 @@
 
    ;; ---- knowledge graph ---------------------------------------------------------------
    (R "GET" "/api/kg/entities" 'kg-entities #:perm "files:read" #:doc "Find entities by ?q= and ?type=; only those with a mention the caller can read.")
+   (R "GET" "/api/kg/overview" 'kg-overview #:perm "files:read" #:doc "The best-connected part of the team's graph as nodes and edges, for a picture with no entity chosen: entities ranked by how many relations they take part in, each walked out to its connected piece, stopping at `cap` nodes and reporting `truncated` when it did. A node or an edge appears only under the mention rule.")
    (R "GET" "/api/kg/entities/:id/graph" 'kg-graph #:perm "files:read" #:scope 'resource #:doc "An entity's neighbourhood as nodes and edges, for a drawing: `?hops=` 1 or 2, clamped. The walk takes neighbours in name order and stops at `cap` nodes, reporting `truncated` when it did, so the same graph gives the same picture on every instance. A node or an edge appears only under the mention rule — a fact the caller has no readable mention of is not drawn. An entity the caller cannot see and one that does not exist are the same 404.")
    (R "GET" "/api/kg/entities/:id" 'kg-entity #:perm "files:read" #:scope 'resource #:doc "One entity with its relations and mentions, each mention filtered by the source document's visibility.")
    (R "POST" "/api/kg/extract" 'kg-extract #:perm "workflows:run" #:feature "workflows" #:doc "Queue the index-knowledge workflow over the team's unextracted documents.")

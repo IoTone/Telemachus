@@ -32,13 +32,23 @@ says better.
 **mentions** — each one the document, the version, and the passage that said
 it.
 
+**The overview.** Before you choose an entity, the tab draws **The
+best-connected entities**: the team's graph starting from the entity with the
+most relations, each walked out to its whole connected piece before the next is
+started, up to 40 entities. An entity with no relation is not drawn there; it is
+still in the list. Pressing an entity in the overview opens it.
+
+**A link to an entity.** An open entity has its own address,
+`#/knowledge/entity/<id>`, so it can be sent to somebody, and Diana's signed-in
+page links the entities her answer names to it.
+
 **The picture.** The entity view also draws the entity's neighbourhood: the
 entity in the middle, the entities it has a relation with around it, and a line
 for each relation (hover a line for what the relation says). **Hops** widens it
 to two steps out. The picture stops at 40 entities, taken in name order, and
 says so when it did. Pressing an entity in the picture opens that entity — its
-picture, relations and mentions together. **Hide graph** turns the picture off
-and the choice is remembered in this browser; **Show graph** brings it back. It
+picture, relations and mentions together. **Hide graph**, beside the search, turns both
+pictures off and the choice is remembered in this browser; **Show graph** brings it back. It
 is the same drawing the Research tab uses for a bookmark, and the
 same rule applies: an entity or relation you have no readable mention of is not
 drawn.

@@ -1972,6 +1972,19 @@
     (define en (file->string (build-path console-dir "../ui-strings.json")))
     (check-true (and (regexp-match? (regexp (string-append "\"ui\\." k "\"")) en) #t) k)))
 
+(test-case "the Knowledge tab opens on the team's overview, and an entity is a link"
+  (define kg (console-code "13-kg.js"))
+  (define rt (console-code "19-route.js"))
+  (check-true (and (regexp-match? #rx"/api/kg/overview" kg) #t))
+  (check-true (and (regexp-match? #rx"id=\"kgoverview\"" kg) #t))
+  (check-true (and (regexp-match? #px"entityGraphSVG\\(G, kgOpen," kg) #t)
+              "the overview is the shared drawing, and a node opens that entity")
+  ;; the address bar is written by renderTab alone (#230's one seam), so opening
+  ;; an entity re-renders rather than writing the URL itself
+  (check-true (and (regexp-match? #px"S[.]kg[.]sel=id; await renderTab\\(\\)" (fn-body "kgOpen")) #t))
+  (check-true (and (regexp-match? #rx"#/knowledge/entity/" rt) #t) "the entity has a URL")
+  (check-true (and (regexp-match? #px"seg\\[1\\] === 'entity'" rt) #t) "…and the URL opens it"))
+
 (test-case "the Research tab is shown only to somebody who may use it"
   (define body (fn-body "visibleTabs"))
   (check-true (and body (regexp-match? #px"canPerm\\('research:use'\\)\\) tabs\\.splice" body) #t)

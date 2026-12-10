@@ -27,20 +27,29 @@ async function knowledgeView(){
         <div style="flex:1"><label>${t('kg_type')}</label>
           <select id="kgtype"><option value="">${t('kg_alltypes')}</option>${types.map(x=>`<option value="${esc(x)}"${S.kg.type===x?' selected':''}>${esc(x)}</option>`).join('')}</select></div>
         <div style="flex:none"><button class="btn" data-h-click="${H((el,ev)=>kgSearch())}">${t('search')}</button>
-          ${canPerm('workflows:run')?`<button class="btn ghost" data-h-click="${H((el,ev)=>kgExtract())}">${t('kg_extract')}</button>`:''}</div>
+          ${canPerm('workflows:run')?`<button class="btn ghost" data-h-click="${H((el,ev)=>kgExtract())}">${t('kg_extract')}</button>`:''}
+          <button class="btn ghost" id="kggraphbtn" data-h-click="${H((el,ev)=>kgToggleGraph())}">${t(S.kg.graph?'kg_hidegraph':'kg_showgraph')}</button></div>
       </div>
       ${ents.length?`<table style="margin-top:10px"><thead><tr><th>${t('kg_entity')}</th><th>${t('kg_type')}</th><th>${t('kg_relations')} · ${t('kg_mentions')}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
                    :`<p class="muted" style="margin-top:10px">${t('kg_none')}</p>`}
     </div>
+    <div id="kgoverview">${S.kg.graph?await kgOverviewHtml():''}</div>
     <div id="kgdetail">${S.kg.sel?await kgDetailHtml(S.kg.sel):''}</div>`;
 }
 function kgSearch(){ S.kg.q=val('kgq'); S.kg.type=val('kgtype'); S.kg.sel=null; renderTab(); }
-async function kgOpen(id){ S.kg.sel=id; const el=document.getElementById('kgdetail'); if(el){ el.innerHTML=await kgDetailHtml(id); revealEl('kgdetail'); } }
+// Opening and closing an entity go through `renderTab()`, the one seam that writes
+// the address bar (#230), so `#/knowledge/entity/<id>` is a link somebody can send
+// and Diana's answers use. A same-tab render keeps the old content until the new
+// lands (#321), so this does not flash.
+async function kgOpen(id){ S.kg.sel=id; await renderTab(); revealEl('kgdetail'); }
+async function kgClose(){ S.kg.sel=null; await renderTab(); }
 // A hops change or a toggle swaps the picture, not the tab (NPG-10): the search
 // box above is a plain input.
 async function kgGraphSwap(){
   const el=document.getElementById('kggraph');
   if(el) el.innerHTML = (S.kg.sel && S.kg.graph) ? await kgGraphHtml(S.kg.sel) : '';
+  const ov=document.getElementById('kgoverview');
+  if(ov) ov.innerHTML = S.kg.graph ? await kgOverviewHtml() : '';
   const b=document.getElementById('kggraphbtn');
   if(b) b.textContent = tRaw(S.kg.graph ? 'kg_hidegraph' : 'kg_showgraph');
 }
@@ -49,6 +58,21 @@ function kgToggleGraph(){
   S.kg.graph=!S.kg.graph;
   try { localStorage.setItem('tmx_kggraph', S.kg.graph ? 'on' : 'off'); } catch (e) {}
   kgGraphSwap();
+}
+// THE TEAM'S GRAPH AT A GLANCE, before anybody has chosen an entity: the
+// best-connected part of it (`GET /api/kg/overview`). A node opens that entity.
+// Nothing is drawn when the team has no relations yet; the list says why.
+async function kgOverviewHtml(){
+  const r=await api('/api/kg/overview');
+  if(!r.ok) return '';
+  const G=r.json;
+  if(!(G.nodes||[]).length) return '';
+  return `<div class="card" id="kgovcard" style="margin-top:12px">
+    <h4 style="margin:0">${t('kg_overview')}</h4>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">${esc(tRaw('rs_graphcount')
+      .replace('{n}',G.nodes.length).replace('{e}',(G.edges||[]).length))}</p>
+    ${G.truncated?`<p class="muted" style="font-size:12px">${esc(tRaw('kg_overviewtrunc').replace('{cap}',G.cap))}</p>`:''}
+    ${entityGraphSVG(G, kgOpen, 'kgovsvg', tRaw('kg_overview'))}</div>`;
 }
 // A node refocuses the whole entity view, relations and mentions included.
 function kgGraphHtml(id){
@@ -74,8 +98,7 @@ async function kgDetailHtml(id){
   return `<div class="card" style="margin-top:14px">
     <div class="row" style="justify-content:space-between;align-items:center">
       <h3 style="margin:0">${esc(e.name)} <span class="badge">${esc(e.type)}</span></h3>
-      <div style="flex:none"><button class="btn sm ghost" id="kggraphbtn" data-h-click="${H((el,ev)=>kgToggleGraph())}">${t(S.kg.graph?'kg_hidegraph':'kg_showgraph')}</button>
-        <button class="btn sm ghost" data-h-click="${H((el,ev)=>{S.kg.sel=null;document.getElementById('kgdetail').innerHTML=''})}">${t('close')}</button></div></div>
+      <div style="flex:none"><button class="btn sm ghost" data-h-click="${H((el,ev)=>kgClose())}">${t('close')}</button></div></div>
     ${e.description?`<p class="muted" style="margin:6px 0 0">${esc(e.description)}</p>`:''}
     <div id="kggraph">${S.kg.graph?await kgGraphHtml(id):''}</div>
     <h4 style="margin:12px 0 6px">${t('kg_relations')}</h4>

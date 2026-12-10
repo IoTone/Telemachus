@@ -10,7 +10,7 @@
          ep-documents-get ep-documents-update ep-documents-delete
          ep-notes-get ep-notes-update ep-notes-delete ep-notes-share
          ep-note-tags ep-notes-autotag ep-note-links ep-notes-graph ep-notes-tidy ep-notes-import
-         ep-search ep-kg-entities ep-kg-entity ep-kg-graph ep-kg-extract)
+         ep-search ep-kg-entities ep-kg-entity ep-kg-graph ep-kg-overview ep-kg-extract)
 
 (require racket/string
          web-kit
@@ -28,7 +28,7 @@
          ;; #239: a project is a key prefix, so the folder list is derived there
          (only-in "../../domain/repo/repo.rkt" repo-prefixes)
          (only-in "../../domain/apps/search.rkt" search-all search-passages)
-         (only-in "../../domain/kg/kg.rkt" STARTER-TYPES kg-entity kg-find kg-stats kg-graph)
+         (only-in "../../domain/kg/kg.rkt" STARTER-TYPES kg-entity kg-find kg-stats kg-graph kg-overview)
          (only-in "../../domain/flow/run.rkt" flow-def-by-slug flow-run-start!)
          (only-in "../../domain/i18n/i18n.rkt" t)
          "../kit.rkt")
@@ -366,6 +366,10 @@
                 (if (exact-integer? n) n 1)))
     (define g (kg-graph db-conn p id #:hops h))
     (if g (json-response g) (err "not found" 404)))))
+
+(define (ep-kg-overview req)
+  (with-auth req (lambda (p)
+    (json-response (kg-overview db-conn p)))))
 
 (define (ep-kg-extract req)
   (with-auth req (lambda (p)

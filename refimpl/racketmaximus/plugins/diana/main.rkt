@@ -49,6 +49,7 @@
          (only-in "../../domain/repo/passages.rkt" passages-for)
          (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?)
          (only-in "../../domain/kg/kg-tools.rkt" cjk-char?)
+         (only-in "../../domain/kg/kg.rkt" kg-entities-on)
          (only-in "../../config.rkt" tmach-env))
 
 (provide routes
@@ -56,7 +57,8 @@
          ask-corpus corpus-prefix
          ;; exported for the test: the pure halves
          pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words
-         compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate answer-voice)
+         compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate answer-voice
+         answer-entities)
 
 ;; ---- audio ---------------------------------------------------------------------
 
@@ -623,13 +625,58 @@
       (hasheq 'role (hash-ref m 'role) 'content (hash-ref m 'content))))
   (if (> (length ok) ASK-HISTORY) (list-tail ok (- (length ok) ASK-HISTORY)) ok))
 
+;; THE ENTITIES AN ANSWER TALKS ABOUT, so the signed-in page can link each one
+;; to its picture on the Knowledge tab. The candidates are the entities the
+;; knowledge graph recorded on the CITED documents (`kg-entities-on`, which asks
+;; `can?` on each one), and an entity is kept when its name appears in the answer
+;; itself, case-insensitively — what she said, not everything the documents
+;; mention. Ordered by where the name first appears, one per id, at most
+;; ANSWER-ENTITIES-MAX, and a name of one character is never matched (a single
+;; kanji would match half of any Japanese answer).
+(define ANSWER-ENTITIES-MAX 8)
+(define (answer-entities answer candidates)
+  (define low (string-downcase answer))
+  (define hits
+    (for*/list ([c (in-list candidates)]
+                [n (in-value (string-downcase (hash-ref c 'name "")))]
+                #:when (>= (string-length n) 2)
+                [at (in-value (let ([m (regexp-match-positions (regexp-quote n) low)]) (and m (caar m))))]
+                #:when at)
+      (cons at c)))
+  (define seen (make-hash))
+  (define ordered
+    (for/list ([h (in-list (sort hits (lambda (a b) (or (< (car a) (car b))
+                                                         (and (= (car a) (car b))
+                                                              (> (string-length (hash-ref (cdr a) 'name))
+                                                                 (string-length (hash-ref (cdr b) 'name))))))))]
+               #:unless (hash-ref seen (hash-ref (cdr h) 'id) #f))
+      (hash-set! seen (hash-ref (cdr h) 'id) #t)
+      (hasheq 'id (hash-ref (cdr h) 'id) 'name (hash-ref (cdr h) 'name) 'type (hash-ref (cdr h) 'type))))
+  (if (> (length ordered) ANSWER-ENTITIES-MAX) (take ordered ANSWER-ENTITIES-MAX) ordered))
+
+;; The impure half: the candidates from the cited documents. A link is a
+;; convenience beside the answer, so a failure here costs the links and never
+;; the answer — and nothing is asked when nothing was cited.
+(define (cited-entities conn p text citations)
+  (with-handlers ([exn:fail? (lambda (e) (eprintf "diana: entity links skipped: ~a\n" (exn-message e)) '())])
+    (answer-entities
+     text
+     (for*/list ([c (in-list citations)]
+                 [on (in-value (kg-entities-on conn p (hash-ref c 'object_id)))]
+                 #:when on
+                 [e (in-list (hash-ref on 'entities))])
+       e))))
+
 (define (ms-since t0) (inexact->exact (round (- (current-inexact-milliseconds) t0))))
 
 ;; ONE answer for both doors. `p` is the caller on the signed-in route and the
 ;; publisher on the public one; `admit-object?` is the public door's extra rule
 ;; (only documents that are not private) and lets everything through here.
 ;; Audio is never kept for an `ask`: a question to a corpus is not a voice note.
-(define (ask-corpus conn p b #:prefix prefix #:admit-object? [admit? (lambda (_) #t)])
+(define (ask-corpus conn p b #:prefix prefix #:admit-object? [admit? (lambda (_) #t)]
+                    ;; the signed-in page links the entities an answer names to the console's
+                    ;; Knowledge tab; the public door has no console to link to, so it asks for none
+                    #:entities? [entities? #f])
   (define t0 (current-inexact-milliseconds))
   (define-values (heard _o) (transcript-of conn p (hash-set b 'keep_audio #f)))
   (define t-heard (ms-since t0))
@@ -695,11 +742,12 @@
                     (cons 'model mdl)
                     (cons 'timings (hasheq 'transcribe t-heard 'retrieve t-found 'answer t-answered
                                            'speak (ms-since t3))))
+              (if entities? (list (cons 'entities (cited-entities conn p text citations))) '())
               (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]))
 
 (define (ask conn p args)
   (define b (body-of args))
-  (ask-corpus conn p b #:prefix (corpus-prefix (hash-ref b 'corpus #f))))
+  (ask-corpus conn p b #:prefix (corpus-prefix (hash-ref b 'corpus #f)) #:entities? #t))
 
 (define routes
   (list (list "POST" "/turn" "chat:use" turn

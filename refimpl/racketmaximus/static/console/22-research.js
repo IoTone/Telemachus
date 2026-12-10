@@ -254,7 +254,7 @@ async function entityGraphCard(id, o){
 // read alike. A node REFOCUSES the picture on that entity (`onNode`, which
 // each asker supplies); the focus itself
 // has nothing to do, so it offers nothing.
-function entityGraphSVG(G, onNode = rsGraph, svgId = 'rssvg'){
+function entityGraphSVG(G, onNode = rsGraph, svgId = 'rssvg', label = null){
   const nodes = (G.nodes || []).map(n => ({ id: n.id, title: n.name, type: n.type, focus: n.focus }));
   const edges = G.edges || [];
   if(!nodes.length) return '';
@@ -279,5 +279,5 @@ function entityGraphSVG(G, onNode = rsGraph, svgId = 'rssvg'){
       : `<g class="ng-g ng-click" data-h-click="${H(() => onNode(nd.id))}" role="button" tabindex="0" aria-label="${esc(full)}">${dot}${label}</g>`;
   }).join('');
   return `<svg class="ng-svg" id="${svgId}" viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" role="img"
-      aria-label="${esc(tRaw('rs_graph').replace('{n}', (nodes.find(n => n.focus) || {}).title || ''))}">${lines}${dots}</svg>`;
+      aria-label="${esc(label != null ? label : tRaw('rs_graph').replace('{n}', (nodes.find(n => n.focus) || {}).title || ''))}">${lines}${dots}</svg>`;
 }
