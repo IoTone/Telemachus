@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ask Diana</title>
+<!-- Diana's signed-in voice page, served at /api/x/diana/bundle/ to a caller with
+     a session (opened from the console, which hands it a ticket). It asks
+     /api/x/diana/ask as that caller, so what she can quote is what the caller may
+     read. The script and stylesheet are shared with the public page and live in
+     diana's public landing directory; see voice.js. -->
+<link rel="stylesheet" href="/beta/bundle/diana/voice.css">
+</head>
+<body data-endpoint="/api/x/diana/ask" data-auth="bearer">
+<main>
+  <header>
+    <h1>Ask Diana</h1>
+    <p>She answers from your team's documents in one folder, and says where she read it.</p>
+  </header>
+  <label>Folder <input id="corpus" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+  <section id="log" aria-live="polite"></section>
+  <div id="status" role="status"></div>
+  <button id="talk" type="button">Tap to talk</button>
+  <form id="ask"><input id="text" placeholder="…or type a question" autocomplete="off"><button id="send" type="submit">Ask</button></form>
+</main>
+<script src="/beta/bundle/diana/voice.js"></script>
+</body>
+</html>

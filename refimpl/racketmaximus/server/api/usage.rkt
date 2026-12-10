@@ -32,7 +32,7 @@
              ;; things. A limit that is enforced and not reported is worse than
              ;; one that is neither — orgs.rkt's own line, on the other tier.
              'quota (for/list ([dim (in-list '("ai.tokens.total" "ai.requests" "ai.judgments.total" "ai.embeddings.total"
-                                                 "ai.help.total" "ai.transcriptions.total"
+                                                 "ai.help.total" "ai.transcriptions.total" "ai.speech.total"
                                                  "ai.concurrency" "feed.fetches"
                                                  "mail.notifications" "mail.external"
                                                  "research.fetches"))])

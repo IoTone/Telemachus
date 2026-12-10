@@ -61,7 +61,9 @@
          ;; name, for EMB-1's reason twice over (a transcription model is neither
          ;; a chat model nor an embedding one).
          transcribe-exchange transcribe-configured? transcribe-model
-         transcription-text multipart-body)
+         transcription-text multipart-body
+         ;; VAG-5: text to speech, the fourth seam, OpenAI's `/v1/audio/speech`
+         speak-exchange speech-configured? speech-model speech-voice)
 
 ;; PULL-5: a named executor that is not a push backend may be a PULL executor. The
 ;; server installs a router (name messages temperature response-format) -> (cons
@@ -204,6 +206,9 @@
     [("embedding") (hasheq 'what "embedding" 'url "TMACH_EMBED_URL" 'model "TMACH_EMBED_MODEL"
                            'key "TMACH_EMBED_KEY" 'named? (and (tmach-env "EMBED_MODEL") #t)
                            'path "/v1/embeddings")]
+    [("speech") (hasheq 'what "speech" 'url "TMACH_SPEECH_URL" 'model "TMACH_SPEECH_MODEL"
+                        'key "TMACH_SPEECH_KEY" 'named? (and (tmach-env "SPEECH_MODEL") #t)
+                        'path "/v1/audio/speech")]
     [else (hasheq 'what "transcription" 'url "TMACH_TRANSCRIBE_URL" 'model "TMACH_TRANSCRIBE_MODEL"
                   'key "TMACH_TRANSCRIBE_KEY" 'named? (and (tmach-env "TRANSCRIBE_MODEL") #t)
                   'path "/v1/audio/transcriptions")]))
@@ -535,6 +540,18 @@
 (define (transcribe-model) (or (tmach-env "TRANSCRIBE_MODEL") "whisper-1"))
 (define (transcribe-key)   (tmach-env "TRANSCRIBE_KEY"))
 (define (transcribe-configured?) (and (transcribe-url) #t))
+
+;; ---- text to speech (VAG-5) ---------------------------------------------------
+;;
+;; The fourth seam and the third to get its own endpoint and model name, for
+;; VOICE-1's reason: a speech model is Kokoro or Piper, never a chat model. The
+;; VOICE is the seam's too, because which voices exist is the server's fact and a
+;; caller naming one the server lacks should be told by that server.
+(define (speech-url)   (tmach-env "SPEECH_URL"))
+(define (speech-model) (or (tmach-env "SPEECH_MODEL") "tts-1"))
+(define (speech-voice) (tmach-env "SPEECH_VOICE"))
+(define (speech-key)   (tmach-env "SPEECH_KEY"))
+(define (speech-configured?) (and (speech-url) #t))
 
 (define (model-configured?) (and (model-url) #t))
 (define (model-info)
@@ -901,6 +918,61 @@
           (let ([d (hash-ref resp 'duration #f)]) (and (real? d) (exact->inexact d)))
           (let ([l (hash-ref resp 'language #f)]) (and (string? l) l))
           url mdl))
+
+;; speak-exchange : the ONE place a SPEECH request leaves this process (VAG-5).
+;;
+;; The egress check, the request log and the transport error classification are
+;; `transcribe-exchange`'s, in the same order. What is logged is the TEXT that was
+;; spoken, as a message, so it is digested like a chat prompt (RED-18) and never
+;; stored; the audio that came back is not logged at all.
+;;
+;; WAV is asked for rather than raw PCM, because the header is the only place the
+;; SAMPLE RATE is stated: Kokoro speaks at 24 kHz and a Piper voice at its own
+;; rate, and a caller handed bare samples would have to guess which. A 200 that is
+;; not a RIFF file is refused by name: it is a proxy or a different API, and
+;; playing it would be noise.
+;;
+;; -> (values wav-bytes url model voice)
+(define (speak-exchange text #:voice [voice #f] #:who [who 'speak-exchange])
+  (define url (speech-url))
+  (define mdl (speech-model))
+  (define vc (or voice (speech-voice)))
+  (define msgs (list (hasheq 'role "user" 'content text)))
+  (let ([bad (and (speech-configured?) (egress-refusal #f url))])
+    (when bad
+      (log-model-request! #:executor #f #:transport "push" #:operation "speak" #:model mdl
+                          #:endpoint url #:messages msgs #:status "refused" #:error-kind "policy")
+      (raise-user-error who "~a" bad)))
+  (unless (speech-configured?)
+    (raise-user-error who "no speech model configured (set TMACH_SPEECH_URL)"))
+  (when (string=? (string-trim text) "") (raise-user-error who "nothing to speak"))
+  (define body (for/fold ([h (hasheq 'model mdl 'input text 'response_format "wav")])
+                         ([kv (in-list (list (cons 'voice vc)))] #:when (cdr kv))
+                 (hash-set h (car kv) (cdr kv))))
+  (define started (current-inexact-milliseconds))
+  (define (log! status #:kind [kind #f] #:http [http #f])
+    (log-model-request! #:executor #f #:transport "push" #:operation "speak" #:model mdl
+                        #:endpoint url #:messages msgs #:status status
+                        #:error-kind kind #:http-status http #:ms (ms-since started)))
+  (define hs (append (list "Content-Type: application/json")
+                     (let ([k (speech-key)])
+                       (if k (list (string-append "Authorization: Bearer " k)) '()))))
+  (define-values (code resp)
+    (with-handlers ([exn:fail? (lambda (e)
+                                 (log! "error" #:kind (transport-error-kind e))
+                                 (if (transport-failure? e)
+                                     (raise-endpoint-transport who (seam-for "speech") e)
+                                     (raise e)))])
+      (http-post-data url (jsexpr->bytes body) hs #:raw? #t)))
+  (unless (= code 200)
+    (log! "error" #:kind "http" #:http code)
+    (raise-endpoint-http who (seam-for "speech") code (provider-detail resp) mdl))
+  (unless (and (bytes? resp) (>= (bytes-length resp) 44)
+               (equal? (subbytes resp 0 4) #"RIFF") (equal? (subbytes resp 8 12) #"WAVE"))
+    (log! "error" #:kind "http" #:http 200)
+    (error who "the speech endpoint answered 200 with something that is not a WAV file"))
+  (log! "ok" #:http 200)
+  (values resp url mdl (or vc 'null)))
 
 ;; VOICE-4 — AN EMPTY TRANSCRIPT IS AN ANSWER, A MISSING `text` IS NOT. Silence
 ;; really does transcribe to "" and a recording of a quiet room is a legitimate

@@ -6,11 +6,15 @@
 #   scripts/stage-voice.sh start     start whatever is not running, wait for health, bootstrap
 #   scripts/stage-voice.sh status    what is up
 #   scripts/stage-voice.sh stop      stop what this script started (by pidfile)
+#   scripts/stage-voice.sh device-token
+#                                    mint an API token for a device such as
+#                                    DianaCardputer and write it to
+#                                    $STAGE_DIR/device-token (mode 600, not printed)
 #
 # Settings (environment, all optional):
-#   TMACH_STAGE_DIR     where pidfiles, logs, the database and the token live
+#   STAGE_DIR           where pidfiles, logs, the database and the token live
 #                       (default ~/tmach-stage)
-#   TMACH_VOICE_CACHE   models and voices (default ~/.cache/tmach-voice)
+#   STAGE_VOICE_CACHE   models and voices (default ~/.cache/tmach-voice)
 #   STAGE_APP_PORT      TMach's port (default 8965; 8835 is left for your own server)
 #   STAGE_ENGINE_BASE   first engine port (default 8961): whisper.cpp, Piper,
 #                       Kokoro, MLX Whisper take base, +1, +2, +3
@@ -18,20 +22,35 @@
 #                       (default mlx on Apple Silicon, whispercpp elsewhere)
 #   STAGE_MODEL_URL     chat model endpoint (default ollama on 127.0.0.1:11434)
 #   STAGE_MODEL         chat model name (default qwen2.5:7b-instruct)
+#   STAGE_EMBED_URL     embedding endpoint, for Diana's /ask and search by meaning
+#                       (default ollama's /v1/embeddings on 127.0.0.1:11434)
+#   STAGE_EMBED_MODEL   embedding model (default bge-m3; `ollama pull bge-m3` once).
+#                       Changing it later means re-embedding every document.
+#   STAGE_BIND          TMach's listen address (default 127.0.0.1). 0.0.0.0 lets
+#                       a device on the LAN reach it, over plain HTTP: the
+#                       token crosses the network in the clear.
+#   STAGE_WHISPER_GPU   auto | off — on Linux, give whisper.cpp the NVIDIA driver
+#                       through Vulkan (default auto; see prepare_gpu below)
+#   STAGE_SPEECH_VOICE  the Kokoro voice TMach speaks with (default af_heart;
+#                       jf_alpha for Japanese). Kokoro answers at 24 kHz.
+#   STAGE_SPEECH_VOICE_JA  the voice for an answer in Japanese (default jf_alpha)
 #
-# The operator's password is generated and written to $TMACH_STAGE_DIR/credentials
-# and the session token to $TMACH_STAGE_DIR/token, both mode 600. Neither is printed.
+# The operator's password is generated and written to $STAGE_DIR/credentials
+# and the session token to $STAGE_DIR/token, both mode 600. Neither is printed.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SELF="$ROOT/scripts/stage-voice.sh"
-STAGE=${TMACH_STAGE_DIR:-$HOME/tmach-stage}
-VOICE=${TMACH_VOICE_CACHE:-$HOME/.cache/tmach-voice}
+STAGE=${STAGE_DIR:-$HOME/tmach-stage}
+VOICE=${STAGE_VOICE_CACHE:-$HOME/.cache/tmach-voice}
 APP_PORT=${STAGE_APP_PORT:-8965}
 BASE=${STAGE_ENGINE_BASE:-8961}
 P_WCPP=$BASE; P_PIPER=$((BASE + 1)); P_KOKORO=$((BASE + 2)); P_MLX=$((BASE + 3))
 MODEL_URL=${STAGE_MODEL_URL:-http://127.0.0.1:11434/v1/chat/completions}
 MODEL=${STAGE_MODEL:-qwen2.5:7b-instruct}
+EMBED_URL=${STAGE_EMBED_URL:-http://127.0.0.1:11434/v1/embeddings}
+EMBED_MODEL=${STAGE_EMBED_MODEL:-bge-m3}
+BIND=${STAGE_BIND:-127.0.0.1}
 WCPP_MODEL="$VOICE/models/ggml-large-v3-turbo.bin"
 USERNAME=stage-admin
 
@@ -77,8 +96,11 @@ launch() {  # name cmd... ; runs inside a nix shell
 engines_inside() {
   cd "$ROOT"
   local want=" $1 "
+  local gpuenv=()
+  [ -f "$STAGE/gpu/nvidia_icd.json" ] &&
+    gpuenv=(LD_LIBRARY_PATH="$STAGE/gpu" VK_ICD_FILENAMES="$STAGE/gpu/nvidia_icd.json")
   case $want in *" wcpp "*)
-    launch wcpp whisper-server -m "$WCPP_MODEL" --host 127.0.0.1 --port "$P_WCPP" \
+    launch wcpp env ${gpuenv[@]+"${gpuenv[@]}"} whisper-server -m "$WCPP_MODEL" --host 127.0.0.1 --port "$P_WCPP" \
       --inference-path /v1/audio/transcriptions -l auto --convert ;; esac
   case $want in *" piper "*)
     launch piper env PIPER_VOICES="$VOICE/piper" PIPER_PORT="$P_PIPER" \
@@ -100,10 +122,14 @@ app_inside() {
   local turl
   if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
   else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
-  launch tmach env PORT="$APP_PORT" TMACH_HOME=login \
+  launch tmach env PORT="$APP_PORT" TMACH_BIND="$BIND" TMACH_HOME=login \
     TMACH_DATA_DIR="$STAGE/data" DATABASE_URL="sqlite:///$STAGE/data/telemachus.db" \
     TMACH_MODEL_URL="$MODEL_URL" TMACH_MODEL="$MODEL" \
+    TMACH_EMBED_URL="$EMBED_URL" TMACH_EMBED_MODEL="$EMBED_MODEL" \
     TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL=whisper-large-v3-turbo \
+    TMACH_SPEECH_URL="http://127.0.0.1:$P_KOKORO/v1/audio/speech" TMACH_SPEECH_MODEL=kokoro \
+    TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-af_heart}" \
+    TMACH_SPEECH_VOICE_JA="${STAGE_SPEECH_VOICE_JA:-jf_alpha}" \
     racket server/main.rkt
 }
 
@@ -115,7 +141,57 @@ precheck() {
     || die "Piper voices missing from $VOICE/piper — see 'Piper' in docs/ops/voice-engines.md"
   [ "$RECOGNISER" = mlx ] && ! apple_silicon && die "STAGE_RECOGNISER=mlx needs Apple Silicon"
   case $RECOGNISER in mlx|whispercpp) ;; *) die "STAGE_RECOGNISER must be mlx or whispercpp" ;; esac
+  if [ "$(uname -s)" = Linux ] && ! command -v ldd >/dev/null; then
+    die "ldd is needed to find the GPU driver's libraries"
+  fi
   # Kokoro and MLX fetch their models into $VOICE/hf on first start; that needs the network once.
+}
+
+# whisper.cpp on Linux is the Vulkan build. On NixOS the loader finds the driver
+# through /run/opengl-driver. Elsewhere (Ubuntu, say) Nix's Vulkan loader cannot
+# see the distribution's NVIDIA driver, and putting the distribution's library
+# directory on LD_LIBRARY_PATH would load its older glibc into a Nix process and
+# break it. So: a directory holding the NVIDIA driver's own libraries and their
+# non-libc dependencies, and an ICD manifest naming the driver's EGL entry point.
+# The GLX entry point, which the distribution's manifest names, loads and then
+# refuses to create an instance (measured on red5buntu, driver 595, no display).
+# Only whisper-server is given this environment.
+prepare_gpu() {
+  local d="${STAGE:?}/gpu" icd="" f egl n p
+  case $d in */gpu) [ -L "$d" ] || rm -rf "$d" ;; esac
+  [ "$(uname -s)" = Linux ] || return 0
+  [ "${STAGE_WHISPER_GPU:-auto}" = off ] && { log "  whisper.cpp: GPU off (STAGE_WHISPER_GPU=off)"; return 0; }
+  [ -d /run/opengl-driver ] && return 0
+  for f in /etc/vulkan/icd.d/nvidia_icd.json /usr/share/vulkan/icd.d/nvidia_icd.json; do
+    [ -f "$f" ] && { icd=$f; break; }
+  done
+  egl=$( (command -v ldconfig >/dev/null && ldconfig -p || /sbin/ldconfig -p) 2>/dev/null |
+    awk '/libEGL_nvidia\.so\.0 / && /x86-64|AArch64/ {print $NF; exit}')
+  if [ -z "$icd" ] || [ -z "$egl" ]; then
+    log "  whisper.cpp: no NVIDIA Vulkan driver found; it will transcribe on the CPU"
+    return 0
+  fi
+  mkdir -p "$d"
+  ln -s "$egl" "$d/"
+  for p in "$(dirname "$egl")"/libnvidia-*.so.*; do [ -e "$p" ] && ln -sf "$p" "$d/"; done
+  ldd "$egl" | awk '/=> \// {print $1, $3}' | while read -r n p; do
+    case $n in
+      libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*|libstdc++*|libgcc_s*) ;;
+      *) [ -e "$d/$n" ] || ln -s "$p" "$d/$n" ;;
+    esac
+  done
+  sed "s#\"library_path\": *\"[^\"]*\"#\"library_path\": \"$d/libEGL_nvidia.so.0\"#" "$icd" >"$d/nvidia_icd.json"
+}
+
+# What whisper.cpp itself said it is running on, read from its log.
+wcpp_device() {
+  local line
+  line=$(grep -oE 'found GPU device [0-9]+: [^ ]+|no GPU found' "$STAGE/wcpp.log" 2>/dev/null | head -1)
+  case $line in
+    "found GPU device"*) echo "GPU (${line##*: })" ;;
+    "no GPU found") echo "CPU" ;;
+    *) echo "unknown" ;;
+  esac
 }
 
 WANT=""
@@ -177,6 +253,59 @@ bootstrap() {
   log "  raised ai.tokens.total and ai.requests to 1,000,000 a day"
 }
 
+# A first request pays for loading: measured on an M-series Mac, MLX transcription
+# 1.0 s cold against 0.8 s warm, and the chat model 2.9 s cold (0.9 s to load, 1.5 s
+# to read a 1,930-token prompt) against 0.6 s. Each step here is best-effort: a
+# failure is a note, never a reason to stop a stage that is otherwise up.
+warm_engines() {
+  local turl wav ollama tags m warmed=""
+  if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
+  else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
+  # half a second of silence, 16 kHz mono 16-bit, written byte for byte
+  wav="$STAGE/warm.wav"
+  { printf 'RIFF\xa4\x3e\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x80\x3e\x00\x00'
+    head -c 16000 /dev/zero; } >"$wav"
+  if curl -s -o /dev/null -f -m 120 -F model=whisper-large-v3-turbo -F "file=@$wav;type=audio/wav" "$turl"; then
+    warmed="transcriber"
+  else log "  note: the transcriber did not answer a warm-up request"; fi
+  if curl -s -o /dev/null -f -m 120 -H 'Content-Type: application/json' \
+       -d '{"model":"tts-1","input":"Ready.","voice":"af_heart","response_format":"wav"}' \
+       "http://127.0.0.1:$P_KOKORO/v1/audio/speech"; then
+    warmed="$warmed speech"
+  else log "  note: Kokoro did not answer a warm-up request"; fi
+  # Loading the chat model is ollama's native API; another server is left alone.
+  ollama="${MODEL_URL%/v1/*}"
+  if tags=$(curl -s -f -m 3 "$ollama/api/tags"); then
+    # A model ollama does not have fails later and vaguely (a turn's error, or /ask
+    # finding nothing), so name it here. qwen2.5:7b-instruct, the default, is not
+    # on every box; red5buntu has qwen2.5:7b.
+    for m in "$MODEL" $([ "${EMBED_URL%/v1/*}" = "$ollama" ] && echo "$EMBED_MODEL"); do
+      case $tags in
+        *"\"name\":\"$m\""*|*"\"name\":\"$m:latest\""*) ;;
+        *) log "  note: ollama has no model called $m — ollama pull $m, or set STAGE_MODEL / STAGE_EMBED_MODEL" ;;
+      esac
+    done
+    if curl -s -o /dev/null -f -m 180 -H 'Content-Type: application/json' \
+         -d "{\"model\":\"$MODEL\",\"keep_alive\":\"5m\"}" "$ollama/api/generate"; then
+      warmed="$warmed model"
+    else log "  note: ollama did not load $MODEL"; fi
+    # ollama unloads an idle model after five minutes, and its OpenAI endpoint (the
+    # one TMach calls) ignores a per-request keep_alive, so only the server setting
+    # keeps it loaded between conversations.
+    if [ "$(uname -s)" = Darwin ] && [ -z "$(launchctl getenv OLLAMA_KEEP_ALIVE 2>/dev/null)" ]; then
+      log "  note: ollama unloads $MODEL after 5 idle minutes, and the next turn then takes ~2 s longer."
+      log "        To keep it loaded: launchctl setenv OLLAMA_KEEP_ALIVE 2h, then quit and reopen Ollama."
+    elif [ "$(uname -s)" = Linux ] && command -v systemctl >/dev/null &&
+         systemctl show ollama -p LoadState 2>/dev/null | grep -q '=loaded' &&
+         ! systemctl show ollama -p Environment 2>/dev/null | grep -q OLLAMA_KEEP_ALIVE; then
+      log "  note: ollama unloads $MODEL after 5 idle minutes, and the next turn then takes longer."
+      log "        To keep it loaded: sudo systemctl edit ollama, add Environment=OLLAMA_KEEP_ALIVE=2h, restart it."
+    fi
+  fi
+  [ -n "$warmed" ] && log "  warmed: ${warmed# }"
+  rm -f "$wav"
+}
+
 cmd_start() {
   precheck
   mkdir -p "$STAGE/data"; chmod 700 "$STAGE"
@@ -184,10 +313,16 @@ cmd_start() {
   log "engines:"
   to_start $SERVICES
   if [ -n "$WANT" ]; then
+    case $WANT in *" wcpp"*) prepare_gpu ;; esac
     (cd "$ROOT" && STAGE_INNER=1 nix develop .#voice --command bash "$SELF" _engines "$WANT") >"$STAGE/nix-voice.log" 2>&1 \
       || die "the voice shell failed — see $STAGE/nix-voice.log"
   fi
   for s in $SERVICES; do IFS=: read -r name port mark <<<"$s"; wait_healthy "$name" "$port" 300; done
+  log "  whisper.cpp is running on: $(wcpp_device)"
+  if [ -d "$STAGE/gpu" ] && [ "$(wcpp_device)" = CPU ]; then
+    log "  note: an NVIDIA driver was found but whisper.cpp fell back to the CPU (about ten times"
+    log "        slower); see $STAGE/wcpp.log, or set STAGE_WHISPER_GPU=off to stop trying"
+  fi
   log "TMach:"
   to_start "$APP"
   if [ -n "$WANT" ]; then
@@ -199,8 +334,30 @@ cmd_start() {
   bootstrap
   curl -s -o /dev/null -m 3 "${MODEL_URL%/v1/*}/api/tags" \
     || log "  note: no chat model answering at $MODEL_URL — transcription works without it, chat does not"
+  warm_engines
   log ""
   log "up: http://127.0.0.1:$APP_PORT (transcribing with $RECOGNISER); logs in $STAGE"
+}
+
+cmd_device_token() {
+  local tok="$STAGE/token" auth="$STAGE/.auth-header" out="$STAGE/device-token" resp code
+  [ -s "$tok" ] || die "no operator token in $STAGE; run start first"
+  healthy "$APP_PORT" || die "TMach is not answering on :$APP_PORT; run start first"
+  umask 077
+  printf 'Authorization: Bearer %s\n' "$(cat "$tok")" >"$auth"
+  resp=$(mktemp "$STAGE/.devtok.XXXXXX")
+  # An API token, not a session: a session lapses after 30 idle minutes. The
+  # scopes are what the diana plugin's routes need: chat:use for the routes,
+  # files:read and files:write to keep and transcribe a recording.
+  code=$(printf '{"name":"device","scopes":["chat:use","files:read","files:write"]}' |
+    curl -s -o "$resp" -w '%{http_code}' -X POST -H @"$auth" -H 'Content-Type: application/json' \
+      --data-binary @- "http://127.0.0.1:$APP_PORT/api/tokens")
+  grep -o '"token":"[^"]*"' "$resp" | cut -d'"' -f4 >"$out"
+  rm -f "$resp"
+  [ "$code" = 201 ] || [ "$code" = 200 ] || die "minting the token answered $code"
+  [ -s "$out" ] || die "the token response carried no token"
+  log "device token written to $out (90 days, chat:use files:read files:write)."
+  log "Put it in the device's diana/config.json as \"tmach_token\"; revoke it in Team > API tokens."
 }
 
 cmd_status() {
@@ -209,6 +366,7 @@ cmd_status() {
     IFS=: read -r name port mark <<<"$s"
     if p=$(pid_of "$name" "$mark"); then
       if healthy "$port"; then echo "$name :$port pid $p healthy"; else echo "$name :$port pid $p NOT answering"; fi
+      [ "$name" = wcpp ] && echo "  whisper.cpp device: $(wcpp_device)"
     else
       echo "$name :$port not running"
     fi
@@ -232,7 +390,8 @@ case ${1:-} in
   start) cmd_start ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
+  device-token) cmd_device_token ;;
   _engines) [ -n "${STAGE_INNER:-}" ] || die "internal"; engines_inside "${2:-}" ;;
   _app) app_inside ;;
-  *) log "usage: scripts/stage-voice.sh start|status|stop"; exit 2 ;;
+  *) log "usage: scripts/stage-voice.sh start|status|stop|device-token"; exit 2 ;;
 esac

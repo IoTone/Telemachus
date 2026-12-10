@@ -56,6 +56,40 @@ Notes:
 - It writes digits for spoken numbers ("building 4" for "building four"), in
   both languages.
 
+### On Linux with an NVIDIA card
+
+Verified 9 Dec 2026 on red5buntu: Ubuntu 22.04, one RTX 3080 Ti (12 GB),
+driver 595, whisper.cpp 1.9.5 from nixpkgs.
+
+- **On Linux the shell takes `whisper-cpp-vulkan`.** nixpkgs' plain
+  `whisper-cpp` is CPU-only there. The Vulkan build is in the binary cache and
+  needs no unfree licence. CUDA would need both a local compile and
+  `allowUnfree`, and buys nothing measurable at this size.
+- **On a host that is not NixOS, the Nix Vulkan loader cannot find the
+  distribution's driver.** Putting `/usr/lib/x86_64-linux-gnu` on
+  `LD_LIBRARY_PATH` does not work: it loads the distribution's older glibc into
+  a Nix process, and the program fails to start. `scripts/stage-voice.sh`
+  instead builds `$STAGE_DIR/gpu`, which holds:
+  - the NVIDIA libraries;
+  - their dependencies other than libc;
+  - an ICD manifest that names **`libEGL_nvidia.so.0`**.
+
+  Only whisper-server is given this directory. The distribution's own manifest
+  names the GLX library, which loads and then refuses to create an instance on
+  a host with no display.
+- **`stage-voice.sh start` prints the device whisper.cpp chose**, read from its
+  own log (`whisper.cpp is running on: GPU (Vulkan0)`), and `status` repeats
+  it. A run that falls back to the CPU says so: it is about ten times slower and
+  otherwise looks healthy. `STAGE_WHISPER_GPU=off` stops the attempt.
+- **Measured:** a 5-second clip took 0.85 s on the GPU, model load included,
+  against 9 s on the 8-core CPU. A spoken question took 250–570 ms to transcribe.
+- **Piper and Kokoro run on the CPU there.** nixpkgs' torch has no CUDA.
+  Kokoro took 0.6–2.1 s for a one-sentence answer, which is acceptable for a
+  spoken reply.
+- **The chat model is ollama's**, on the GPU through ollama's own CUDA. With
+  `qwen2.5:7b` and bge-m3 on the same card, a spoken Pickleball question took
+  1.7–3.8 s end to end.
+
 ## Piper (text to speech)
 
 Verified 5 Dec 2026, same box, piper-tts 1.8.0 from nixpkgs. Runs on the CPU.

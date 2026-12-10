@@ -3552,6 +3552,58 @@
       "text": "{text} の単語数を数える。",
       "hash": "016eefc223bf8431662f415eb5b6addd72e2a957"
     },
+    "doc.route.post.api.x.diana.turn": {
+      "text": "1 ターン：録音またはテキストと、デバイスの履歴およびツールを受け取り、テキストとツール呼び出しを返す。",
+      "hash": "a7124ab938bc27491de4207fe62ed6fece5b65aa"
+    },
+    "doc.route.post.api.x.diana.speak": {
+      "text": "設定された音声合成モデルでテキストを読み上げ、base64 の 16 ビット PCM とそのサンプリングレートを返す。",
+      "hash": "09360991ed383437c27e556b1627ce82bc3a5c0e"
+    },
+    "doc.route.post.api.x.diana.transcribe": {
+      "text": "チャットモデルを呼ばずに録音を文字起こしする。",
+      "hash": "e6c9c6e896b74fda85a6844b3b749366db5b176d"
+    },
+    "doc.route.post.api.x.diana.warm": {
+      "text": "モデルを読み込み、デバイスのシステムプロンプトとツール（systemInstruction または system）を事前に読ませて、次のターンを温まった状態で始める。",
+      "hash": "b8de624be6596c516d5fcf89e24046d86b9a3ad1"
+    },
+    "doc.route.post.api.x.diana.ask": {
+      "text": "話した、または入力した質問に、チームの文書の一つのコーパス（キーの接頭辞）から答える。出典を示し、答えを音声でも返す。",
+      "hash": "a51b50be67622d189ec7d34920f4e8131620282c"
+    },
+    "doc.route.put.api.x.public-diana.corpora.slug": {
+      "text": "チームの文書の一つのコーパス（キーの接頭辞）を Diana の公開音声ページに公開する: {prefix, title?, active?}。質問は公開者として実行され、非公開の文書は引用せず、チームの予算を消費する。",
+      "hash": "7269ef77ce5f354be00925af2718ed1aa616691a"
+    },
+    "doc.route.get.api.x.public-diana.corpora": {
+      "text": "チームが公開しているコーパスの一覧。それぞれが参照する文書の数と、除外される非公開文書の数を含む。",
+      "hash": "53b17555a8e2c592c7ad98ea6e1a071238d26125"
+    },
+    "doc.route.delete.api.x.public-diana.corpora.slug": {
+      "text": "コーパスの公開を取り消す。公開ページはただちに応答しなくなる。",
+      "hash": "c4206b49624e553da6edd7a5f1eee4b964f2031e"
+    },
+    "doc.route.get.api.x.public-diana.c.slug": {
+      "text": "公開: 公開中のコーパスのタイトル。公開されたことがない、一時停止中、公開者が退出した、のいずれでも同じ拒否を返す。",
+      "hash": "75afbae47e8b67a75411dc6b570f4f9fd0da5cd6"
+    },
+    "doc.route.post.api.x.public-diana.ask": {
+      "text": "公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text | audio, messages?}。アドレスごと・コーパスごとに回数を制限する。",
+      "hash": "9e082bc765ea1b3fcadeefbdb369f445dc9176d7"
+    },
+    "doc.route.post.api.x.diana.gemini.generate": {
+      "text": "Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。",
+      "hash": "58bb8060da83ad9310b8f602d9364132cbd0f9de"
+    },
+    "doc.route.post.api.x.diana.gemini.speak": {
+      "text": "Gemini の TTS 応答の形式で音声を返す：16 ビット PCM の inlineData パート 1 つ。",
+      "hash": "2b3f8b7aa575d9018e33af64dc0fe5947174dbe3"
+    },
+    "doc.route.post.api.x.diana.gemini.transcribe": {
+      "text": "録音の言葉を Gemini の応答形式で返す。小文字で句読点なし。チャットモデルは呼ばない。",
+      "hash": "8619a730a747a090a3c5415282bb1cfbc81edf40"
+    },
     "doc.route.get.api.glossary": {
       "text": "チーム用語集.",
       "hash": "7986293803bb2029e37ce2d2f2e2c213446c48c7"
@@ -5179,6 +5231,14 @@
     "doc.plugin.beta-onboarding": {
       "text": "SDK の init! フックで登録された、カスタマイズ済みのベータ申込フロー（founders プログラム）。",
       "hash": "42373b624500e7a17676cf53acc366340197d2dc"
+    },
+    "doc.plugin.diana": {
+      "text": "携帯型音声アシスタント（DianaCardputer）がホスト型モデルの代わりに使うルート。録音またはテキストからの 1 ターンを、デバイス自身のツールを渡したまま処理し、返答を音声にする。",
+      "hash": "4267e4d399f9e592a96fe693ed2c909e06f4afe6"
+    },
+    "doc.plugin.public-diana": {
+      "text": "チームの文書のうち一つのコーパス（キーの接頭辞）を、セッションなしで Diana の音声ページに公開する。誰でも質問でき、Diana はその接頭辞の下にある非公開でない文書だけから答える。このプラグインを読み込むことが公開の入口を持つという判断であり、望まないインスタンスは読み込まない。",
+      "hash": "91b137b55477a5ad6b50dc3ff22c95de68d3b88d"
     },
     "doc.perm.notes:delete": {
       "text": "ノートを削除",

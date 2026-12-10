@@ -117,8 +117,9 @@
 ;; different things together.
 ;; #192 adds "transcribe" — audio in, text out. A CLOSED and VALIDATED
 ;; vocabulary, so a third kind of model request is a deliberate edit here rather
-;; than a string that arrives and is never explained.
-(define REQUEST-OPERATIONS '("chat" "embed" "transcribe"))
+;; than a string that arrives and is never explained. VAG-5 adds "speak" — text in,
+;; audio out — whose `tokens_used` is empty: it is metered by characters.
+(define REQUEST-OPERATIONS '("chat" "embed" "transcribe" "speak"))
 
 ;; ---- the row ----------------------------------------------------------------
 
