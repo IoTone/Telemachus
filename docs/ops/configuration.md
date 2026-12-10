@@ -197,6 +197,16 @@ could not measure it. Each call also counts one `ai.requests`.
 | `TMACH_TRANSCRIBE_MODEL` | `whisper-1` | The model name sent to that endpoint, and recorded on each recording as `voice_model`. |
 | `TMACH_TRANSCRIBE_KEY` | — | Bearer token for the transcription endpoint. |
 
+### Staging the audio path (`scripts/stage-voice.sh`)
+
+Read by the staging script, never by the server. See
+[Staging the whole audio path](voice-engines.md#staging-the-whole-audio-path).
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TMACH_STAGE_DIR` | `~/tmach-stage` | Where the staged instance keeps its pidfiles, logs, database, `credentials` and `token`. |
+| `TMACH_VOICE_CACHE` | `~/.cache/tmach-voice` | Where the speech models and voices are found. |
+
 ## Jobs, scheduling and shutdown
 
 | Variable | Default | What it does |

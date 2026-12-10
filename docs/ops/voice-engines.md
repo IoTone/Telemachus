@@ -139,6 +139,81 @@ Notes:
 - Transcriptions run one at a time: two at once on one GPU are slower together
   than one after the other.
 
+## Staging the whole audio path
+
+`scripts/stage-voice.sh start` starts the engines above and a TMach instance
+that uses them, from the checkout it is run in:
+
+| | Default |
+|---|---|
+| TMach | `127.0.0.1:8965`, its own database and data directory |
+| Engines | whisper.cpp `8961`, Piper `8962`, Kokoro `8963`, MLX Whisper `8964` (Apple Silicon only) |
+| State | `~/tmach-stage/`: pidfiles, logs, `credentials`, `token`, both files mode 600 |
+
+`status` reports what is up and `stop` stops what the script started.
+
+**The staged instance is a second TMach, not your existing one.** It starts
+from an empty database and bootstraps one operator, `stage-admin`, whose
+password is generated and written to `~/tmach-stage/credentials`. That account
+exists nowhere else. A TMach already running on the same box (on `8835`, say)
+keeps its own accounts, its own code and its own configuration, and gets no
+voice features from the stage. Each box that runs the script gets a different
+password, so read the file on the box whose instance you are signing in to.
+
+### Reaching it
+
+Everything binds to `127.0.0.1`, so the stage is reachable only from the box it
+runs on. From another machine, pick one:
+
+- **An SSH tunnel**, for a browser. A different local port avoids a clash with
+  a stage on your own machine:
+
+  ```sh
+  ssh -L 8966:127.0.0.1:8965 <host>
+  ```
+
+  Then open `http://localhost:8966` and sign in as `stage-admin`.
+
+- **ngrok**, for a device outside your network. HTTPS on a domain you have
+  reserved:
+
+  ```sh
+  ngrok http --url <your-domain> 8965
+  ```
+
+  A device that cannot do TLS can use a plain TCP endpoint instead, and speak
+  HTTP to the `tcp://host:port` ngrok prints. **Everything on that endpoint
+  travels unencrypted**, the sign-in password and every bearer token included,
+  so use it only for a stage with nothing in it worth protecting, and stop it
+  when the test is over. On a free ngrok plan the TCP address changes every
+  time ngrok restarts.
+
+  A plan with one agent session cannot run two `ngrok` processes, so to have
+  both endpoints at once, put them in one config file:
+
+  ```yaml
+  version: "3"
+  endpoints:
+    - name: stage-https
+      url: https://<your-domain>
+      upstream:
+        url: 8965
+    - name: stage-tcp
+      url: tcp://
+      upstream:
+        url: 8965
+  ```
+
+  and start them together, naming your main config first so its auth token is
+  read:
+
+  ```sh
+  ngrok start --all --config "<your ngrok.yml>" --config <this file>
+  ```
+
+A wrong password three times blocks sign-in for up to a minute, the right
+password included, so wait a minute rather than retrying.
+
 ## Measuring your own
 
 `refimpl/racketmaximus/test/calibrate-voice.rkt` runs a fixed set of utterances
