@@ -223,10 +223,6 @@
    "title": "大日本武徳会"
   },
   {
-   "slug": "mokuso",
-   "title": "黙想"
-  },
-  {
    "slug": "seiza",
    "title": "正座"
   },
@@ -269,18 +265,6 @@
   {
    "slug": "dojo",
    "title": "道場"
-  },
-  {
-   "slug": "suriashi",
-   "title": "摺り足"
-  },
-  {
-   "slug": "kirikaeshi",
-   "title": "切り返し"
-  },
-  {
-   "slug": "kakari-geiko",
-   "title": "掛かり稽古"
   },
   {
    "slug": "gogyo-no-kamae",

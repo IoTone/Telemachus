@@ -8,7 +8,7 @@ descends from, and the people who shaped it.
 Unlike `../pickleball`, the documents are **not in this repository**. They are
 Wikipedia articles, gathered when you build the corpus, and Wikipedia text is
 CC BY-SA 4.0. This folder holds only the list of articles, `topics.json`: 32 in
-English and 40 in Japanese, checked to exist on 10 Dec 2026. The two lists are
+English and 36 in Japanese, each checked on 10 Dec 2026 to be more than a stub. The two lists are
 not translations of each other; each language has the articles its own
 Wikipedia covers well.
 

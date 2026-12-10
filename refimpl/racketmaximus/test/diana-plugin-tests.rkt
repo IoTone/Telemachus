@@ -6,7 +6,7 @@
 (require rackunit json
          (only-in "../plugins/diana/main.rkt" pcm->wav wav->pcm normalize-tools routes
                   gemini->messages drop-heard-line tidy-reply mime-rate plain-words
-                  corpus-prefix spoken-text compose-ask))
+                  corpus-prefix spoken-text compose-ask fit-passages prompt-token-estimate))
 
 (test-case "pcm->wav then wav->pcm gives back the samples, the rate, mono and 16 bits"
   (define pcm (apply bytes (for/list ([i (in-range 200)]) (modulo (* i 7) 256))))
@@ -143,3 +143,24 @@
   (check-regexp-match #rx"^Question: how deep is the kitchen\\?" s)
   (check-regexp-match #rx"1\\. \\[pickleball/court.md\\]\nSeven feet\\." s)
   (check-regexp-match #rx"2\\. \\[pickleball/rules.md\\]\nNo volleys\\." s))
+
+(test-case "Japanese passages are cut to the window; English ones of the same length are not"
+  ;; a 1,024-character chunk: about 260 tokens of English, about 1,024 of Japanese
+  (define (ps ch) (for/list ([i (in-range 5)])
+                    (hasheq 'key (format "k/~a.md" i) 'text (make-string 1024 ch))))
+  (check-equal? (prompt-token-estimate "abcdefgh") 2)
+  (check-equal? (prompt-token-estimate "剣道剣道") 4)
+  (define en (fit-passages "what is zanshin?" '() (ps #\a) #:context 4096))
+  (define ja (fit-passages "残心とは何ですか？" '() (ps #\剣) #:context 4096))
+  (check-equal? (length en) 5)
+  (check-true (< (length ja) 5) "five Japanese passages would overflow a 4,096-token window")
+  (check-true (>= (length ja) 1))
+  ;; what is kept is the best-scored prefix, in order
+  (check-equal? (map (lambda (x) (hash-ref x 'key)) ja)
+                (for/list ([i (in-range (length ja))]) (format "k/~a.md" i))))
+
+(test-case "the best passage is kept even when it alone does not fit"
+  (define big (list (hasheq 'key "k/0.md" 'text (make-string 9000 #\剣))
+                    (hasheq 'key "k/1.md" 'text "short")))
+  (check-equal? (map (lambda (x) (hash-ref x 'key)) (fit-passages "q" '() big #:context 4096))
+                '("k/0.md")))

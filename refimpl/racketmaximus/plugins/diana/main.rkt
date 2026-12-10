@@ -37,7 +37,7 @@
 
 (require racket/string racket/list racket/port json net/base64
          (only-in "../../domain/ai/executor.rkt"
-                  model-exchange response-tokens estimate-tokens
+                  model-exchange response-tokens estimate-tokens model-context
                   speak-exchange transcribe-exchange)
          (only-in "../../domain/ai/content.rkt" content->text)
          (only-in "../../domain/repo/repo.rkt" repo-put!)
@@ -47,14 +47,15 @@
          (only-in "../../domain/orgs/orgs.rkt" tenant-quota-check tenant-quota-record!)
          (only-in "../../domain/tools/faults.rkt" exn:fail:misconfigured?)
          (only-in "../../domain/repo/passages.rkt" passages-for)
-         (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?))
+         (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?)
+         (only-in "../../domain/kg/kg-tools.rkt" cjk-char?))
 
 (provide routes
          ;; for the public-diana plugin, which answers the same question without a session
          ask-corpus corpus-prefix
          ;; exported for the test: the pure halves
          pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words
-         compose-ask spoken-text ASK-SCORE-FLOOR)
+         compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate)
 
 ;; ---- audio ---------------------------------------------------------------------
 
@@ -546,6 +547,35 @@
     (raise-user-error 'diana "corpus is not a key prefix: ~a" (substring c 0 (min 60 (string-length c)))))
   c)
 
+;; THE PASSAGES MUST FIT THE MODEL'S WINDOW, AND JAPANESE IS WHY THIS IS NOT A
+;; CONSTANT. A passage is a chunk of about 1,024 characters: some 260 tokens of
+;; English and close to 1,024 of Japanese, which runs near one token per character
+;; (CHUNK-2). Five Japanese passages plus the instructions overflow a 4,096-token
+;; window, and the model server drops what does not fit OLDEST FIRST, so the
+;; instructions go and the answer comes back wrong (#231). So passages are kept in
+;; score order while the prompt's estimate, with room for the reply, still fits;
+;; the best passage is always kept. The estimate counts a CJK character as one
+;; token and anything else as a quarter, the rate extract-window-chars solves with.
+(define ASK-REPLY-TOKENS 300)
+(define ASK-WIRE-RESERVE 128)     ; role markers and the wire's own overhead
+
+(define (prompt-token-estimate s)
+  (define cjk (for/sum ([c (in-string s)]) (if (cjk-char? c) 1 0)))
+  (+ cjk (quotient (+ (- (string-length s) cjk) 3) 4)))
+
+(define (fit-passages question history passages #:context [ctx (model-context)])
+  (define fixed (+ (prompt-token-estimate ASK-SYSTEM)
+                   (for/sum ([m (in-list history)]) (prompt-token-estimate (hash-ref m 'content "")))
+                   ASK-REPLY-TOKENS ASK-WIRE-RESERVE))
+  (let loop ([kept '()] [rest passages])
+    (cond
+      [(null? rest) (reverse kept)]
+      [else
+       (define try (reverse (cons (car rest) kept)))
+       (if (or (null? kept) (<= (+ fixed (prompt-token-estimate (compose-ask question try))) ctx))
+           (loop (cons (car rest) kept) (cdr rest))
+           (reverse kept))])))
+
 ;; The user message: the question and the numbered passages, each with its key.
 (define (compose-ask question passages)
   (string-join
@@ -600,7 +630,8 @@
      (define rep (as-refusal (lambda ()
                                (passages-for conn p (if prev (string-append prev "\n" question) question)
                                              #:limit ASK-PASSAGES #:prefix prefix))))
-     (define ps (filter (lambda (x) (admit? (hash-ref x 'object_id))) (hash-ref rep 'passages)))
+     (define ps (fit-passages question history
+                              (filter (lambda (x) (admit? (hash-ref x 'object_id))) (hash-ref rep 'passages))))
      (define top (and (pair? ps) (hash-ref (car ps) 'score)))
      (define t-found (ms-since t1))
      (define t2 (current-inexact-milliseconds))
