@@ -43,6 +43,10 @@
          ;; test/model-endpoint-errors-tests.rkt, for the same reason.
          raise-endpoint-http seam-for
          model-configured? model-info chat-simulated? run-chat run-chat-stream parse-chat-response estimate-tokens
+         ;; The worker's result shaping, exported so a test can prove the finish reason travels
+         ;; without a socket: a cut reply parses like a complete one, so the provider's word is
+         ;; the only witness there is.
+         chat-result
          model-name pull-router
          model-request-logger log-model-request! transport-error-kind
          egress-policy egress-refusal
@@ -589,6 +593,40 @@
         (values "" #f)))
   (when problem (error 'run-chat "the model's reply could not be read as text: ~a" problem))
   (values reply (response-tokens resp)))
+
+;; PURE: the result hash a pull worker posts back for an `infer.chat` job — the reply text, the
+;; token count, and the provider's own reason for stopping.
+;;
+;; `finish_reason` IS CARRIED BECAUSE A CUT REPLY LOOKS COMPLETE. A reply the model's output ceiling
+;; stopped can still close its JSON object and still be missing the rest of the document, so no
+;; consumer of the stored result can tell by reading the text, and the platform's own detector
+;; measures the PROMPT it sent rather than the reply it received (see #231's note above). A document
+;; extraction that stops at the ceiling therefore reaches a customer as a complete read unless the
+;; provider's own word travels with the reply — which is what this key is for (found 2026-12-09).
+;;
+;; `stop_reason` is read second because some providers spell it that way; `#f` when the provider says
+;; nothing, which is the honest answer rather than a guess at "stop". `who` is the error's own name,
+;; so a worker's refusal reads as the worker's rather than as `run-chat`'s.
+(define (chat-result resp [who 'run-chat])
+  (define choices (hash-ref resp 'choices '()))
+  (define choice (and (pair? choices) (car choices)))
+  (define-values (reply problem)
+    (if choice
+        (content->text (hash-ref (hash-ref choice 'message (hasheq)) 'content ""))
+        (values "" #f)))
+  (when problem (error who "the model's reply could not be read as text: ~a" problem))
+  (define reason
+    (and choice
+         (let ([r (hash-ref choice 'finish_reason #f)])
+           (cond [(string? r) r]
+                 [else (let ([spelled (hash-ref choice 'stop_reason #f)])
+                         (and (string? spelled) spelled))]))))
+  ;; THE KEY IS ABSENT WHEN THE PROVIDER SAID NOTHING, rather than present and false: the contract is one
+  ;; shape, `finish_reason` is a string when the provider gave it, and a reader asks for it with a default.
+  ;; `#f` written to the wire is `false`, which reads like a value.
+  (define base (hasheq 'reply reply
+                       'tokens_used (or (response-tokens resp) (estimate-tokens reply))))
+  (if reason (hash-set base 'finish_reason reason) base))
 
 (define (headers* key)
   (append (list "Content-Type: application/json")
