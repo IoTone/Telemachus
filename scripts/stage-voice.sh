@@ -33,6 +33,7 @@
 #                       through Vulkan (default auto; see prepare_gpu below)
 #   STAGE_SPEECH_VOICE  the Kokoro voice TMach speaks with (default af_heart;
 #                       jf_alpha for Japanese). Kokoro answers at 24 kHz.
+#   STAGE_SPEECH_VOICE_JA  the voice for an answer in Japanese (default jf_alpha)
 #
 # The operator's password is generated and written to $STAGE_DIR/credentials
 # and the session token to $STAGE_DIR/token, both mode 600. Neither is printed.
@@ -128,6 +129,7 @@ app_inside() {
     TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL=whisper-large-v3-turbo \
     TMACH_SPEECH_URL="http://127.0.0.1:$P_KOKORO/v1/audio/speech" TMACH_SPEECH_MODEL=kokoro \
     TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-af_heart}" \
+    TMACH_SPEECH_VOICE_JA="${STAGE_SPEECH_VOICE_JA:-jf_alpha}" \
     racket server/main.rkt
 }
 

@@ -48,14 +48,15 @@
          (only-in "../../domain/tools/faults.rkt" exn:fail:misconfigured?)
          (only-in "../../domain/repo/passages.rkt" passages-for)
          (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?)
-         (only-in "../../domain/kg/kg-tools.rkt" cjk-char?))
+         (only-in "../../domain/kg/kg-tools.rkt" cjk-char?)
+         (only-in "../../config.rkt" tmach-env))
 
 (provide routes
          ;; for the public-diana plugin, which answers the same question without a session
          ask-corpus corpus-prefix
          ;; exported for the test: the pure halves
          pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words
-         compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate)
+         compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate answer-voice)
 
 ;; ---- audio ---------------------------------------------------------------------
 
@@ -576,6 +577,25 @@
            (loop (cons (car rest) kept) (cdr rest))
            (reverse kept))])))
 
+;; WHICH VOICE SPEAKS THE ANSWER. A caller that names a voice gets it. Otherwise a
+;; reply that is mostly Japanese or Chinese script is spoken with
+;; TMACH_SPEECH_VOICE_JA when one is set: the instance's default voice is usually
+;; an English one, and an English voice given Japanese text spells it out for
+;; twenty seconds instead of saying it. Unset, the default voice speaks everything,
+;; as before. #f means "the instance default".
+(define (cjk-script-char? c)
+  (define n (char->integer c))
+  (or (<= #x3040 n #x30FF) (<= #x3400 n #x9FFF)))
+
+(define (mostly-cjk? s)
+  (define chars (for/list ([c (in-string s)] #:unless (or (char-whitespace? c) (char-punctuation? c))) c))
+  (and (pair? chars)
+       (> (* 3 (for/sum ([c (in-list chars)]) (if (cjk-script-char? c) 1 0))) (length chars))))
+
+(define (answer-voice requested spoken)
+  (or requested
+      (and (mostly-cjk? spoken) (tmach-env "SPEECH_VOICE_JA"))))
+
 ;; The user message: the question and the numbered passages, each with its key.
 (define (compose-ask question passages)
   (string-join
@@ -660,7 +680,7 @@
      (define t3 (current-inexact-milliseconds))
      (define audio
        (and (flag b 'speak #t) (> (string-length spoken) 0)
-            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p spoken (str b 'voice))))])
+            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p spoken (answer-voice (str b 'voice) spoken))))])
               (b64 (pcm->wav pcm rate)))))
      (alist->hasheq
       (append base

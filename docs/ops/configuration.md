@@ -216,6 +216,7 @@ spoken, plus one `ai.requests` per call.
 | `TMACH_SPEECH_URL` | — | An OpenAI-compatible `/v1/audio/speech` endpoint. Unset means speech is refused by name. |
 | `TMACH_SPEECH_MODEL` | `tts-1` | The model name sent to that endpoint. |
 | `TMACH_SPEECH_VOICE` | — | The voice asked for when a caller names none. Unset leaves the choice to the server (Kokoro's default is `af_heart`). |
+| `TMACH_SPEECH_VOICE_JA` | — | The voice Diana speaks an answer with when the answer is mostly Japanese (or Chinese) script and the caller named no voice, such as Kokoro's `jf_alpha`. Unset, `TMACH_SPEECH_VOICE` speaks everything, and an English voice spells Japanese text out rather than saying it. |
 | `TMACH_SPEECH_KEY` | — | Bearer token for the speech endpoint. |
 
 ## Jobs, scheduling and shutdown

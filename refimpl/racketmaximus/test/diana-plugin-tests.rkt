@@ -6,7 +6,7 @@
 (require rackunit json
          (only-in "../plugins/diana/main.rkt" pcm->wav wav->pcm normalize-tools routes
                   gemini->messages drop-heard-line tidy-reply mime-rate plain-words
-                  corpus-prefix spoken-text compose-ask fit-passages prompt-token-estimate))
+                  corpus-prefix spoken-text compose-ask fit-passages prompt-token-estimate answer-voice))
 
 (test-case "pcm->wav then wav->pcm gives back the samples, the rate, mono and 16 bits"
   (define pcm (apply bytes (for/list ([i (in-range 200)]) (modulo (* i 7) 256))))
@@ -164,3 +164,19 @@
                     (hasheq 'key "k/1.md" 'text "short")))
   (check-equal? (map (lambda (x) (hash-ref x 'key)) (fit-passages "q" '() big #:context 4096))
                 '("k/0.md")))
+
+(test-case "a Japanese answer is spoken with TMACH_SPEECH_VOICE_JA; a named voice always wins"
+  ;; tmach-env reads an empty value as absent, so "" is how this unsets it
+  (define (with-env name v thunk)
+    (define saved (getenv name))
+    (dynamic-wind (lambda () (putenv name (or v "")))
+                  thunk
+                  (lambda () (putenv name (or saved "")))))
+  (define (with-ja v thunk) (with-env "TMACH_SPEECH_VOICE_JA" v thunk))
+  (with-ja "jf_alpha"
+    (lambda ()
+      (check-equal? (answer-voice #f "残心とは、技の後も気を抜かないことです。") "jf_alpha")
+      (check-equal? (answer-voice #f "Zanshin is staying alert after the strike, 残心.") #f)
+      (check-equal? (answer-voice "af_bella" "残心とは何ですか。") "af_bella")))
+  (with-ja #f
+    (lambda () (check-equal? (answer-voice #f "残心とは何ですか。") #f))))
