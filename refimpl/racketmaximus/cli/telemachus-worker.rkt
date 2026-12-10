@@ -37,7 +37,7 @@
 (require racket/string racket/list racket/port json
          net/http-client net/url
          "../domain/agent/llm.rkt"       ; http-post-json, exn:fail:model-retryable
-         (only-in "../domain/ai/content.rkt" content->text))
+         (only-in "../domain/ai/executor.rkt" chat-result))
 
 (define (env k [d #f]) (let ([v (getenv k)]) (if (and v (not (string=? v ""))) v d)))
 (define BASE  (regexp-replace #rx"/+$" (tmach-env "URL" "http://127.0.0.1:8835") ""))
@@ -233,17 +233,11 @@
   (when (unavailable-code? code)
     (unavailable! "the model endpoint answered HTTP ~a" code))
   (unless (= code 200) (error 'worker "model endpoint returned HTTP ~a" code))
-  (define choices (hash-ref resp 'choices '()))
-  ;; a provider may answer with content PARTS; join their text rather than
-  ;; posting an empty reply the platform cannot tell from a quiet model
-  (define reply (if (pair? choices)
-                    (let-values ([(t problem) (content->text (hash-ref (hash-ref (car choices) 'message (hasheq)) 'content ""))])
-                      (when problem (error 'worker "the model's reply could not be read as text: ~a" problem))
-                      t)
-                    ""))
-  (define tokens (let ([t (hash-ref (hash-ref resp 'usage (hasheq)) 'total_tokens #f)])
-                   (if (number? t) t (max 1 (quotient (string-length reply) 4)))))
-  (hasheq 'reply reply 'tokens_used tokens))
+  ;; A provider may answer with content PARTS, and a reply the model's output ceiling stopped parses
+  ;; exactly like a complete one. Both the joining and the provider's own `finish_reason` belong in
+  ;; the result hash the platform stores, so `chat-result` owns that shaping and a test can prove it
+  ;; without a socket (2026-12-09: a cut extraction was stored as a complete read).
+  (chat-result resp 'worker))
 
 ;; The job this worker is holding right now, for the shutdown flush (issue #61).
 ;; Cleared in a dynamic-wind at the call site, so it is right however run-job
