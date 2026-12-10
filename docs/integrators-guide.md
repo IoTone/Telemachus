@@ -195,8 +195,14 @@ plugins/acme/bundle/app.js       →  GET /api/x/acme/bundle/app.js
 (define routes
   (list (list "GET"  "/eta" "chat:use" eta-route "Estimated days for ?lane=.")
         (list "POST" "/eta" "chat:use" eta-route "Estimated days for {lane}.")))
-;; handler: (conn principal args) -> jsexpr or response,  args = {params, query, body, headers}
+;; handler: (conn principal args) -> jsexpr or response,  args = {params, query, body, headers, client_ip}
 ```
+
+`client_ip` is the address the platform believes is calling: the connection's
+peer, or the client a trusted proxy (`TMACH_TRUSTED_PROXIES`) names. Key a
+throttle on it, especially on a `'public` route, which has no principal to key on.
+Do not read `X-Forwarded-For` from `headers` for this: it is whatever the caller
+wrote. `plugins/public-diana` is the worked example.
 
 Mounted at **`/api/x/<plugin-id>/<path>`** — the prefix is platform-fixed, so you can
 never shadow a core route or another plugin's. Every route requires a bearer token

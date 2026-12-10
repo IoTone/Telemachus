@@ -197,6 +197,28 @@ could not measure it. Each call also counts one `ai.requests`.
 | `TMACH_TRANSCRIBE_MODEL` | `whisper-1` | The model name sent to that endpoint, and recorded on each recording as `voice_model`. |
 | `TMACH_TRANSCRIBE_KEY` | — | Bearer token for the transcription endpoint. |
 
+## Speech (text to speech)
+
+A fourth endpoint and model name, for the same reason again: a speech model is
+Kokoro or Piper, never a chat model. Any OpenAI-compatible `/v1/audio/speech`
+endpoint will do; `deploy/voice/kokoro-openai.py` and `piper-openai.py` speak
+it (see `docs/ops/voice-engines.md`). The platform asks for `wav`, because the
+header is the only place the sample rate is stated.
+
+The only caller today is the `diana` plugin's `/speak` route. With
+`TMACH_SPEECH_URL` unset it is refused by name and nothing else changes.
+
+Speech spends its own quota dimension, `ai.speech.total`, counting CHARACTERS
+spoken, plus one `ai.requests` per call.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TMACH_SPEECH_URL` | — | An OpenAI-compatible `/v1/audio/speech` endpoint. Unset means speech is refused by name. |
+| `TMACH_SPEECH_MODEL` | `tts-1` | The model name sent to that endpoint. |
+| `TMACH_SPEECH_VOICE` | — | The voice asked for when a caller names none. Unset leaves the choice to the server (Kokoro's default is `af_heart`). |
+| `TMACH_SPEECH_VOICE_JA` | — | The voice Diana speaks an answer with when the answer is mostly Japanese (or Chinese) script and the caller named no voice, such as Kokoro's `jf_alpha`. Unset, `TMACH_SPEECH_VOICE` speaks everything, and an English voice spells Japanese text out rather than saying it. |
+| `TMACH_SPEECH_KEY` | — | Bearer token for the speech endpoint. |
+
 ### Staging the audio path (`scripts/stage-voice.sh`)
 
 Read by the staging script, never by the server. See
@@ -204,8 +226,8 @@ Read by the staging script, never by the server. See
 
 | Variable | Default | What it does |
 |---|---|---|
-| `TMACH_STAGE_DIR` | `~/tmach-stage` | Where the staged instance keeps its pidfiles, logs, database, `credentials` and `token`. |
-| `TMACH_VOICE_CACHE` | `~/.cache/tmach-voice` | Where the speech models and voices are found. |
+| `STAGE_DIR` | `~/tmach-stage` | Where the staged instance keeps its pidfiles, logs, database, `credentials` and `token`. |
+| `STAGE_VOICE_CACHE` | `~/.cache/tmach-voice` | Where the speech models and voices are found. |
 
 ## Jobs, scheduling and shutdown
 

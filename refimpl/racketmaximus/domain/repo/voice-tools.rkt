@@ -49,7 +49,11 @@
          (only-in "extract.rkt" repo-text-upsert! EXTRACT-CAP)
          "voice.rkt")
 
-(provide current-doc-transcribe meter-transcribe! VOICE-LIST-BATCH)
+(provide current-doc-transcribe meter-transcribe! meter-speak! VOICE-LIST-BATCH
+         ;; the doc_transcribe handler, for a caller that has just stored a
+         ;; recording and wants it transcribed in the same request (the Diana
+         ;; plugin); the tool and the workflow are unchanged
+         (rename-out [transcribe-one transcribe-object!]))
 
 ;; ---- the seam ----------------------------------------------------------------
 ;;
@@ -80,6 +84,13 @@
 (define (meter-transcribe! conn p)
   (tenant-quota-record! conn p "ai.requests" 1)
   (tenant-quota-record! conn p "ai.transcriptions.total" 1))
+
+;; VAG-5 — `ai.speech.total` counts CHARACTERS spoken. It is the unit every TTS
+;; provider prices in and the one a caller can know before asking, and a speech
+;; endpoint reports no tokens. `ai.requests` is charged too, as for the others.
+(define (meter-speak! conn p characters)
+  (tenant-quota-record! conn p "ai.requests" 1)
+  (tenant-quota-record! conn p "ai.speech.total" characters))
 
 ;; ---- the tools ---------------------------------------------------------------
 

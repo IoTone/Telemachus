@@ -110,6 +110,8 @@
                           ;; rather than failing a transcription pass halfway
                           ;; through a batch of recordings.
                           "ai.transcriptions.total"
+                          ;; VAG-5, the same reason a fourth time: no default limit.
+                          "ai.speech.total"
                           "feed.fetches"
                           ;; #191 (RG-12's half of it). FEED-9's argument, for
                           ;; the same kind of resource: the dimension protects

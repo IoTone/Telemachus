@@ -3543,6 +3543,58 @@
       "text": "Count the words in {text}.",
       "hash": "016eefc223bf8431662f415eb5b6addd72e2a957"
     },
+    "doc.route.post.api.x.diana.turn": {
+      "text": "One turn: a recording or text, the device's history and tools; answers text and tool calls.",
+      "hash": "a7124ab938bc27491de4207fe62ed6fece5b65aa"
+    },
+    "doc.route.post.api.x.diana.speak": {
+      "text": "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.",
+      "hash": "09360991ed383437c27e556b1627ce82bc3a5c0e"
+    },
+    "doc.route.post.api.x.diana.transcribe": {
+      "text": "Transcribe a recording without calling the chat model.",
+      "hash": "e6c9c6e896b74fda85a6844b3b749366db5b176d"
+    },
+    "doc.route.post.api.x.diana.warm": {
+      "text": "Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm.",
+      "hash": "b8de624be6596c516d5fcf89e24046d86b9a3ad1"
+    },
+    "doc.route.post.api.x.diana.ask": {
+      "text": "A spoken or typed question answered from one corpus of the team's documents (a key prefix), with citations and the answer spoken.",
+      "hash": "a51b50be67622d189ec7d34920f4e8131620282c"
+    },
+    "doc.route.put.api.x.public-diana.corpora.slug": {
+      "text": "Publish one corpus (a key prefix) of the team's documents to Diana's public voice page: {prefix, title?, active?}. Questions run as the publisher, never quote a private document, and spend the team's budgets.",
+      "hash": "7269ef77ce5f354be00925af2718ed1aa616691a"
+    },
+    "doc.route.get.api.x.public-diana.corpora": {
+      "text": "The team's published corpora, with how many documents each reaches and how many private ones are held back.",
+      "hash": "53b17555a8e2c592c7ad98ea6e1a071238d26125"
+    },
+    "doc.route.delete.api.x.public-diana.corpora.slug": {
+      "text": "Unpublish a corpus; its public page stops answering at once.",
+      "hash": "c4206b49624e553da6edd7a5f1eee4b964f2031e"
+    },
+    "doc.route.get.api.x.public-diana.c.slug": {
+      "text": "Public: the title of a published corpus, or the same refusal whether it was never published, is paused, or its publisher has left.",
+      "hash": "75afbae47e8b67a75411dc6b570f4f9fd0da5cd6"
+    },
+    "doc.route.post.api.x.public-diana.ask": {
+      "text": "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?}. Throttled per address and per corpus.",
+      "hash": "9e082bc765ea1b3fcadeefbdb369f445dc9176d7"
+    },
+    "doc.route.post.api.x.diana.gemini.generate": {
+      "text": "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.",
+      "hash": "58bb8060da83ad9310b8f602d9364132cbd0f9de"
+    },
+    "doc.route.post.api.x.diana.gemini.speak": {
+      "text": "Speech in the shape of Gemini's TTS reply: one inlineData part of 16-bit PCM.",
+      "hash": "2b3f8b7aa575d9018e33af64dc0fe5947174dbe3"
+    },
+    "doc.route.post.api.x.diana.gemini.transcribe": {
+      "text": "A recording's words in Gemini's reply shape, lower case and without punctuation; no chat model is called.",
+      "hash": "8619a730a747a090a3c5415282bb1cfbc81edf40"
+    },
     "doc.route.get.api.glossary": {
       "text": "The team glossary.",
       "hash": "7986293803bb2029e37ce2d2f2e2c213446c48c7"
@@ -5170,6 +5222,14 @@
     "doc.plugin.beta-onboarding": {
       "text": "A customized beta funnel (founders program) registered via the SDK's init! hook.",
       "hash": "42373b624500e7a17676cf53acc366340197d2dc"
+    },
+    "doc.plugin.diana": {
+      "text": "The routes a pocket voice assistant (DianaCardputer) uses in place of a hosted model: a turn from a recording or text, with the device's own tools passed through, and the reply spoken.",
+      "hash": "4267e4d399f9e592a96fe693ed2c909e06f4afe6"
+    },
+    "doc.plugin.public-diana": {
+      "text": "Publishes ONE corpus of a team's documents (a key prefix) to Diana's voice page without a session: a stranger may ask, and she answers only from documents under that prefix that are not private. Loading this plugin is the decision to have a public door; an instance that does not want one does not load it.",
+      "hash": "91b137b55477a5ad6b50dc3ff22c95de68d3b88d"
     },
     "doc.perm.notes:delete": {
       "text": "Delete notes.",

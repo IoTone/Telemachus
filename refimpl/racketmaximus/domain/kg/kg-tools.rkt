@@ -47,6 +47,8 @@
 
 (provide validate-extraction sift-extraction locate-snippet extract-knowledge extract-document
          window-split merge-extractions extract-window-chars
+         ;; exported for plugins/diana, which sizes its passages by the same script rule
+         cjk-char?
          LIST-BATCH EXTRACT-TEXT-CAP EXTRACT-WINDOW-MIN)
 
 (define LIST-BATCH 40)

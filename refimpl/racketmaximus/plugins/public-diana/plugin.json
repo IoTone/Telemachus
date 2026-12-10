@@ -1,0 +1,7 @@
+{
+  "id": "public-diana",
+  "name": "Diana, public",
+  "version": "0.1.0",
+  "description": "Publishes ONE corpus of a team's documents (a key prefix) to Diana's voice page without a session: a stranger may ask, and she answers only from documents under that prefix that are not private. Loading this plugin is the decision to have a public door; an instance that does not want one does not load it.",
+  "entry": "main.rkt"
+}
