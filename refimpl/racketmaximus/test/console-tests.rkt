@@ -1948,6 +1948,30 @@
   ;; ReferenceError the first time anybody opens a picture
   (check-true (string<? "21-notegraph.js" "22-research.js")))
 
+(test-case "the Knowledge tab draws an entity with the SAME card, and a toggle swaps only the picture"
+  ;; One card, two askers: a second copy of the neighbourhood card would be a
+  ;; second place the layout, the hops clamp and the truncation note had to stay
+  ;; right.
+  (define kg (console-code "13-kg.js"))
+  (define rs (console-code "22-research.js"))
+  (check-true (and (regexp-match? #px"function entityGraphCard" rs) #t))
+  (check-false (regexp-match? #px"function entityGraphCard|function entityGraphSVG|function graphLayout" kg)
+               "the Knowledge tab asks the shared card and draws nothing of its own")
+  (check-true (and (regexp-match? #px"entityGraphCard\\(id," kg) #t))
+  (check-true (and (regexp-match? #px"entityGraphCard\\(id," (fn-body "rsGraphHtml")) #t)
+              "…and the Research tab asks the same one")
+  (check-true (and (regexp-match? #rx"id=\"kggraph\"" kg) #t))
+  ;; NPG-10: the search box above is a plain input
+  (for ([f '("kgSetHops" "kgToggleGraph" "kgGraphSwap")])
+    (define body (fn-body f))
+    (check-true (and body #t) f)
+    (check-false (regexp-match? #rx"renderTab" body) (format "~a must not re-render the tab" f)))
+  ;; the preference is a convenience: every access is wrapped
+  (check-true (and (regexp-match? #px"try \\{ return localStorage.getItem\\('tmx_kggraph'\\)" kg) #t))
+  (for ([k '("kg_showgraph" "kg_hidegraph")])
+    (define en (file->string (build-path console-dir "../ui-strings.json")))
+    (check-true (and (regexp-match? (regexp (string-append "\"ui\\." k "\"")) en) #t) k)))
+
 (test-case "the Research tab is shown only to somebody who may use it"
   (define body (fn-body "visibleTabs"))
   (check-true (and body (regexp-match? #px"canPerm\\('research:use'\\)\\) tabs\\.splice" body) #t)
