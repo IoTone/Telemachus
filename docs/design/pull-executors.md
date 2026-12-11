@@ -41,7 +41,7 @@ pull host:          POST /api/workers/claim ──▶ (the host runs it) ──�
   **`#:remote`** with a *dispatch contract*: what the host receives (the payload
   the server prepared) and what it must post back (a jsexpr the server
   validates). The first remote kind is `infer.chat`: `{messages, model,
-  temperature}` in, `{reply, tokens_used}` out — the exact wire `run-chat`
+  temperature}` in, `{reply, tokens_used, finish_reason?}` out — the exact wire `run-chat`
   already speaks, so every existing model-using tool works unchanged when its
   chat call is routed to a pull executor.
 - **A worker is an executor row plus a credential.** The executor registry gains
@@ -220,7 +220,10 @@ Model routing:
   in-process handler; the pool's `claim-next!` skips them, and a worker's
   `worker-claim!` takes only them. `infer.chat` is the one shipped kind; its
   validator requires a string `reply` and a numeric `tokens_used`, and a bad
-  shape FAILS the job as the worker's mistake.
+  shape FAILS the job as the worker's mistake. `finish_reason`, when present, is
+  the provider's own word for why it stopped: a reply the output ceiling cut is
+  otherwise indistinguishable from a complete one. The validator neither requires
+  nor refuses it, so a worker that omits it and one that sends it are both valid.
 - **The worker token** is an ordinary API token, scope `jobs:execute`, returned
   once by `POST /api/executors`. A worker endpoint finds its executor through the
   token's own id (`executors.token_id`), so a token can never speak for another

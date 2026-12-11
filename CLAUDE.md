@@ -10652,7 +10652,9 @@ migration `0028-executors`; `/api/executors`, `/api/org/executors`,
 - **A remote kind has no in-process handler**: `register-job-kind! kind #f
   #:remote? #t #:validate f`. The pool's `claim-next!` skips remote kinds; only
   `worker-claim!` takes them. `infer.chat` is the shipped one — the wire
-  `run-chat` speaks — validated to `{reply: string, tokens_used: number}`.
+  `run-chat` speaks — validated to `{reply: string, tokens_used: number}`, plus `finish_reason: string`
+  when the worker's provider said why it stopped. The key is absent when it said nothing, so a reader asks
+  with a default rather than finding a value that looks like one.
 - **The worker token is an API token scoped `jobs:execute`, `ttl 'never`**,
   shown once on create. `with-worker` resolves the executor through the token's
   id (`executors.token_id`) — never through a request field. The operator's
