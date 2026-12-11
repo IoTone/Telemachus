@@ -83,7 +83,13 @@ kg_list_unextracted (≤ 40 objects/run, team-scoped)
   is not in the source text, an entity with an empty name, a relation to an
   entity that was not kept from the same reply. The Manager's lesson applies
   unchanged: a bad fact that looks finished is worse than a missing one. Since
-  RG‑36 the rule is applied to each item, not to the reply as a whole.
+  RG‑36 the rule is applied to each item, not to the reply as a whole. Since
+  RG‑38 a relation whose end the reply did not list is kept when that name
+  occurs in the text: the end becomes an entity whose mention is the document's
+  own text, typed as the team's graph already types that name.
+- **A team may guide the extractor (RG‑39)** with a text of its own, appended
+  after the platform's prompt and counted in the window size. It steers what the
+  model looks for and cannot change what is kept.
 - **A new version re-extracts and supersedes.** Mentions are keyed by
   `(object_id, version_id)`; extracting version *n+1* removes version *n*'s
   mentions for that object, and entities left with no mentions are pruned. The
@@ -121,7 +127,9 @@ Three, in order of how much they will actually be used:
    and links. **No graph visualization library** in v1 — a force-directed canvas is
    a dependency and a week of tuning, and lists with citations are what a reviewer
    needs first. An inline SVG neighbourhood, hand-drawn like the brand marks, is a
-   later slice if the tab proves used.
+   later slice if the tab proves used. **Built later**: #336 draws an entity's
+   neighbourhood and #337 the team's best-connected entities, both inline SVG with
+   the note graph's deterministic layout and no library.
 
 The HTTP surface is small and mirrors the tab: `GET /api/kg/entities?q=&type=`,
 `GET /api/kg/entities/<id>` (relations + mentions, filtered), and

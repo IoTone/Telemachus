@@ -19,7 +19,7 @@ These are not slogans; each one has changed a design at least once.
 
 - **Self-hosted and privacy-first.** Bytes never leave the instance unless the operator points the model URL at something external. The blob store is content-addressed inside an org’s namespace precisely so that two tenants can never learn about each other’s files.
 
-- **Refuse rather than flag.** A wrong result that looks finished is worse than a failed step. The localization drafter, the field extractor and the knowledge-graph extractor all refuse a model reply that does not validate. This shows up so often that it has its own chapter section.
+- **Refuse rather than flag.** A wrong result that looks finished is worse than a failed step. The localization drafter and the field extractor refuse a model reply that does not validate, and the knowledge-graph extractor drops every item in one that does not. This shows up so often that it has its own chapter section.
 
 ## What is where
 
