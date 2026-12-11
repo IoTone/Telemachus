@@ -34,7 +34,32 @@ async function knowledgeView(){
                    :`<p class="muted" style="margin-top:10px">${t('kg_none')}</p>`}
     </div>
     <div id="kgoverview">${S.kg.graph?await kgOverviewHtml():''}</div>
-    <div id="kgdetail">${S.kg.sel?await kgDetailHtml(S.kg.sel):''}</div>`;
+    <div id="kgdetail">${S.kg.sel?await kgDetailHtml(S.kg.sel):''}</div>
+    ${await kgGuidanceHtml()}`;
+}
+// THE TEAM'S OWN WORDS TO THE EXTRACTOR (RG-39), at the bottom and folded away,
+// because it is set once and read rarely. Editable with settings:manage, beside
+// the model roles; read-only for anybody else, and absent when there is none to
+// read. Saving changes the text in place and renders nothing: the field is the
+// whole of what changed.
+async function kgGuidanceHtml(){
+  const r=await api('/api/kg/guidance');
+  if(!r.ok) return '';
+  const g=r.json, edit=canPerm('settings:manage');
+  if(!edit && !g.text) return '';
+  return `<details class="card" id="kgguidecard" style="margin-top:12px">
+    <summary><b>${t('kg_guidance')}</b>${g.text?'':` <span class="muted">${t('kg_guidancenone')}</span>`}</summary>
+    <p class="muted" style="font-size:12px">${t('kg_guidancehint')}</p>
+    ${edit?`<textarea id="kgguidetext" rows="5" maxlength="${esc(g.max)}">${esc(g.text)}</textarea>
+      <div><button class="btn" data-h-click="${H((el,ev)=>kgGuidanceSave())}">${t('save')}</button></div>`
+          :`<p style="white-space:pre-wrap">${esc(g.text)}</p>`}
+  </details>`;
+}
+async function kgGuidanceSave(){
+  const r=await api('/api/kg/guidance',{method:'PUT',body:{text:val('kgguidetext')}});
+  if(!r.ok){ toast(r.json.error||'error'); return; }
+  const el=document.getElementById('kgguidetext'); if(el) el.value=r.json.text;
+  toast(tRaw('kg_guidancesaved'),true);
 }
 function kgSearch(){ S.kg.q=val('kgq'); S.kg.type=val('kgtype'); S.kg.sel=null; renderTab(); }
 // Opening and closing an entity go through `renderTab()`, the one seam that writes

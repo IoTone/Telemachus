@@ -26,6 +26,7 @@
          (only-in "../domain/repo/index-tools.rkt")   ; registers the indexing tools
          "../domain/kg/kg.rkt"
          "../domain/kg/kg-tools.rkt"
+         "../domain/kg/guidance.rkt"
          "../domain/apps/search.rkt"
          "../domain/agent/registry.rkt"
          "../domain/agent/tools.rkt"
@@ -77,7 +78,14 @@
   (check-exn #rx"extraction refused" (lambda () (extract-knowledge TEXT #:chat (lambda (p #:system [s #f]) (values "I found nothing" 1)))))
   (check-exn #rx"extraction refused: .*not verbatim"
              (lambda () (extract-knowledge TEXT #:chat (lambda (p #:system [s #f])
-                                                          (values (jsexpr->string (extraction #:entities (list (hasheq 'type "person" 'name "Ada Lovelace" 'snippet "made up")))) 1)))))
+                                                          (values (jsexpr->string (extraction #:entities (list (hasheq 'type "person" 'name "Ada Lovelace" 'snippet "made up"))
+                                                                                              #:relations '())) 1)))))
+  ;; with relations whose snippets ARE verbatim, their ends are rescued from the text (RG-38), so
+  ;; the same bad entity no longer costs the document its graph
+  (let-values ([(x _t) (extract-knowledge TEXT #:chat (lambda (p #:system [s #f])
+                                                       (values (jsexpr->string (extraction #:entities (list (hasheq 'type "person" 'name "Ada Lovelace" 'snippet "made up")))) 1)))])
+    (check-equal? (length (hash-ref x 'relations)) 2)
+    (check-equal? (hash-ref x 'rescued) 3))
   (check-exn #rx"no model configured" (lambda () (extract-knowledge TEXT))))
 
 (test-case "the mention rule, supersession, forgetting, dedup"
@@ -407,3 +415,112 @@
   (define-values (_x _t w-en _tr) (extract-document (make-string 12000 #\a) #:chat count))
   (define-values (_x2 _t2 w-ja _tr2) (extract-document (make-string 12000 #\あ) #:chat count))
   (check-true (> w-ja w-en) (format "~a Japanese windows against ~a English" w-ja w-en)))
+
+;; ---- RG-38: a relation's end that is named in the text is kept --------------------------------
+
+(define KENDO "Chiba Shusaku founded Hokushin Itto-ryu in Edo. The All Japan Kendo Federation is a member of\nthe International Kendo Federation. A Kyotoite trained there.")
+
+(test-case "RG-38: an end the reply did not list is rescued when the text names it, and the mention is the document's own"
+  (define j (hasheq 'entities (list (hasheq 'type "person" 'name "Chiba Shusaku" 'description "" 'snippet "Chiba Shusaku founded"))
+                    'relations (list (hasheq 'subject "Chiba Shusaku" 'predicate "founded" 'object "hokushin itto-ryu"
+                                             'snippet "Chiba Shusaku founded Hokushin Itto-ryu")
+                                     ;; neither end is listed; both are in the text, across a line break
+                                     (hasheq 'subject "All Japan Kendo Federation" 'predicate "member_of"
+                                             'object "International Kendo Federation"
+                                             'snippet "The All Japan Kendo Federation is a member of the International Kendo Federation"))))
+  (define-values (cleaned problems) (sift-extraction j KENDO))
+  (check-equal? problems '())
+  (check-equal? (map (lambda (r) (hash-ref r 'predicate)) (hash-ref cleaned 'relations)) '("founded" "member_of"))
+  (check-equal? (hash-ref cleaned 'rescued) 3)
+  (define rescued (filter (lambda (e) (hash-ref e 'rescued #f)) (hash-ref cleaned 'entities)))
+  ;; the stored name is the DOCUMENT's spelling, not the model's lower-casing
+  (check-equal? (map (lambda (e) (hash-ref e 'name)) rescued)
+                '("Hokushin Itto-ryu" "All Japan Kendo Federation" "International Kendo Federation"))
+  (for ([e (in-list rescued)])
+    (check-true (string-contains? KENDO (hash-ref e 'snippet)) "a rescued mention is verbatim document text")
+    (check-equal? (hash-ref e 'type) "concept" "a placeholder; the write gives it the graph's type"))
+  ;; the relation's snippet names the entity, so it is the mention
+  (check-equal? (hash-ref (car rescued) 'snippet) "Chiba Shusaku founded Hokushin Itto-ryu"))
+
+(test-case "RG-38: a name not in the text, inside a longer word, or on a relation dropped for its snippet is not rescued"
+  (define (rel s o sn) (hasheq 'subject s 'predicate "p" 'object o 'snippet sn))
+  (define base (list (hasheq 'type "person" 'name "Chiba Shusaku" 'description "" 'snippet "Chiba Shusaku founded")))
+  (define-values (c1 p1)
+    (sift-extraction (hasheq 'entities base
+                             'relations (list (rel "Chiba Shusaku" "Osaka" "Chiba Shusaku founded")      ; not in the text
+                                              (rel "Chiba Shusaku" "Kyoto" "A Kyotoite trained there")   ; only inside a word
+                                              (rel "Chiba Shusaku" "Saku" "Chiba Shusaku founded")       ; only at a word's end
+                                              (rel "Chiba Shusaku" "Edo" "Chiba Shusaku fought in Edo")  ; snippet invented
+                                              (rel "Edo" "X" "founded Hokushin Itto-ryu in Edo")))       ; Edo passes, X does not
+                     KENDO))
+  (check-equal? (hash-ref c1 'relations) '())
+  (check-equal? (hash-ref c1 'rescued) 0)
+  (check-equal? (map (lambda (e) (hash-ref e 'name)) (hash-ref c1 'entities)) '("Chiba Shusaku")
+                "a relation dropped for one end leaves no rescued entity for the other")
+  (check-true (and (ormap (lambda (m) (regexp-match? #rx"object \"Kyoto\" is not an entity" m)) p1) #t))
+  (check-true (and (ormap (lambda (m) (regexp-match? #rx"object \"X\" is not an entity" m)) p1) #t))
+  ;; a CJK name has no word boundary to ask for
+  (define-values (c2 _p2)
+    (sift-extraction (hasheq 'entities (list (hasheq 'type "organization" 'name "全日本剣道連盟" 'snippet "全日本剣道連盟は"))
+                             'relations (list (rel "全日本剣道連盟" "国際剣道連盟" "全日本剣道連盟は国際剣道連盟に加盟")))
+                     "全日本剣道連盟は国際剣道連盟に加盟している。"))
+  (check-equal? (length (hash-ref c2 'relations)) 1))
+
+(test-case "RG-38: across windows a rescued name yields to one the model listed"
+  (define x (merge-extractions
+             (list (hasheq 'entities (list (hasheq 'type "concept" 'name "Kyoto" 'snippet "a" 'rescued #t)) 'relations '() 'rescued 1)
+                   (hasheq 'entities (list (hasheq 'type "place" 'name "kyoto" 'snippet "b")
+                                           (hasheq 'type "concept" 'name "Edo" 'snippet "c" 'rescued #t))
+                           'relations '() 'rescued 1))))
+  (check-equal? (map (lambda (e) (hash-ref e 'type)) (hash-ref x 'entities)) '("place" "concept"))
+  (check-equal? (hash-ref x 'rescued) 2))
+
+(test-case "RG-38: a rescued entity takes the type the team's graph already gives that name"
+  (define conn (fresh))
+  (define-values (uid tid) (bootstrap! conn #:username "alice"))
+  (define alice (user-principal conn uid tid))
+  (define (up! key text)
+    (repo-put! conn alice #:key key #:port (open-input-bytes (string->bytes/utf-8 text)) #:content-type "text/plain" #:filename key))
+  (define a (up! "a.txt" "Kyoto is a city. Kyoto hosts the Butokuden."))
+  (kg-upsert! conn tid (hash-ref a 'id) (hash-ref a 'version_id)
+              (hasheq 'entities (list (hasheq 'type "place" 'name "Kyoto" 'snippet "Kyoto is a city")) 'relations '()))
+  (define b (up! "b.txt" "The Taikai was held at Kyoto by the Dai Nippon Butokukai."))
+  (kg-upsert! conn tid (hash-ref b 'id) (hash-ref b 'version_id)
+              (hasheq 'entities (list (hasheq 'type "event" 'name "Taikai" 'snippet "The Taikai")
+                                      (hasheq 'type "concept" 'name "Kyoto" 'snippet "held at Kyoto" 'rescued #t)
+                                      (hasheq 'type "concept" 'name "Dai Nippon Butokukai" 'snippet "the Dai Nippon Butokukai" 'rescued #t))
+                      'relations (list (hasheq 'subject "Taikai" 'predicate "held_at" 'object "Kyoto" 'snippet "held at Kyoto"))))
+  (define (types name) (query-list conn "SELECT type FROM kg_entities WHERE team_id = ? AND name_norm = ? ORDER BY type" tid name))
+  (check-equal? (types "kyoto") '("place") "one Kyoto, not a place and a concept")
+  (check-equal? (types "dai nippon butokukai") '("concept") "a name the graph has never seen is a concept")
+  (check-equal? (query-value conn "SELECT COUNT(*) FROM kg_relations WHERE team_id = ?" tid) 1))
+
+;; ---- RG-39: the team's guidance --------------------------------------------------------------
+
+(test-case "RG-39: guidance is stored, bounded, cleared by an empty text, and refused when it is not text"
+  (define conn (fresh))
+  (define-values (_uid tid) (bootstrap! conn #:username "alice"))
+  (check-equal? (kg-guidance-get conn tid) "")
+  (check-equal? (hash-ref (kg-guidance-set! conn tid "  Schools, techniques and grades.\nfounded_by.  ") 'text)
+                "Schools, techniques and grades.\nfounded_by.")
+  (check-equal? (kg-guidance-get conn tid) "Schools, techniques and grades.\nfounded_by.")
+  (check-exn #rx"the limit is 2000" (lambda () (kg-guidance-set! conn tid (make-string 2001 #\a))))
+  (check-exn #rx"control characters" (lambda () (kg-guidance-set! conn tid "a\u0000b")))
+  (check-exn #rx"must be a string" (lambda () (kg-guidance-set! conn tid 7)))
+  (check-equal? (kg-guidance-get conn tid) "Schools, techniques and grades.\nfounded_by." "a refusal changes nothing")
+  (kg-guidance-set! conn tid "")
+  (check-equal? (kg-guidance-get conn tid) "")
+  (check-equal? (query-value conn "SELECT COUNT(*) FROM instance_settings WHERE key = ?" (string-append "kg-guidance:" tid)) 0))
+
+(test-case "RG-39: the guidance reaches the model after the platform's rules, and makes the window smaller"
+  (define seen (box #f))
+  (define (chat p #:system [s #f]) (set-box! seen s) (values "{\"entities\":[],\"relations\":[]}" 1))
+  (extract-document TEXT #:chat chat #:guidance "Kendo: schools and techniques.")
+  (define sys (unbox seen))
+  (check-true (string-prefix? sys (extract-system "")) "the platform's prompt comes first, whole")
+  (check-true (string-suffix? sys "Kendo: schools and techniques."))
+  (extract-document TEXT #:chat chat)
+  (check-equal? (unbox seen) (extract-system "") "no guidance is the prompt as it was")
+  (define en (make-string 30000 #\a))
+  (check-true (< (extract-window-chars en #:context 4096 #:guidance (make-string 1000 #\g))
+                 (extract-window-chars en #:context 4096))))

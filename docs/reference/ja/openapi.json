@@ -2339,6 +2339,40 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/kg/guidance": {
+      "get": {
+        "description": "ナレッジグラフ抽出器へのチームのガイダンス `{text, max}` を返します。文書の中でどのエンティティと述語が重要かを述べたチーム自身の言葉で、抽出プロンプトの後に追加されます。チームに設定がない場合は空です。",
+        "operationId": "get.api.kg.guidance",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "kg"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "kg-guidance-get",
+        "x-tmach-permission": "files:read",
+        "x-tmach-permission-checked": "role"
+      },
+      "put": {
+        "description": "`{text}` からナレッジグラフ抽出器へのチームのガイダンスを設定します。最大 `max` 文字で、空のテキストは設定を消去します。モデルが探すものを方向づけますが、抽出器が受け入れる内容は変わりません。すでに抽出された文書は読み直されません。",
+        "operationId": "put.api.kg.guidance",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "kg"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "kg-guidance-put",
+        "x-tmach-permission": "settings:manage",
+        "x-tmach-permission-checked": "role"
+      }
+    },
     "/api/kg/overview": {
       "get": {
         "description": "チームのグラフのうち最もつながりの多い部分を、エンティティをまだ選んでいないときの図のために、ノードとエッジとして返します。エンティティは関係の数で順位付けし、それぞれをつながっている範囲までたどります。`cap` 個のノードで打ち切り、打ち切った場合は `truncated` で知らせます。ノードとエッジは言及ルールに従ってのみ表示されます。",

@@ -10,7 +10,8 @@
          ep-documents-get ep-documents-update ep-documents-delete
          ep-notes-get ep-notes-update ep-notes-delete ep-notes-share
          ep-note-tags ep-notes-autotag ep-note-links ep-notes-graph ep-notes-tidy ep-notes-import
-         ep-search ep-kg-entities ep-kg-entity ep-kg-graph ep-kg-overview ep-kg-extract)
+         ep-search ep-kg-entities ep-kg-entity ep-kg-graph ep-kg-overview ep-kg-extract
+         ep-kg-guidance-get ep-kg-guidance-put)
 
 (require racket/string
          web-kit
@@ -29,6 +30,9 @@
          (only-in "../../domain/repo/repo.rkt" repo-prefixes)
          (only-in "../../domain/apps/search.rkt" search-all search-passages)
          (only-in "../../domain/kg/kg.rkt" STARTER-TYPES kg-entity kg-find kg-stats kg-graph kg-overview)
+         (only-in "../../domain/kg/guidance.rkt" kg-guidance-report kg-guidance-set!)
+         (only-in "../../domain/authz/authz.rkt" audit! principal-team-id principal-user-id require-perm)
+         (only-in json jsexpr->string)
          (only-in "../../domain/flow/run.rkt" flow-def-by-slug flow-run-start!)
          (only-in "../../domain/i18n/i18n.rkt" t)
          "../kit.rkt")
@@ -370,6 +374,24 @@
 (define (ep-kg-overview req)
   (with-auth req (lambda (p)
     (json-response (kg-overview db-conn p)))))
+
+;; RG-39: the team's own guidance to the extractor. Anybody who may read the graph may read it,
+;; because it explains what the graph was asked to look for; setting it is the steward's, beside
+;; the model roles. The audit entry carries the length, not the text.
+(define (ep-kg-guidance-get req)
+  (with-auth req (lambda (p)
+    (require-perm db-conn p "files:read")
+    (json-response (kg-guidance-report db-conn (principal-team-id p))))))
+
+(define (ep-kg-guidance-put req)
+  (with-auth req (lambda (p)
+    (require-perm db-conn p "settings:manage")
+    (define b (read-json-body req))
+    (define out (kg-guidance-set! db-conn (principal-team-id p) (hash-ref b 'text #f)))
+    (audit! db-conn #:action "kg.guidance.set" #:actor-type "user" #:actor-id (principal-user-id p)
+            #:team-id (principal-team-id p)
+            #:meta (jsexpr->string (hasheq 'length (string-length (hash-ref out 'text)))))
+    (json-response out))))
 
 (define (ep-kg-extract req)
   (with-auth req (lambda (p)

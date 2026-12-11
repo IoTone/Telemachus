@@ -41,12 +41,13 @@
          (only-in "../ai/executor.rkt" model-context)
          "../ai/roles.rkt"                ; the team's utility executor
          "kg.rkt"
+         "guidance.rkt"                   ; the team's extraction guidance (RG-39)
          ;; the plugin-source seam: an id from a registered source is read, versioned and
          ;; texted through that source rather than through the repository
          "sources.rkt")
 
 (provide validate-extraction sift-extraction locate-snippet extract-knowledge extract-document
-         window-split merge-extractions extract-window-chars
+         window-split merge-extractions extract-window-chars extract-system
          ;; exported for plugins/diana, which sizes its passages by the same script rule
          cjk-char?
          LIST-BATCH EXTRACT-TEXT-CAP EXTRACT-WINDOW-MIN)
@@ -75,7 +76,9 @@
       (<= #x3400 n #x9FFF)      ; CJK ideographs
       (<= #xAC00 n #xD7AF)      ; hangul
       (<= #xFF00 n #xFFEF)))    ; full-width forms
-(define (extract-window-chars text #:context [ctx (model-context)])
+;; The team's guidance is part of the prompt, so it is part of what the window has to leave room
+;; for: a long guidance text makes every window smaller rather than pushing the document out.
+(define (extract-window-chars text #:context [ctx (model-context)] #:guidance [guidance ""])
   (define n (string-length text))
   ;; a sample is enough to tell the script, and keeps this linear in a bounded length
   (define sample (if (> n 20000) (substring text 0 20000) text))
@@ -83,7 +86,10 @@
   (define cjk (for/sum ([c (in-string sample)]) (if (cjk-char? c) 1 0)))
   (define f (/ cjk len))
   (define tokens-per-char (+ f (/ (- 1 f) 4)))
-  (define prompt-tokens (quotient (string-length EXTRACT-SYSTEM) 4))
+  ;; the guidance may be Japanese, at about a token a character, so it is counted at that rate
+  ;; rather than at the English quarter the base prompt gets
+  (define prompt-tokens (+ (quotient (string-length EXTRACT-SYSTEM) 4)
+                           (string-length (guidance-suffix guidance))))
   (define input-tokens (quotient (- ctx WINDOW-RESERVE-TOKENS prompt-tokens) 2))
   (define chars (inexact->exact (floor (/ input-tokens tokens-per-char))))
   (max EXTRACT-WINDOW-MIN (min EXTRACT-TEXT-CAP chars)))
@@ -118,6 +124,60 @@
    "VERBATIM excerpt of the document, copied exactly, of at most 200 characters, in "
    "which the entity or relation is stated. Name only what the document actually says. "
    "No prose, no markdown fences."))
+
+;; THE TEAM'S OWN GUIDANCE GOES AFTER THE PLATFORM'S RULES, never in place of them (RG-39): the
+;; shape, the verbatim-snippet rule and the relation rule are what the validator checks, so a
+;; guidance text can steer which entities and predicates the model reaches for and cannot change
+;; what is accepted. It is the team's words in the team's own model call.
+(define (guidance-suffix g)
+  (if (and (string? g) (not (string=? (string-trim g) "")))
+      (string-append " Guidance from the team about its documents: " (string-trim g))
+      ""))
+(define (extract-system guidance) (string-append EXTRACT-SYSTEM (guidance-suffix guidance)))
+
+;; A RELATION'S END THAT IS NOT LISTED AS AN ENTITY, BUT IS NAMED IN THE TEXT, IS KEPT (RG-38).
+;; Measured on the kendo corpus with qwen2.5:7b: 13 of 38 proposed relations were dropped only
+;; because an end ("International Kendo Federation", "Kyoto") was not also listed as an entity,
+;; while the relation's own snippet was verbatim. The provenance rule is unchanged: the name must
+;; occur in the window, and what is stored as its mention is the document's own text there.
+;;
+;; A Latin name must stand as a word (no letter or digit either side), or "Kyoto" would be found
+;; inside "Kyotoite". A CJK name has no word boundary to ask for. The match is case-insensitive
+;; because a model capitalizes a name the document wrote in lower case, and the STORED name is
+;; the document's spelling, whitespace collapsed.
+(define RESCUE-NAME-MAX 80)
+(define RESCUE-SNIPPET-MAX 200)
+(define (word-char? c) (or (char-alphabetic? c) (char-numeric? c)))
+(define (locate-name text name)
+  (define words (string-split name))
+  (and (pair? words)
+       (let ([rx (regexp (string-append "(?i:" (string-join (map regexp-quote words) "[ \t\r\n]+") ")"))]
+             [n (string-length text)])
+         (for/first ([pos (in-list (regexp-match-positions* rx text))]
+                     #:when
+                     (let ([a (car pos)] [b (cdr pos)])
+                       (and (or (= a 0) (cjk-char? (string-ref text a))
+                                (not (word-char? (string-ref text (sub1 a)))))
+                            (or (= b n) (cjk-char? (string-ref text (sub1 b)))
+                                (not (word-char? (string-ref text b)))))))
+           pos))))
+;; -> an entity for `name`, or #f. `rel-snippet` is the relation's located snippet: it is the
+;; mention when it names the entity, because it is where the document states the relation;
+;; otherwise the mention is the document's text around the first place the name occurs.
+(define (rescue-entity text name rel-snippet)
+  (define nm (string-trim name))
+  (define pos (and (<= 2 (string-length nm) RESCUE-NAME-MAX) (locate-name text nm)))
+  (and pos
+       (let* ([found (string-normalize-spaces (substring text (car pos) (cdr pos)))]
+              [snippet
+               (if (and (string? rel-snippet) (locate-name rel-snippet found))
+                   rel-snippet
+                   (let* ([len (- (cdr pos) (car pos))]
+                          [pad (max 0 (quotient (- RESCUE-SNIPPET-MAX len) 2))]
+                          [a (max 0 (- (car pos) pad))]
+                          [b (min (string-length text) (+ (cdr pos) pad))])
+                     (substring text a b)))])
+         (hasheq 'type "concept" 'name found 'description "" 'snippet snippet 'rescued #t))))
 
 (define (outer-json raw)
   (define a (for/first ([i (in-naturals)] [c (in-string raw)] #:when (char=? c #\{)) i))
@@ -172,6 +232,25 @@
          (define d (hash-ref e 'description ""))
          (hash-set (hash-set e 'snippet (locate-snippet text (hash-ref e 'snippet)))
                    'description (if (string? d) d ""))))
+     ;; the ends a relation needed and the reply did not list, found in the text (RG-38). The
+     ;; snippet is checked BEFORE an end is rescued, so a relation that is going to be dropped
+     ;; for its snippet adds no entity on the way out.
+     ;; A rescue is COMMITTED only once both ends pass, or a relation dropped for its object would
+     ;; leave its rescued subject behind as an entity nothing asked for.
+     (define rescued '())
+     (define (end-entity r k)          ; -> 'known, a rescued entity, or #f
+       (define nm (hash-ref r k))
+       (if (hash-ref names (normalize-name nm) #f)
+           'known
+           (rescue-entity text nm (locate-snippet text (hash-ref r 'snippet)))))
+     (define (commit-ends! r)
+       (for ([k '(subject object)])
+         (define e (end-entity r k))
+         (when (hash? e)
+           (hash-set! names (normalize-name (hash-ref r k)) #t)
+           (hash-set! names (normalize-name (hash-ref e 'name)) #t)
+           (set! rescued (cons e rescued))))
+       #t)
      (define kept-rels
        (for/list ([r (in-list rels)] [i (in-naturals)]
                   #:when
@@ -179,16 +258,18 @@
                     [(not (hash? r)) (bad! "relations[~a] is not an object" i)]
                     [(for/first ([k '(subject predicate object)] #:unless (str? (hash-ref r k #f))) k)
                      => (lambda (k) (bad! "relations[~a] has no ~a" i k))]
-                    [(not (hash-ref names (normalize-name (hash-ref r 'subject)) #f))
-                     (bad! "relations[~a]: subject ~s is not an entity in this reply" i (hash-ref r 'subject))]
-                    [(not (hash-ref names (normalize-name (hash-ref r 'object)) #f))
-                     (bad! "relations[~a]: object ~s is not an entity in this reply" i (hash-ref r 'object))]
                     [(not (str? (hash-ref r 'snippet #f))) (bad! "relations[~a] has no snippet" i)]
                     [(not (locate-snippet text (hash-ref r 'snippet)))
                      (bad! "relations[~a]: snippet is not verbatim from the document" i)]
-                    [else #t]))
+                    [(not (end-entity r 'subject))
+                     (bad! "relations[~a]: subject ~s is not an entity in this reply" i (hash-ref r 'subject))]
+                    [(not (end-entity r 'object))
+                     (bad! "relations[~a]: object ~s is not an entity in this reply" i (hash-ref r 'object))]
+                    [else (commit-ends! r)]))
          (hash-set r 'snippet (locate-snippet text (hash-ref r 'snippet)))))
-     (values (hasheq 'entities kept-ents 'relations kept-rels) (reverse problems))]))
+     (values (hasheq 'entities (append kept-ents (reverse rescued)) 'relations kept-rels
+                     'rescued (length rescued))
+             (reverse problems))]))
 
 ;; -> a list of problems, empty when every item in the reply would be kept. The same rule as
 ;; `sift-extraction`, asked for its problems alone.
@@ -254,8 +335,18 @@
       (unless (hash-ref rels k #f)
         (hash-set! rels k r)
         (set! rel-order (cons k rel-order)))))
-  (hasheq 'entities (for/list ([nm (in-list (reverse ent-order))]) (hash-ref ents nm))
-          'relations (for/list ([k (in-list (reverse rel-order))]) (hash-ref rels k))))
+  ;; A RESCUED ENTITY YIELDS TO ONE THE MODEL DID LIST (RG-38): "Kyoto" rescued as a concept in
+  ;; one window and listed as a place in another is the place. The relations need nothing
+  ;; changed, because they join entities by name.
+  (define listed
+    (for/hash ([nm (in-list ent-order)] #:unless (eq? (hash-ref (hash-ref ents nm) 'rescued #f) #t))
+      (values (cdr nm) #t)))
+  (hasheq 'entities (for/list ([nm (in-list (reverse ent-order))]
+                               #:unless (and (eq? (hash-ref (hash-ref ents nm) 'rescued #f) #t)
+                                             (hash-ref listed (cdr nm) #f)))
+                      (hash-ref ents nm))
+          'relations (for/list ([k (in-list (reverse rel-order))]) (hash-ref rels k))
+          'rescued (for/sum ([x (in-list xs)]) (hash-ref x 'rescued 0))))
 
 ;; text -> (values extraction tokens windows truncated?), or raises. Pure of the repository.
 ;;
@@ -276,9 +367,11 @@
                           ;; later window cannot lose what the earlier ones cost. The tree already
                           ;; keeps this rule for translation: a refusal mid-document stores nothing
                           ;; and what was already spent IS recorded.
-                          #:meter [meter #f])
+                          #:meter [meter #f]
+                          ;; the team's own guidance (RG-39), appended to the system prompt
+                          #:guidance [guidance ""])
   (when (string=? (string-trim text) "") (error 'kg_extract "nothing to extract from — the document has no text"))
-  (define window (or window0 (extract-window-chars text)))
+  (define window (or window0 (extract-window-chars text #:guidance guidance)))
   (define all (window-split text window))
   ;; A WINDOW THAT IS NOTHING BUT WHITESPACE IS DROPPED, and that is a correctness fix rather than
   ;; tidiness. `window-split` cuts at a newline, so a document whose tail after the last cut is blank
@@ -298,7 +391,7 @@
   (define unreadable 0)
   (define proposed 0)
   (for ([w (in-list kept)])
-    (define-values (j cleaned probs t) (extract-window w #:chat chat))
+    (define-values (j cleaned probs t) (extract-window w #:chat chat #:guidance guidance))
     (when meter (meter t))
     (set! tokens (+ tokens t))
     (set! problems (append problems probs))
@@ -334,18 +427,19 @@
 ;; one window -> (values reply-json cleaned problems tokens). `cleaned` is #f when the reply could
 ;; not be read; nothing is raised here, because one unreadable window must not cost a long
 ;; document the windows that were read.
-(define (extract-window text #:chat chat)
-  (define-values (reply tokens) (chat (jsexpr->string (hasheq 'document text)) #:system EXTRACT-SYSTEM))
+(define (extract-window text #:chat chat #:guidance [guidance ""])
+  (define-values (reply tokens) (chat (jsexpr->string (hasheq 'document text)) #:system (extract-system guidance)))
   (define j (outer-json (format "~a" reply)))
   (define-values (cleaned problems) (sift-extraction j text))
   (values j cleaned problems tokens))
 
 ;; one text, one model call -> (values extraction tokens), or raises when nothing can be kept.
 ;; `#:cap` is the truncation length. `extract-document` is what reads a whole document.
-(define (extract-knowledge text #:chat [chat (current-doc-chat)] #:cap [cap EXTRACT-TEXT-CAP])
+(define (extract-knowledge text #:chat [chat (current-doc-chat)] #:cap [cap EXTRACT-TEXT-CAP]
+                           #:guidance [guidance ""])
   (when (string=? (string-trim text) "") (error 'kg_extract "nothing to extract from — the document has no text"))
   (define capped (if (> (string-length text) cap) (substring text 0 cap) text))
-  (define-values (j cleaned problems tokens) (extract-window capped #:chat chat))
+  (define-values (j cleaned problems tokens) (extract-window capped #:chat chat #:guidance guidance))
   (when (or (not cleaned) (nothing-kept? j cleaned))
     (error 'kg_extract "extraction refused: ~a" (string-join problems "; ")))
   (values cleaned tokens))
@@ -389,7 +483,8 @@
         (define window (source-window (car parts) conn p team (cdr parts) #f))
         (define-values (extraction tokens windows truncated?)
           (parameterize ([current-utility-executor (model-role-executor conn team "utility")])
-            (extract-document stext #:window window #:meter (lambda (t) (meter! conn p t)))))
+            (extract-document stext #:window window #:meter (lambda (t) (meter! conn p t))
+                              #:guidance (kg-guidance-get conn team))))
         (kg-upsert! conn team id v extraction)
         (hasheq 'object_id id 'key (hash-ref seen 'key)
                 'entities (length (hash-ref extraction 'entities '()))
@@ -399,6 +494,7 @@
                 'dropped (hash-ref extraction 'dropped 0)
                 'windows_unreadable (hash-ref extraction 'windows_unreadable 0)
                 'nothing_kept (hash-ref extraction 'nothing_kept #f)
+                'rescued (hash-ref extraction 'rescued 0)
                 'text_truncated truncated?)])]
     [else (extract-one-repo conn p id)]))
 
@@ -420,7 +516,8 @@
      ;; same bound
      (define-values (extraction tokens windows truncated?)
        (parameterize ([current-utility-executor (model-role-executor conn (hash-ref o 'team_id) "utility")])   ; KG-7
-         (extract-document text #:meter (lambda (t) (meter! conn p t)))))
+         (extract-document text #:meter (lambda (t) (meter! conn p t))
+                           #:guidance (kg-guidance-get conn (hash-ref o 'team_id)))))
      (kg-upsert! conn (hash-ref o 'team_id) id (hash-ref o 'version_id) extraction)
      (hasheq 'object_id id 'key (hash-ref o 'key)
              'entities (length (hash-ref extraction 'entities '()))
@@ -429,7 +526,8 @@
              'windows windows
              'dropped (hash-ref extraction 'dropped 0)
              'windows_unreadable (hash-ref extraction 'windows_unreadable 0)
-                'nothing_kept (hash-ref extraction 'nothing_kept #f)
+             'nothing_kept (hash-ref extraction 'nothing_kept #f)
+             'rescued (hash-ref extraction 'rescued 0)
              'text_truncated truncated?)]))
 
 ;; the agent's answer: plain text with citations, because that is what a model

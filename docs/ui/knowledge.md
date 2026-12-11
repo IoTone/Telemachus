@@ -79,11 +79,30 @@ progress.
 and extracts again; deleting a document removes its facts, and any entity left
 with no mentions at all goes with them.
 
+## Extraction guidance
+
+**Extraction guidance**, folded at the bottom of the tab, is your team's own
+text for the model that builds the graph: which kinds of entity and which
+relations matter in your documents. A kendo club might write that schools,
+techniques, grades and federations matter, and name predicates such as
+`founded_by` and `held_at`. It reads: "They are added after the platform's own
+rules, so they steer what the model looks for and cannot change what it
+accepts. They apply to documents extracted after you save."
+
+Anyone who can read the graph can read the guidance; changing it needs
+`settings:manage`. It is at most 2,000 characters, and every character of it is
+spent on every window of every document, so a long text means more, smaller
+windows.
+
 ## Its limits, stated
 
-- The extractor **refuses** a reply whose passage is not a verbatim substring
-  of the document's text, or that names an entity it did not report. It retries
-  once. This is what makes a mention checkable rather than plausible.
+- The extractor **drops** any entity or relation whose passage is not a
+  verbatim substring of the document's text, and keeps the rest. This is what
+  makes a mention checkable rather than plausible.
+- A relation whose end the model did not list as an entity is kept when that
+  name appears in the text: the end becomes an entity, its mention is the
+  document's own text there, and it takes the type the team's graph already
+  gives that name (a concept, if the graph has never seen it).
 - With no model configured it refuses loudly rather than extracting nothing.
 - Relations are not inferred across documents and nothing is scored: this is a
   record of what was said and where, not a confidence model.

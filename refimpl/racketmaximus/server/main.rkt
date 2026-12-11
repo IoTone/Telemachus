@@ -432,7 +432,7 @@
    'doc-triggers-list ep-doc-triggers-list 'doc-triggers-create ep-doc-triggers-create
    'doc-trigger-get ep-doc-trigger-get 'doc-trigger-update ep-doc-trigger-update 'doc-trigger-delete ep-doc-trigger-delete
    'workflow-get ep-workflow-get 'runs-list ep-runs-list 'run-cancel ep-run-cancel 'run-get ep-run-get
-   'kg-entities ep-kg-entities 'kg-entity ep-kg-entity 'kg-graph ep-kg-graph 'kg-overview ep-kg-overview 'kg-extract ep-kg-extract
+   'kg-entities ep-kg-entities 'kg-entity ep-kg-entity 'kg-graph ep-kg-graph 'kg-overview ep-kg-overview 'kg-extract ep-kg-extract 'kg-guidance-get ep-kg-guidance-get 'kg-guidance-put ep-kg-guidance-put
    'admin-seed ep-admin-seed 'metrics ep-metrics 'features ep-features 'feature-toggle ep-feature-toggle
    'plugins ep-plugins 'mcp ep-mcp 'oop ep-oop 'tool-toggle ep-tool-toggle))
 

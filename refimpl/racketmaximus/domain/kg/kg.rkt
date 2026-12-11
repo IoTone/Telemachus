@@ -104,11 +104,26 @@
 ;; team's entities are its own, so each team extracts it into its own graph. An unscoped delete
 ;; would let the second team's extraction destroy the first team's facts, and the first could not
 ;; rebuild them because its own marker would say the version was already done.
+;; A RESCUED ENTITY TAKES THE TYPE THE TEAM'S GRAPH ALREADY GIVES THAT NAME (RG-38). The
+;; extractor names it from a relation's end and never saw the model type it, so "concept" is a
+;; placeholder; writing it as such beside an existing "place" entity of the same name would split
+;; one thing into two nodes. The most-mentioned type wins and the type name breaks a tie, so the
+;; answer is the same on every instance. A name the graph has never seen stays a concept.
+(define (rescued-type conn team name)
+  (define t (query-maybe-value conn
+    (string-append "SELECT e.type FROM kg_entities e LEFT JOIN kg_mentions m ON m.entity_id = e.id"
+                   " WHERE e.team_id = ? AND e.name_norm = ?"
+                   " GROUP BY e.id, e.type ORDER BY COUNT(m.id) DESC, e.type LIMIT 1")
+    team (normalize-name name)))
+  (if (string? t) t "concept"))
+
 (define (kg-upsert! conn team object-id version-id extraction)
   (query-exec conn "DELETE FROM kg_mentions WHERE object_id = ? AND team_id = ?" object-id team)
   (define ids (make-hash))     ; name_norm -> entity id, for this extraction's relations
   (for ([e (in-list (hash-ref extraction 'entities '()))])
-    (define type (normalize-predicate (hash-ref e 'type "concept")))
+    (define type (if (eq? (hash-ref e 'rescued #f) #t)
+                     (rescued-type conn team (hash-ref e 'name))
+                     (normalize-predicate (hash-ref e 'type "concept"))))
     (define name (hash-ref e 'name))
     ;; a model may answer `"description": null`, which reaches here as the jsexpr null and is
     ;; not a value the driver can store. The description is optional, so anything that is not a
