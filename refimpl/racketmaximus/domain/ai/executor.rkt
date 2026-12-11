@@ -73,7 +73,7 @@
 ;; server installs a router (name messages temperature response-format) -> (cons
 ;; reply tokens) that enqueues an infer.chat sub-job and waits; executor.rkt knows
 ;; nothing of the database. #f for a name the router does not own.
-(define pull-router (box (lambda (name msgs temp rf) #f)))
+(define pull-router (box (lambda (name msgs temp rf [finish-reason #f]) #f)))
 
 ;; RED-17: the model-request log (issue #91 requirement 3). This module writes no
 ;; rows — the same reason `pull-router` above is a box — so `server/main.rkt`
@@ -1072,10 +1072,11 @@
 ;; refused here rather than becoming an opaque provider 400. #:response-format
 ;; rides to the provider AND is checked against the reply — a local server that
 ;; ignores the field must not be able to answer a schema request with prose.
-;; `#:finish-reason` is an OUT box, the idiom this repository already uses for a value a caller may
-;; not want (`server/main.rkt`, `domain/net/fetch.rkt`). A caller that passes one learns why the
-;; provider stopped, which is the only way to tell a reply cut at the ceiling from a complete one.
-;; A caller that passes none is unchanged, and every existing call site destructures two values.
+;; `#:finish-reason` is an OUT box. Not a third value, because `run-chat` has eight call sites and
+;; one of them passes a chat FUNCTION (`domain/repo/doc-tools.rkt:1316`), so a third value would change
+;; every such lambda's contract as well as every destructuring site. A box changes none of them: a caller
+;; that passes one learns why the provider stopped, which is the only way to tell a reply cut at the
+;; model's ceiling from a complete one, and a caller that passes none is unchanged.
 (define (run-chat prompt #:system [system #f] #:temperature [temp 0.7] #:executor [executor #f]
                   #:response-format [rf #f] #:finish-reason [finish-reason #f])
   (define-values (_u _m _k conf?) (backend executor))
@@ -1162,7 +1163,7 @@
 ;; and the endpoint reports the verdict in its final event rather than raising
 ;; after it has already streamed the answer.
 (define (run-chat-stream prompt on-token #:system [system #f] #:temperature [temp 0.7] #:executor [executor #f]
-                         #:response-format [rf #f])
+                         #:response-format [rf #f] #:finish-reason [finish-reason #f])
   ;; #173: a fleet request CANNOT stream, and it says so rather than quietly
   ;; streaming from somewhere else. `backend` answers the local model for any
   ;; name it does not own, so without this guard a caller who asked for the
@@ -1182,6 +1183,7 @@
     [(not conf?)
      (when rf (raise-user-error 'run-chat "no model configured: response_format cannot be honoured"))
      (define reply (string-upcase prompt-text))                ; simulated: stream word by word
+     (when finish-reason (set-box! finish-reason "stop"))
      (for ([w (in-list (string-split reply))]) (on-token (string-append w " ")) (sleep 0.06))
      (values (estimate-tokens prompt-text) reply)]
     [else
@@ -1201,23 +1203,25 @@
                              #:error-kind "policy")
          (raise-user-error 'run-chat "~a" bad)))
      (define started (current-inexact-milliseconds))
-     (with-handlers ([exn:fail?
-                      (lambda (e)
-                        (log-model-request! #:executor executor #:transport "stream" #:model mdl
-                                            #:endpoint url #:messages msgs #:status "error"
-                                            #:error-kind (transport-error-kind e)
-                                            #:ms (ms-since started))
-                        (cond
-                          [(and (exn:fail:upstream? e) (exn:fail:upstream-status e))
-                           (raise-endpoint-http 'run-chat (seam-for "model")
-                                                (exn:fail:upstream-status e)
-                                                (provider-detail (hasheq 'error (exn-message e)))
-                                                mdl #:executor executor)]
-                          [(transport-failure? e)
-                           (raise-endpoint-transport 'run-chat (seam-for "model") e #:executor executor)]
-                          [else (raise e)]))])
-       ((openai-llm-stream #:endpoint url #:model mdl #:api-key key
-                           #:temperature temp #:on-content tap #:response-format rf) msgs))
+     (define-values (_streamed streamed-reason)
+       (with-handlers ([exn:fail?
+                        (lambda (e)
+                          (log-model-request! #:executor executor #:transport "stream" #:model mdl
+                                              #:endpoint url #:messages msgs #:status "error"
+                                              #:error-kind (transport-error-kind e)
+                                              #:ms (ms-since started))
+                          (cond
+                            [(and (exn:fail:upstream? e) (exn:fail:upstream-status e))
+                             (raise-endpoint-http 'run-chat (seam-for "model")
+                                                  (exn:fail:upstream-status e)
+                                                  (provider-detail (hasheq 'error (exn-message e)))
+                                                  mdl #:executor executor)]
+                            [(transport-failure? e)
+                             (raise-endpoint-transport 'run-chat (seam-for "model") e #:executor executor)]
+                            [else (raise e)]))])
+         ((openai-llm-stream #:endpoint url #:model mdl #:api-key key
+                              #:temperature temp #:on-content tap #:response-format rf) msgs)))
+     (when finish-reason (set-box! finish-reason streamed-reason))
      (define text (get-output-string acc))
      ;; the provider's own count is not available on this wire, so the row's
      ;; `tokens_used` is the estimate the caller is metered on — the same number,
