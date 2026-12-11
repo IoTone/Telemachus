@@ -515,7 +515,11 @@
          (lambda (inflight)
            ;; run-chat refuses a reply that does not honour the format, so a
            ;; 200 here means the schema held; `parsed` is that reply as JSON.
-           (define-values (reply0 tokens) (run-chat sent #:executor ex #:response-format rf))
+           ;; the provider's reason for stopping, when it gave one: a reply cut at the model's output
+          ;; ceiling is otherwise indistinguishable from a complete one, and this answer is where the
+          ;; console's own chat reads it
+          (define finish (box #f))
+          (define-values (reply0 tokens) (run-chat sent #:executor ex #:response-format rf #:finish-reason finish))
            ;; the values go back into the REPLY and then into `parsed`, before
            ;; either reaches the caller: `response-format-parse` reads the
            ;; rehydrated text, so a schema'd answer carries real values too
@@ -542,6 +546,7 @@
            ;; `false` (QUOTA-3's rule), so a caller can tell its own routing from
            ;; ours and an operator can see the flip taking effect.
            (define base0 (hasheq 'reply reply 'tokens_used tokens
+                                 'finish_reason (let ([r (unbox finish)]) (if (string? r) r 'null))
                                  'parsed (response-format-parse rf reply)
                                  'model (if (and ex (fleet-request? ex)) 'null (executor-model ex))
                                  'executor (or ex "local")
