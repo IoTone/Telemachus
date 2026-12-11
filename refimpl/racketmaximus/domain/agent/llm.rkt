@@ -268,29 +268,34 @@
 ;; still emitting may legitimately take minutes, but one that stops mid-answer
 ;; used to leave the reader blocked in read-line for ever. Raising here hands the
 ;; caller a partial stream and an error, which is what the final SSE event is for.
+;; -> (values deltas finish-reason). The reason is the provider's own word for why it stopped, taken from
+;; the frame that carries it, and #f when no frame gave one. A stream whose reply the output ceiling cut used to
+;; arrive indistinguishable from a complete one because only `delta` was read.
 (define (read-sse-deltas in on-content #:idle [idle (model-idle-timeout)])
-  (let loop ([acc '()])
+  (let loop ([acc '()] [reason #f])
     (define line (sync/timeout idle (read-line-evt in 'any)))
     (cond
       [(not line) (retryable! 'idle "model stopped sending after ~as" idle)]
-      [(eof-object? line) (reverse acc)]
+      [(eof-object? line) (values (reverse acc) reason)]
       [(string-prefix? line "data:")
        (define payload (string-trim (substring line 5)))
        (cond
-         [(string=? payload "[DONE]") (reverse acc)]
-         [(string=? payload "") (loop acc)]
+         [(string=? payload "[DONE]") (values (reverse acc) reason)]
+         [(string=? payload "") (loop acc reason)]
          [else
           (define chunk (with-handlers ([exn:fail? (lambda (_) #f)]) (string->jsexpr payload)))
           (cond
-            [(not (hash? chunk)) (loop acc)]
+            [(not (hash? chunk)) (loop acc reason)]
             [else
              (define choices (hash-ref chunk 'choices '()))
              (define delta (if (pair? choices) (hash-ref (car choices) 'delta (hasheq)) (hasheq)))
              (let ([c (hash-ref delta 'content #f)])
                (when c (let-values ([(t _p) (content->text c)])
                          (unless (string=? t "") (on-content t)))))
-             (loop (cons delta acc))])])]
-      [else (loop acc)])))   ; skip blanks / comments
+             (define said (let ([f (and (pair? choices) (car choices))])
+                            (and (hash? f) (let ([r (hash-ref f 'finish_reason #f)]) (and (string? r) r)))))
+             (loop (cons delta acc) (or said reason))])])]
+      [else (loop acc reason)])))   ; skip blanks / comments
 
 ;; PURE: fold streamed deltas into a final assistant-msg. content chunks
 ;; concatenate; tool_calls arrive by `index` with name once and `arguments` in
@@ -351,7 +356,8 @@
                              [(and (hash? err) (string? (hash-ref err 'message #f))) (hash-ref err 'message)]
                              [else raw]))
           (raise-upstream #f code said))
-        (stream-deltas->assistant-msg (read-sse-deltas in on-content)))
+        (define-values (deltas reason) (read-sse-deltas in on-content))
+        (values (stream-deltas->assistant-msg deltas) reason))
       (lambda ()
         (with-handlers ([(lambda (_) #t) void]) (close-input-port in))
         (shutdown!)))))

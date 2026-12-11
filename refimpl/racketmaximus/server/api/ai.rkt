@@ -599,9 +599,13 @@
          (lambda (emit)
           (with-slot GOV (string-append "team:" sid) (or climit 2)
             (lambda (inflight)
+              ;; the provider's own reason for stopping, when it gave one: a streamed reply cut at the
+              ;; model's output ceiling is otherwise indistinguishable from a complete one, and this final
+              ;; event is what the console reads
+              (define stream-reason (box #f))
               (define-values (tokens text)
                 (run-chat-stream prompt (lambda (tok) (emit (hasheq 'token tok))) #:executor ex
-                                 #:response-format rf))
+                                 #:response-format rf #:finish-reason stream-reason))
               (tenant-quota-record! db-conn p "ai.requests" 1)
               (tenant-quota-record! db-conn p "ai.tokens.total" tokens)
               (define after (quota-check db-conn "team" sid "ai.tokens.total" 0))
@@ -611,6 +615,7 @@
               ;; when the model did not honour it — never a silent pass.
               (define-values (parsed problem) (response-format-verify rf text))
               (emit (let* ([done (hasheq 'done #t 'tokens_used tokens
+                                         'finish_reason (let ([r (unbox stream-reason)]) (if (string? r) r 'null))
                                          'model (executor-model ex)
                                          'executor (or ex "local")
                                          'remaining_tokens (hash-ref after 'remaining))]
