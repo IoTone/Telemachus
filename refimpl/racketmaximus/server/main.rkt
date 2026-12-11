@@ -1145,11 +1145,12 @@
                   [team (cond [job (hash-ref job 'team)] [p (principal-team-id p)] [else #f])]
                   [user (cond [job (hash-ref job 'user)] [p (principal-user-id p)] [else #f])])
              (unless team (error 'run-chat "no team context for executor ~a" name))
+             (define reason (box #f))
              (define-values (reply tokens jid)
                (pull-dispatch! db-conn #:team team #:user user #:executor name #:messages msgs
                                #:temperature temp #:parent (and job (hash-ref job 'id))
-                               #:response-format rf))
-             (list reply tokens jid)))))
+                               #:response-format rf #:finish-reason reason))
+             (list reply tokens jid (unbox reason))))))
   ;; async job kinds + the worker pool
   ;; TR-11/TR-12 (#233) — THE FULL REQUEST, METERED LIKE THE SYNCHRONOUS ONE.
   ;;

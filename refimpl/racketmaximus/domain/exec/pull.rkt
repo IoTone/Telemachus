@@ -1376,7 +1376,7 @@
 (define WAIT-SECONDS 300)
 (define (pull-dispatch! conn #:team team #:user user #:executor name #:messages msgs
                         #:model [model #f] #:temperature [temp 0.7] #:parent [parent #f]
-                        #:response-format [rf #f])
+                        #:response-format [rf #f] #:finish-reason [finish-reason #f])
   (define fleet? (fleet-request? name))
   (define ex (and (not fleet?) (executor-by-name conn name)))
   (when (and (not fleet?) (not ex)) (error 'run-chat "no executor named ~a" name))
@@ -1435,6 +1435,11 @@
        ;; name the call the worker will report on. Without it the pair of rows a
        ;; pull call writes could not be joined, and a count of rows would count
        ;; one model call twice.
+       ;; the provider's own reason for stopping, when the worker carried one, into the caller's box:
+       ;; `run-chat` fills it for a caller that asked, and a reply cut at the model's ceiling is
+       ;; otherwise indistinguishable from a complete one. Three values stay, because every caller
+       ;; destructures three.
+       (when finish-reason (set-box! finish-reason (hash-ref res 'finish_reason #f)))
        (values reply (let ([t (hash-ref res 'tokens_used #f)]) (if (number? t) t 0)) id)]
       [(member st '("error" "canceled"))
        (error 'run-chat "executor ~a: ~a" (if fleet? "the fleet" name)

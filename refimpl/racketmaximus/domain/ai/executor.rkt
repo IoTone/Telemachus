@@ -585,14 +585,10 @@
 ;; `[{type:"text",…}]` used to produce "" here, and an empty reply the caller
 ;; could not tell from a quiet model. A content that carries parts and no text is
 ;; refused by name instead.
+;; ONE PARSER. The reply is `chat-result`'s, so the two cannot read a response two ways: `chat-result`
+;; carries the finish reason and this does not, which is the whole difference between them.
 (define (parse-chat-response resp)
-  (define choices (hash-ref resp 'choices '()))
-  (define-values (reply problem)
-    (if (pair? choices)
-        (content->text (hash-ref (hash-ref (car choices) 'message (hasheq)) 'content ""))
-        (values "" #f)))
-  (when problem (error 'run-chat "the model's reply could not be read as text: ~a" problem))
-  (values reply (response-tokens resp)))
+  (values (hash-ref (chat-result resp 'run-chat) 'reply) (response-tokens resp)))
 
 ;; PURE: the result hash a pull worker posts back for an `infer.chat` job — the reply text, the
 ;; token count, and the provider's own reason for stopping.
@@ -1076,8 +1072,12 @@
 ;; refused here rather than becoming an opaque provider 400. #:response-format
 ;; rides to the provider AND is checked against the reply — a local server that
 ;; ignores the field must not be able to answer a schema request with prose.
+;; `#:finish-reason` is an OUT box, the idiom this repository already uses for a value a caller may
+;; not want (`server/main.rkt`, `domain/net/fetch.rkt`). A caller that passes one learns why the
+;; provider stopped, which is the only way to tell a reply cut at the ceiling from a complete one.
+;; A caller that passes none is unchanged, and every existing call site destructures two values.
 (define (run-chat prompt #:system [system #f] #:temperature [temp 0.7] #:executor [executor #f]
-                  #:response-format [rf #f])
+                  #:response-format [rf #f] #:finish-reason [finish-reason #f])
   (define-values (_u _m _k conf?) (backend executor))
   (let ([bad (content-problem prompt)]) (when bad (error 'run-chat "~a" bad)))
   (when rf (let ([bad (response-format-problem rf)]) (when bad (error 'run-chat "~a" bad))))
@@ -1128,7 +1128,12 @@
       (when problem
         (raise-user-error 'run-chat "the reply does not honour response_format: ~a" problem))))
   (cond
-    [routed (verify! (car routed)) (values (car routed) (cadr routed))]   ; a pull executor answered
+    [routed                                                    ; a pull executor answered
+     (verify! (car routed))
+     ;; the router may append the provider's reason as a fourth element, and a router that does not
+     ;; (a test's stub, an older one) answers three. The arity of the router itself does not change.
+     (when (and finish-reason (>= (length routed) 4)) (set-box! finish-reason (list-ref routed 3)))
+     (values (car routed) (cadr routed))]
     ;; A NAMED executor that neither a pull worker nor the push registry owns must
     ;; not fall through: with a local model it would quietly run there while the
     ;; response still reported the executor's name, and with no local model it
@@ -1145,9 +1150,11 @@
        (model-exchange msgs #:temperature temp #:executor executor #:who 'run-chat
                        #:needs (if rf '(json_schema) '())
                        #:extras (if rf (hasheq 'response_format rf) (hasheq))))
-     (define-values (reply tokens) (parse-chat-response resp))
+     (define shape (chat-result resp 'run-chat))
+     (define reply (hash-ref shape 'reply))
      (verify! reply)
-     (values reply (or tokens (estimate-tokens prompt-text reply)))]))
+     (when finish-reason (set-box! finish-reason (hash-ref shape 'finish_reason #f)))
+     (values reply (or (response-tokens resp) (estimate-tokens prompt-text reply)))]))
 
 ;; run-chat-stream : content × (string -> void) -> (values tokens-used full-text)
 ;; calls `on-token` with each chunk as it arrives. The full text comes back too
