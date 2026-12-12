@@ -305,6 +305,8 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | GET | `/api/reviews/:id` | bearer | `reviews:read` | role | — | 1つのレビュー：対象、回答すべきチェックリスト、そして判断済みであればその内容。 |
 | POST | `/api/reviews/:id/decide` | bearer | `reviews:decide` | role | — | レビューを判断する：{verdict: approve\|revise\|reject, rationale, answers}。差し戻しと却下には理由が必須です。ダブルチェック指定のレビューは作成者本人を拒否します。待機していた実行は、判定が示す分岐へ進んで再開します。 |
 | GET | `/api/kg/entities` | bearer | `files:read` | role | — | ?q= と ?type= でエンティティを検索する；呼び出し元が読める言及を持つものだけ。 |
+| GET | `/api/kg/guidance` | bearer | `files:read` | role | — | ナレッジグラフ抽出器へのチームのガイダンス `{text, max}` を返します。文書の中でどのエンティティと述語が重要かを述べたチーム自身の言葉で、抽出プロンプトの後に追加されます。チームに設定がない場合は空です。 |
+| PUT | `/api/kg/guidance` | bearer | `settings:manage` | role | — | `{text}` からナレッジグラフ抽出器へのチームのガイダンスを設定します。最大 `max` 文字で、空のテキストは設定を消去します。モデルが探すものを方向づけますが、抽出器が受け入れる内容は変わりません。すでに抽出された文書は読み直されません。 |
 | GET | `/api/kg/overview` | bearer | `files:read` | role | — | チームのグラフのうち最もつながりの多い部分を、エンティティをまだ選んでいないときの図のために、ノードとエッジとして返します。エンティティは関係の数で順位付けし、それぞれをつながっている範囲までたどります。`cap` 個のノードで打ち切り、打ち切った場合は `truncated` で知らせます。ノードとエッジは言及ルールに従ってのみ表示されます。 |
 | GET | `/api/kg/entities/:id/graph` | bearer | `files:read` | resource | — | エンティティの近傍を、描画用のノードとエッジとして返します。`?hops=` は 1 または 2 で、範囲外の値は丸められます。近傍は名前順にたどり、`cap` 個のノードで打ち切り、打ち切った場合は `truncated` で知らせます。そのため同じグラフはどのインスタンスでも同じ図になります。ノードとエッジは言及ルールに従ってのみ表示され、呼び出し元が読める言及のない事実は描かれません。呼び出し元が見られないエンティティと存在しないエンティティは、どちらも同じ 404 になります。 |
 | GET | `/api/kg/entities/:id` | bearer | `files:read` | resource | — | 1つのエンティティとその関係・言及。各言及は元文書の公開範囲でフィルタされます。 |

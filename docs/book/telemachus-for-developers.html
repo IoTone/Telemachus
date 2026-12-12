@@ -2,15 +2,19 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="generator" content="pandoc" />
+  <meta name="generator" content="pandoc 3.11" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
   <meta name="author" content="IoTone, Inc." />
   <title>TMach for Developers</title>
   <style>
-code{white-space: pre-wrap;}
+
 span.smallcaps{font-variant: small-caps;}
-div.columns{display: flex; gap: min(4vw, 1.5em);}
-div.column{flex: auto; overflow-x: auto;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 
 ul.task-list[class]{list-style: none;}
@@ -20,7 +24,6 @@ width: 0.8em;
 margin: 0 0.8em 0.2em -1.6em;
 vertical-align: middle;
 }
-.display.math{display: block; text-align: center; margin: 0.5rem auto;}
 </style>
   <style type="text/css">
 :root { --ink:#1f2933; --muted:#5b6b7b; --line:#dfe5ec; --code:#f3f6f9; --brand:#132c46; --gold:#c9a227; }
@@ -273,10 +276,10 @@ external. The blob store is content-addressed inside an org’s namespace
 precisely so that two tenants can never learn about each other’s
 files.</p></li>
 <li><p><strong>Refuse rather than flag.</strong> A wrong result that
-looks finished is worse than a failed step. The localization drafter,
-the field extractor and the knowledge-graph extractor all refuse a model
-reply that does not validate. This shows up so often that it has its own
-chapter section.</p></li>
+looks finished is worse than a failed step. The localization drafter and
+the field extractor refuse a model reply that does not validate, and the
+knowledge-graph extractor drops every item in one that does not. This
+shows up so often that it has its own chapter section.</p></li>
 </ul>
 <h2 data-number="1.3" id="what-is-where"><span class="header-section-number">1.3</span> What is where</h2>
 <pre><code>docs/design/        design documents and the decision log
@@ -987,17 +990,36 @@ snippet stays private even when the team can see the fact through a
 report. An entity a caller can see no mention of does not exist for
 them, and the API does not distinguish that from a missing id.</p>
 <p><strong>Validation is the provenance.</strong> The extractor asks the
-model for a strict shape and refuses a snippet that is not a verbatim
-substring of the text, a relation to an entity not in the same reply, or
-a nameless entity. A new version of a document supersedes its old
-mentions; deleting a document forgets its facts; an entity or relation
-with no mention left is pruned.</p>
+model for a strict shape and checks every item in the reply on its own.
+An entity whose snippet is not a verbatim substring of the text, or that
+has no name, is dropped and counted; the items that pass are kept, and a
+snippet that crosses a hard-wrapped line still matches, because only
+whitespace is forgiven. A relation needs both of its ends. When the
+model names an end without listing it as an entity, the relation is kept
+if that name occurs in the text: the end becomes an entity, its mention
+is the document’s own text there, and it takes the type the team’s graph
+already gives that name. On the kendo corpus that rule alone recovered
+13 of 38 proposed relations that were being thrown away. A new version
+of a document supersedes its old mentions; deleting a document forgets
+its facts; an entity or relation with no mention left is pruned.</p>
+<p><strong>A team can tell the extractor what matters.</strong> A short
+text of the team’s own — “schools, techniques, grades and federations;
+<code>founded_by</code>, <code>held_at</code>” — is appended after the
+platform’s prompt. It steers what the model reaches for and cannot
+change what the validator accepts, and it is counted in the window size,
+so a long text means more, smaller windows. On six kendo documents it
+took the relations kept from 9 to 13, where a model twice the size kept
+fewer and took four times as long.</p>
 <p><strong>Deliberately narrow.</strong> Deduplication is by type and
 normalized name; cross-type merging is where knowledge graphs go to die.
 There is no graph query language — two hops from a named entity covers
-the questions people have — and no visualization library: the tab is
-lists with citations, and the agent’s <code>kg_query</code> tool answers
-in text with the documents that said so.</p>
+the questions people have — and no visualization library. The Knowledge
+tab draws the best-connected part of the team’s graph and, for one
+entity, its neighbourhood, with the same deterministic layout the note
+graph uses, so the same graph gives the same picture on every instance;
+the lists with citations sit beside the picture, and the agent’s
+<code>kg_query</code> tool answers in text with the documents that said
+so.</p>
 <h2 data-number="11.1" id="retrieval"><span class="header-section-number">11.1</span> Retrieval</h2>
 <p>The graph answers “what do we know about Acme”. The other half of the
 question — “what did we read about this” — wants passages, and that is a

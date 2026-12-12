@@ -1943,6 +1943,22 @@
       "text": "Showing the {cap} best-connected entities. There are more.",
       "hash": "d8f898f1fa4e6845fd5a86e9bf8e5d81c95fb9a8"
     },
+    "ui.kg_guidance": {
+      "text": "Extraction guidance",
+      "hash": "3d12a6d1baff5f7144b7fc2a117cc9eb239139df"
+    },
+    "ui.kg_guidancenone": {
+      "text": "none set",
+      "hash": "b0784217e3273f74b4d8ed83b89e707fe21c409f"
+    },
+    "ui.kg_guidancehint": {
+      "text": "Your team's words to the model that builds this graph: which kinds of entity and which relations matter in your documents. They are added after the platform's own rules, so they steer what the model looks for and cannot change what it accepts. They apply to documents extracted after you save.",
+      "hash": "f43219327190099a2d8c569b01722ea792f4eb30"
+    },
+    "ui.kg_guidancesaved": {
+      "text": "Guidance saved",
+      "hash": "85c3c8f7dbc8bac952adb197f6b589f1c0db4051"
+    },
     "doc.workflow.classify-backfill.name": {
       "text": "Classify a backlog",
       "hash": "0448b01abbb0765143d0754f9d13a6da48fc8e3f"
@@ -1962,6 +1978,14 @@
     "doc.route.get.api.kg.overview": {
       "text": "The best-connected part of the team's graph as nodes and edges, for a picture with no entity chosen: entities ranked by how many relations they take part in, each walked out to its connected piece, stopping at `cap` nodes and reporting `truncated` when it did. A node or an edge appears only under the mention rule.",
       "hash": "5b0cf01a17770a07b8e628804ebce5b95f3be37c"
+    },
+    "doc.route.get.api.kg.guidance": {
+      "text": "The team's guidance to the knowledge-graph extractor, `{text, max}`: its own words about which entities and predicates matter in its documents, appended to the extraction prompt. Empty when the team has none.",
+      "hash": "d64c7daa8bc3c102d0ae45ad96b7ef1469842763"
+    },
+    "doc.route.put.api.kg.guidance": {
+      "text": "Set the team's guidance to the knowledge-graph extractor from `{text}`, at most `max` characters; an empty text clears it. It steers what the model looks for and cannot change what the extractor accepts. Documents already extracted are not re-read.",
+      "hash": "75d317b2beb836b049c381ab8bb02b77c8ceb6c0"
     },
     "doc.route.get.api.kg.entities.id.graph": {
       "text": "An entity's neighbourhood as nodes and edges, for a drawing: `?hops=` 1 or 2, clamped. The walk takes neighbours in name order and stops at `cap` nodes, reporting `truncated` when it did, so the same graph gives the same picture on every instance. A node or an edge appears only under the mention rule — a fact the caller has no readable mention of is not drawn. An entity the caller cannot see and one that does not exist are the same 404.",

@@ -4182,6 +4182,25 @@ assert "research: the neighbourhood of an entity that is not there is a 404" \
 assert "research: …and a stranger gets 401 before anything is looked up" \
   "$(curl -s "$B/api/kg/entities/00000000-0000-0000-0000-000000000000/graph")" 'Authentication required'
 
+# RG-39: the team's guidance to the extractor. A member may read it and not set it;
+# the steward sets it, an over-long text is refused by name, and an empty one clears.
+assert "kg guidance: none to begin with" \
+  "$(curl -s $B/api/kg/guidance -H "Authorization: Bearer $OP")" '"text":""'
+assert "kg guidance: a member may not set it" \
+  "$(curl -s -X PUT $B/api/kg/guidance -H "Authorization: Bearer $BOB" -H 'Content-Type: application/json' -d '{"text":"x"}')" \
+  'settings:manage'
+assert "kg guidance: the steward sets it" \
+  "$(curl -s -X PUT $B/api/kg/guidance -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' -d '{"text":"  Schools and techniques.  "}')" \
+  '"text":"Schools and techniques."'
+assert "kg guidance: …and a member reads it back" \
+  "$(curl -s $B/api/kg/guidance -H "Authorization: Bearer $BOB")" '"text":"Schools and techniques."'
+assert "kg guidance: an over-long text is refused by name" \
+  "$(curl -s -X PUT $B/api/kg/guidance -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' -d "{\"text\":\"$(printf 'a%.0s' $(seq 1 2001))\"}")" \
+  'the limit is 2000'
+assert "kg guidance: an empty text clears it" \
+  "$(curl -s -X PUT $B/api/kg/guidance -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' -d '{"text":""}')" \
+  '"text":""'
+
 # Forgetting a bookmark is not retracting the page.
 assert "research: a bookmark can be forgotten" \
   "$(curl -s -X DELETE $B/api/research/$RSID -H "Authorization: Bearer $OP")" '"ok":true'
