@@ -92,3 +92,23 @@
   ;; is how the one migration that assumes a later table stays hidden.
   (printf "  (~a: upgrading from ~a point(s))\n" (fixture-dialect) (add1 ALL))
   (for ([n (in-range 0 (add1 ALL))]) (check-upgrade-from n)))
+
+(test-case "a migration that creates a table is safe when the table already exists"
+  ;; THE UPGRADE FROM THE BRANCH PIN, not from a tag. `0084-bundle-tickets` was
+  ;; `0083-bundle-tickets` on the branch RCNT2030 pinned, so an instance built from that pin holds
+  ;; both the table and the row `0083-bundle-tickets`. Coming to this history runs an id it has
+  ;; never seen against a table it already owns. Modelled here by applying everything and then
+  ;; forgetting the row while leaving the table: the same state, without needing old code.
+  (define conn (fresh-db #:migrate? #f))
+  (dynamic-wind
+   void
+   (lambda ()
+     (migrate! conn all-migrations)
+     (query-exec conn "DELETE FROM schema_migrations WHERE id = '0084-bundle-tickets'")
+     (check-equal? (query-value conn "SELECT COUNT(*) FROM bundle_tickets") 0
+                   "the table is there while its id is not: the branch-pin state")
+     ;; must not raise: a plain CREATE TABLE here fails the boot the upgrade is
+     (void (migrate! conn all-migrations))
+     (check-equal? (query-value conn "SELECT COUNT(*) FROM bundle_tickets") 0
+                   "the row is recorded again and the table is untouched"))
+   (lambda () (close-db! conn))))
