@@ -3082,10 +3082,13 @@ bash test/e2e/validate.sh                 # §3c7 — the real form, and a seede
   (name, id) order, so a cap drops the same nodes on every instance and
   `truncated` says it did. The control is a hub whose spokes are inserted in
   REVERSE name order; a walk that followed row order keeps the wrong ones.
-- **ONE LAYOUT.** The picture calls 21-notegraph.js's `graphLayout`, so
-  ORG-13's determinism argument is made once; 22 sorts after 21 for that
-  reason, and the console test refuses a second layout, a timer or
-  `Math.random` in the file.
+- **THE ENTITY GRAPH IS A d3 FORCE-DIRECTED TREE (RG‑40, 12 Dec 2026)**,
+  `21-forcetree.js`, superseding the shared still layout for this picture only.
+  d3 is vendored in `static/console/vendor/` (loaded first; the shell test holds
+  that directory to the both-directions rule). The first layout runs to rest
+  synchronously, so the SVG is deterministic; a `MutationObserver` attaches
+  `d3.drag` once the SVG is on the page, and d3's timer runs only while a node
+  is dragged. Without d3 the note graph's `graphLayout` draws it.
 - **`api()` ENCODES `body` ITSELF**, and passing `JSON.stringify(...)` sends a
   JSON string. The server answered that with a **500** from `hash-ref`; the
   create now treats a non-object body as empty, so it is a 400 naming the

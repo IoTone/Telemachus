@@ -107,7 +107,20 @@
     (for/list ([m (in-list (regexp-match* #px"<script src=\"/console/([^\"]+)\">" shell
                                           #:match-select cadr))])
       (bytes->string/utf-8 (if (bytes? m) m (string->bytes/utf-8 m)))))
-  (check-equal? loaded script-files
+  ;; a vendored library lives in static/console/vendor/ and is loaded FIRST;
+  ;; it is held to the same both-directions rule against its own directory
+  (define vendor-dir (build-path console-dir "vendor"))
+  (define vendored
+    (if (directory-exists? vendor-dir)
+        (sort (for/list ([p (in-list (directory-list vendor-dir))]
+                         #:when (regexp-match? #rx"[.]js$" (path->string p)))
+                (string-append "vendor/" (path->string p)))
+              string<?)
+        '()))
+  (define-values (vend own) (partition (lambda (f) (regexp-match? #rx"^vendor/" f)) loaded))
+  (check-equal? (sort vend string<?) vendored "every vendored script is loaded, and nothing else under vendor/")
+  (check-equal? (take loaded (length vend)) vend "…and before the console's own files")
+  (check-equal? own script-files
                 "every file in static/console/ is loaded, in name order, and nothing else is")
   (check-true (> (length script-files) 1) "…and the split really happened"))
 
@@ -2330,3 +2343,20 @@
       (hash-update! seen n (lambda (fs) (cons f fs)) '())))
   (define dups (for/list ([(n fs) (in-hash seen)] #:when (> (length fs) 1)) (cons n fs)))
   (check-equal? dups '() (format "declared more than once: ~a" dups)))
+
+;; ---- the knowledge graph as a force-directed tree (d3) ---------------------
+(test-case "the entity graph is a d3 force-directed tree, laid out before it is painted"
+  (define ft (console-code "21-forcetree.js"))
+  (check-true (and (regexp-match? #rx"d3[.]forceSimulation" ft) #t) "it is d3-force")
+  (check-true (and (regexp-match? #rx"d3[.]forceLink[(]links[)]" ft) #t) "the tree's links are the springs")
+  (check-true (and (regexp-match? #px"[.]stop[(][)];" ft) #t)
+              "the first layout is run to rest synchronously, not on d3's timer")
+  (check-true (and (regexp-match? #rx"d3[.]drag[(][)]" ft) #t) "a node can be dragged once painted")
+  (check-false (regexp-match? #rx"Math.random" ft) "d3-force seeds its own generator; nothing else is random")
+  (check-false (regexp-match? #rx"setInterval|setTimeout|requestAnimationFrame" ft)
+               "nothing here starts a clock; d3 runs one only while a node is dragged")
+  (define rs (console-code "22-research.js"))
+  (check-true (and (regexp-match? #rx"forceTreeLayout[(]nodes, edges[)]" rs) #t) "the entity graph asks the tree")
+  (check-true (and (regexp-match? #rx"forceTreeAvailable[(][)]" rs) #t)
+              "…and falls back to the still layout when d3 did not load")
+  (check-true (string<? "21-forcetree.js" "22-research.js") "the layout loads before its asker"))
