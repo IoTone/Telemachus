@@ -249,35 +249,46 @@ async function entityGraphCard(id, o){
     ${entityGraphSVG(G, o.onNode, o.svgId)}</div>`;
 }
 
-// The drawing. `graphLayout` and `graphLabel` are 21-notegraph.js's — the same
-// seeded, fixed-tick layout — and the classes are its too, so both pictures
-// read alike. A node REFOCUSES the picture on that entity (`onNode`, which
-// each asker supplies); the focus itself
-// has nothing to do, so it offers nothing.
+// The drawing. With d3 loaded it is a FORCE-DIRECTED TREE (21-forcetree.js):
+// laid out once, synchronously, and draggable once it is on the page. Without
+// d3 it falls back to the note graph's seeded, fixed-tick `graphLayout(nodes, edges)`.
+// Either way the classes are the note graph's, so both pictures read alike. A
+// node REFOCUSES the picture on that entity (`onNode`, which each asker
+// supplies); the focus itself has nothing to do, so it offers nothing.
 function entityGraphSVG(G, onNode = rsGraph, svgId = 'rssvg', label = null){
   const nodes = (G.nodes || []).map(n => ({ id: n.id, title: n.name, type: n.type, focus: n.focus }));
   const edges = G.edges || [];
   if(!nodes.length) return '';
   const deg = {};
   for(const e of edges){ deg[e.from] = (deg[e.from] || 0) + 1; deg[e.to] = (deg[e.to] || 0) + 1; }
-  const laid = graphLayout(nodes, edges);
+  const aria = esc(label != null ? label : tRaw('rs_graph').replace('{n}', (nodes.find(n => n.focus) || {}).title || ''));
+  const force = forceTreeAvailable();
+  const ft = force ? forceTreeLayout(nodes, edges) : null;
+  const laid = force ? ft.laid : graphLayout(nodes, edges);
   const at = {};
-  for(const p of laid) at[p.node.id] = p;
-  const lines = edges.map(e => {
+  laid.forEach((p, i) => { at[p.node.id] = Object.assign({ i }, p); });
+  const lines = edges.map((e, k) => {
     const a = at[e.from], b = at[e.to];
     if(!a || !b) return '';
-    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="ng-edge"><title>${esc(a.node.title + ' ' + e.predicate + ' ' + b.node.title)}</title></line>`;
+    const cls = force && !ft.tree.has(k) ? 'ng-edge ft-edge-x' : 'ng-edge';
+    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="${cls}" data-a="${a.i}" data-b="${b.i}"><title>${esc(a.node.title + ' ' + e.predicate + ' ' + b.node.title)}</title></line>`;
   }).join('');
-  const dots = laid.map(p => {
+  const dots = laid.map((p, i) => {
     const nd = p.node;
-    const r = Math.min(13, 5 + Math.sqrt(deg[nd.id] || 0) * 2.4);
+    const r = force ? Math.min(11, 4.5 + Math.sqrt(deg[nd.id] || 0) * 1.8) : Math.min(13, 5 + Math.sqrt(deg[nd.id] || 0) * 2.4);
     const full = `${nd.title} (${nd.type})`;
-    const dot = `<circle cx="${p.x}" cy="${p.y}" r="${r}" class="ng-node${nd.focus ? ' ng-focus' : ''}"><title>${esc(full)}</title></circle>`;
-    const label = `<text x="${p.x}" y="${p.y + r + 11}" class="ng-label">${esc(graphLabel(nd.title))}</text>`;
+    const shape = force && !nd.focus && p.kids > 0 ? 'ng-node ft-branch' : 'ng-node';
+    // with d3 the group carries the position, so a drag moves one attribute
+    const pos = force ? ` transform="translate(${p.x},${p.y})"` : '';
+    const cx = force ? 0 : p.x, cy = force ? 0 : p.y;
+    const dot = `<circle cx="${cx}" cy="${cy}" r="${r}" class="${shape}${nd.focus ? ' ng-focus' : ''}"><title>${esc(full)}</title></circle>`;
+    const text = `<text x="${cx}" y="${cy + r + 11}" class="ng-label">${esc(graphLabel(nd.title))}</text>`;
     return nd.focus
-      ? `<g class="ng-g">${dot}${label}</g>`
-      : `<g class="ng-g ng-click" data-h-click="${H(() => onNode(nd.id))}" role="button" tabindex="0" aria-label="${esc(full)}">${dot}${label}</g>`;
+      ? `<g class="ng-g" data-i="${i}"${pos}>${dot}${text}</g>`
+      : `<g class="ng-g ng-click" data-i="${i}"${pos} data-h-click="${H(() => onNode(nd.id))}" role="button" tabindex="0" aria-label="${esc(full)}">${dot}${text}</g>`;
   }).join('');
-  return `<svg class="ng-svg" id="${svgId}" viewBox="0 0 ${GRAPH_W} ${GRAPH_H}" role="img"
-      aria-label="${esc(label != null ? label : tRaw('rs_graph').replace('{n}', (nodes.find(n => n.focus) || {}).title || ''))}">${lines}${dots}</svg>`;
+  if(force) ftRemember(svgId, ft.sim, ft.simNodes);
+  const box = force ? ft.view.join(' ') : `0 0 ${GRAPH_W} ${GRAPH_H}`;
+  return `<svg class="ng-svg${force ? ' kg-force' : ''}" id="${svgId}" viewBox="${box}" role="img"
+      aria-label="${aria}">${lines}${dots}</svg>`;
 }
