@@ -2850,11 +2850,17 @@
 ;; `token` is the PRIMARY KEY, so a collision is a refused insert rather than a silently replaced
 ;; ticket. `plugin` is a COLUMN rather than something the caller compares afterwards: a ticket is
 ;; scoped to one plugin's bundle, and a check the caller has to remember is one it can forget.
+;;
+;; IF NOT EXISTS, because this migration has a second life. It was `0083-bundle-tickets` on the
+;; platform branch RCNT2030 pinned, so an instance built from that pin holds the table AND the row
+;; `0083-bundle-tickets`. Moving such an instance to this history runs an id it has never seen
+;; against a table it already owns, and a plain CREATE fails the boot. The statement is therefore
+;; the same whether the table is new or was made by the branch (2026-12-12).
 (define m-0084-bundle-tickets
   (migration "0084-bundle-tickets"
     (lambda (conn)
       (exec* conn (string-append
-                   "CREATE TABLE bundle_tickets ("
+                   "CREATE TABLE IF NOT EXISTS bundle_tickets ("
                    "  token TEXT PRIMARY KEY,"
                    "  plugin TEXT NOT NULL,"
                    "  user_id TEXT NOT NULL,"
