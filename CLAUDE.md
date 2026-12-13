@@ -4175,6 +4175,11 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and 
   and with no model call. Back and the hop commands must be short; a long
   sentence is a question. The fold drops Latin accents (U+0300–036F) only:
   dropping every combining mark turns プ into フ.
+- **The folder is a drop-down** (VAG‑36, `GET /api/x/diana/corpora`): folders
+  with embedded documents the caller may read, not counting `voice/diana/`
+  recordings. The route list in `diana-plugin-tests.rkt` is pinned, so a new
+  Diana route is a deliberate edit there, plus a `doc.route.*` string in both
+  catalogs and a reference re-render.
 - **The voice page loads `/console/vendor/d3…` and `/console/21-forcetree.js`**,
   so a change to the force tree changes Diana's picture too. Playwright's
   `waitForFunction` is refused there by `script-src 'self'`; poll with `evaluate`.

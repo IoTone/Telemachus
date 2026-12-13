@@ -6469,6 +6469,25 @@
         "x-tmach-plugin": "diana"
       }
     },
+    "/api/x/diana/corpora": {
+      "get": {
+        "description": "The caller's top-level folders that hold searchable documents, each with how many, for the voice page's folder list.",
+        "operationId": "get.api.x.diana.corpora",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/diana/gemini/generate": {
       "post": {
         "description": "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.",

@@ -6469,6 +6469,25 @@
         "x-tmach-plugin": "diana"
       }
     },
+    "/api/x/diana/corpora": {
+      "get": {
+        "description": "呼び出した人が質問できる最上位フォルダーと、それぞれの検索可能な文書の数です。音声ページのフォルダー一覧に使います。",
+        "operationId": "get.api.x.diana.corpora",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "plugin:diana",
+        "x-tmach-permission": "chat:use",
+        "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "diana"
+      }
+    },
     "/api/x/diana/gemini/generate": {
       "post": {
         "description": "Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。",

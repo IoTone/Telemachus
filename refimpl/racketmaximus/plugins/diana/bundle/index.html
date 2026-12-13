@@ -11,7 +11,7 @@
      diana's public landing directory; see voice.js. -->
 <link rel="stylesheet" href="/beta/bundle/diana/voice.css">
 </head>
-<body data-endpoint="/api/x/diana/ask" data-auth="bearer" data-graph="/api/kg/entities/">
+<body data-endpoint="/api/x/diana/ask" data-auth="bearer" data-graph="/api/kg/entities/" data-corpora="/api/x/diana/corpora">
 <main>
   <header>
     <h1>Ask Diana</h1>
@@ -30,7 +30,7 @@
     <div id="gsvg"></div>
     <ul id="gfacts"></ul>
   </section>
-  <label>Folder <input id="corpus" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+  <label>Folder <select id="corpus"></select></label>
   <section id="log" aria-live="polite"></section>
   <div id="status" role="status"></div>
   <button id="talk" type="button">Tap to talk</button>

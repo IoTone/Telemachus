@@ -12,7 +12,7 @@ main { max-width: 640px; margin: 0 auto; padding: 16px; min-height: 100svh;
 header h1 { margin: 0; font-size: 1.3rem; }
 header p { margin: 2px 0 0; color: var(--muted); font-size: .9rem; }
 label { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: .9rem; }
-input { flex: 1; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid #3a4150;
+input, select { flex: 1; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid #3a4150;
   border-radius: 10px; padding: 10px 12px; min-width: 0; }
 #log { flex: 1; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
 .q { align-self: flex-end; background: var(--q); padding: 8px 12px; border-radius: 14px 14px 4px 14px; max-width: 85%; }

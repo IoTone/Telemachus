@@ -333,6 +333,7 @@ Routes contributed by loaded plugins, mounted under `/api/x/<plugin>/`. **Auth**
 | POST | `/api/x/diana/turn` | `diana` | bearer | `chat:use` | role | One turn: a recording or text, the device's history and tools; answers text and tool calls. |
 | POST | `/api/x/diana/speak` | `diana` | bearer | `chat:use` | role | Speak text with the configured speech model; answers base64 16-bit PCM and its rate. |
 | POST | `/api/x/diana/transcribe` | `diana` | bearer | `chat:use` | role | Transcribe a recording without calling the chat model. |
+| GET | `/api/x/diana/corpora` | `diana` | bearer | `chat:use` | role | The caller's top-level folders that hold searchable documents, each with how many, for the voice page's folder list. |
 | POST | `/api/x/diana/ask` | `diana` | bearer | `chat:use` | role | A spoken or typed question answered from one corpus of the team's documents (a key prefix), with citations and the answer spoken. |
 | POST | `/api/x/diana/warm` | `diana` | bearer | `chat:use` | role | Load the model and have it read the device's system prompt and tools (systemInstruction or system), so the next turn starts warm. |
 | POST | `/api/x/diana/gemini/generate` | `diana` | bearer | `chat:use` | role | The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line. |

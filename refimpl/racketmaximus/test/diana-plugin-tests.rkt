@@ -63,10 +63,10 @@
   (check-equal? (hash-ref (hash-ref (hash-ref (cadr out) 'function) 'parameters) 'type) "object")
   (check-equal? (normalize-tools "not a list") '()))
 
-(test-case "the eight routes, each needing chat:use"
+(test-case "the nine routes, each needing chat:use"
   (check-equal? (map (lambda (r) (list (car r) (cadr r) (caddr r))) routes)
                 '(("POST" "/turn" "chat:use") ("POST" "/speak" "chat:use") ("POST" "/transcribe" "chat:use")
-                  ("POST" "/ask" "chat:use") ("POST" "/warm" "chat:use")
+                  ("GET" "/corpora" "chat:use") ("POST" "/ask" "chat:use") ("POST" "/warm" "chat:use")
                   ("POST" "/gemini/generate" "chat:use") ("POST" "/gemini/speak" "chat:use")
                   ("POST" "/gemini/transcribe" "chat:use"))))
 
