@@ -137,6 +137,12 @@
                 "Games go to eleven, win by two.")
   (check-equal? (spoken-text "No markers here.") "No markers here."))
 
+(test-case "a question with kana asks for a Japanese answer; one without does not"
+  (define ps (list (hasheq 'key "k/a.md" 'text "本文")))
+  (check-true (string-suffix? (compose-ask "高野佐三郎とは誰ですか？" ps) "日本語で答えてください。"))
+  (check-false (string-contains? (compose-ask "Who was Takano?" ps) "日本語"))
+  (check-false (string-contains? (compose-ask "高野佐三郎" ps) "日本語") "kanji alone could be Chinese"))
+
 (test-case "the prompt numbers each passage and names its key"
   (define s (compose-ask "how deep is the kitchen?"
                          (list (hasheq 'key "pickleball/court.md" 'text " Seven feet. ")

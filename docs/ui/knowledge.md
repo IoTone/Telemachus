@@ -42,6 +42,13 @@ still in the list. Pressing an entity in the overview opens it.
 `#/knowledge/entity/<id>`, so it can be sent to somebody, and Diana's signed-in
 page links the entities her answer names to it.
 
+**Talking through the graph with Diana.** Diana's signed-in page draws the same
+picture beside the conversation, around the entity being talked about. A
+follow-up that names nobody new stays on that entity; a question that names
+another moves to it. Pressing a node asks Diana about it, **Back** returns to the
+previous entity and **2 hops** widens the picture, the last two without asking
+the model anything.
+
 **The picture.** The entity view also draws the entity's neighbourhood: the
 entity in the middle, the entities it has a relation with around it, and a line
 for each relation (hover a line for what the relation says). **Hops** widens it
