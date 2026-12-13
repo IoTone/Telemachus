@@ -15,6 +15,11 @@
 //                   field is then a <select> filled from it
 //   data-graph      the signed-in page only: where an entity's neighbourhood is
 //                   read (GET <data-graph><id>/graph), for Back and the hop toggle
+//   data-speak      the signed-in page only: where a piece of an answer is spoken
+//                   (POST {text, voice}). With it the page asks for the first
+//                   piece to be spoken with the answer and fetches the rest while
+//                   that piece plays (VAG-37); without it the whole answer comes
+//                   back as one recording, as before
 //
 // Everything the server sends is written with textContent, never innerHTML: an
 // answer and a document's excerpt are somebody's words.
@@ -22,6 +27,7 @@
   'use strict';
   const body = document.body;
   const ENDPOINT = body.dataset.endpoint;
+  const SPEAK = body.dataset.speak || null;
   const AUTH = body.dataset.auth || 'bearer';
   const TARGET_RATE = 16000;
   const MAX_SECONDS = 30;
@@ -95,7 +101,12 @@
     return ctx;
   }
 
+  // Each answer's speech is one TURN. Stopping, or asking again, moves to a new
+  // turn, and a piece that arrives for an old turn is dropped rather than played
+  // over the new answer.
+  let speechTurn = 0;
   function stopSpeaking() {
+    speechTurn++;
     if (playing) { try { playing.stop(); } catch (_) {} playing = null; }
   }
 
@@ -194,19 +205,65 @@
     return btoa(s);
   }
 
-  async function play(b64) {
+  function bytesOf(b64) {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const ac = audio();
-    const buf = await ac.decodeAudioData(bytes.buffer);
-    stopSpeaking();
-    const node = ac.createBufferSource();
-    node.buffer = buf;
-    node.connect(ac.destination);
-    node.onended = () => { if (playing === node) playing = null; };
-    node.start();
-    playing = node;
+    return bytes;
+  }
+
+  // Play a buffer and resolve when it has finished, or at once if this turn's
+  // speech has been stopped in the meantime.
+  function playBuffer(buf, turn) {
+    return new Promise((resolve) => {
+      if (turn !== speechTurn) return resolve();
+      const ac = audio();
+      const node = ac.createBufferSource();
+      node.buffer = buf;
+      node.connect(ac.destination);
+      node.onended = () => { if (playing === node) playing = null; resolve(); };
+      if (playing) { try { playing.stop(); } catch (_) {} }
+      node.start();
+      playing = node;
+    });
+  }
+
+  // A WAV, as /ask sends it.
+  async function play(b64, turn) {
+    const buf = await audio().decodeAudioData(bytesOf(b64).buffer);
+    return playBuffer(buf, turn);
+  }
+
+  // A piece from /speak: 16-bit little-endian mono PCM and its rate.
+  async function fetchPiece(text, voice) {
+    try {
+      const r = await fetch(SPEAK, { method: 'POST', headers: headers(),
+                                     body: JSON.stringify(voice ? { text, voice } : { text }) });
+      if (!r.ok) return null;
+      const j = await r.json();
+      const bytes = bytesOf(j.audio);
+      const pcm = new Int16Array(bytes.buffer, 0, bytes.length >> 1);
+      const buf = audio().createBuffer(1, pcm.length, j.rate);
+      const out = buf.getChannelData(0);
+      for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] / 32768;
+      return buf;
+    } catch (_) { return null; }
+  }
+
+  // The first piece came with the answer; each later one is fetched while the
+  // one before it plays, so the engine works one piece ahead of the listener.
+  // A piece that cannot be spoken is skipped: the words are on the screen.
+  async function speakAnswer(j) {
+    const turn = speechTurn;
+    const rest = (SPEAK && Array.isArray(j.spoken_rest)) ? j.spoken_rest : [];
+    let next = rest.length ? fetchPiece(rest[0], j.voice) : null;
+    await play(j.audio, turn);
+    for (let i = 0; i < rest.length; i++) {
+      const buf = await next;
+      if (turn !== speechTurn) return;
+      next = i + 1 < rest.length ? fetchPiece(rest[i + 1], j.voice) : null;
+      if (buf) await playBuffer(buf, turn);
+    }
   }
 
   // ---- one question ---------------------------------------------------------
@@ -223,6 +280,7 @@
         method: 'POST', headers: headers(),
         body: JSON.stringify(Object.assign(
           { corpus: c, messages: history.slice(-6) },
+          SPEAK ? { speak_first: true } : {},
           GRAPH && graph.focus ? { focus: graph.focus.id, hops: graph.hops } : {},
           // where "go back" returns to, so a spoken Back works like the button
           GRAPH && graph.stack.length ? { previous: graph.stack[graph.stack.length - 1].id } : {},
@@ -242,7 +300,8 @@
       // documents, so it stays out of the history the model is shown
       if (!j.command) history.push({ role: 'user', content: j.question }, { role: 'assistant', content: j.spoken || j.answer });
       status(j.timings ? timing(j.timings) : '');
-      if (j.audio) await play(j.audio);
+      // not awaited: the next question may be asked while this answer is spoken
+      if (j.audio) speakAnswer(j).catch(() => {});
     } catch (e) {
       status('Could not reach the server: ' + e.message, true);
     } finally {

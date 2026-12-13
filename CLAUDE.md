@@ -4186,6 +4186,13 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and 
 - **Answer quality is the model** (VAG‑30): qwen2.5:14b misread "touching the
   line" until the document said it outright, and it cites a passage while
   declining. Write corpus documents with the rule stated, not implied.
+- **Synthesis was the slow half of a reply, so the page speaks in pieces**
+  (VAG‑37). `speak_first: true` on `/ask` synthesises the first piece and
+  returns the rest as `spoken_rest`; the page fetches each from `/speak` while
+  the one before plays. `plugins/diana/speech.rkt` decides the pieces and is
+  pure (`test/diana-speech-tests.rkt`). Without the flag `/ask` is unchanged,
+  which is what the device and the public page rely on. The public door has no
+  `/speak` on purpose: it would be free speech synthesis for anybody.
 
 ## An embedding wire, a label store, a meter (EMB‑1…11, issue #163)
 

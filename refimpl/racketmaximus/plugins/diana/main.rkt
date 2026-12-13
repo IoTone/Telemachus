@@ -52,7 +52,7 @@
          (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?)
          (only-in "../../domain/kg/kg-tools.rkt" cjk-char?)
          (only-in "../../domain/kg/kg.rkt" kg-entities-on)
-         "graph.rkt"
+         "graph.rkt" "speech.rkt"
          (only-in "../../config.rkt" tmach-env))
 
 (provide routes
@@ -752,6 +752,28 @@
 ;; publisher on the public one; `admit-object?` is the public door's extra rule
 ;; (only documents that are not private) and lets everything through here.
 ;; Audio is never kept for an `ask`: a question to a corpus is not a voice note.
+;; WHAT IS SPOKEN WITH THE ANSWER (VAG-37). By default the whole answer, as one
+;; WAV. A page that sends `speak_first: true` gets only the first piece spoken
+;; (speech.rkt decides where pieces end) and the rest back as text in
+;; `spoken_rest`, with the voice that spoke, so it can fetch each piece from
+;; /speak while the one before it plays. Synthesis, not the model, was the slow
+;; half of a reply, so this is what lets a listener hear something sooner.
+;; The voice is chosen from the WHOLE answer, so every piece sounds the same.
+(define (speech-entries conn p b spoken)
+  (cond
+    [(not (and (flag b 'speak #t) (> (string-length spoken) 0))) '()]
+    [else
+     (define first? (flag b 'speak_first #f))
+     (define pieces (if first? (speech-chunks spoken) '()))
+     (define now (if (pair? pieces) (car pieces) spoken))
+     (define-values (pcm rate _c _b _m vc)
+       (as-refusal (lambda () (speak-pcm conn p now (answer-voice (str b 'voice) spoken)))))
+     (append (list (cons 'audio (b64 (pcm->wav pcm rate))) (cons 'audio_format "wav"))
+             (if first?
+                 (list (cons 'spoken_rest (if (pair? pieces) (cdr pieces) '()))
+                       (cons 'voice (if (string? vc) vc 'null)))
+                 '()))]))
+
 (define (ask-corpus conn p b #:prefix prefix #:admit-object? [admit? (lambda (_) #t)]
                     ;; the signed-in page links the entities an answer names to the console's
                     ;; Knowledge tab; the public door has no console to link to, so it asks for none
@@ -781,10 +803,7 @@
      (define graph (cdr done))
      (define spoken (if (kana? question) text (spoken-graph-text text)))
      (define t3 (current-inexact-milliseconds))
-     (define audio
-       (and (flag b 'speak #t) (> (string-length spoken) 0)
-            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p spoken (answer-voice (str b 'voice) spoken))))])
-              (b64 (pcm->wav pcm rate)))))
+     (define speech (speech-entries conn p b spoken))
      (alist->hasheq
       (append base
               (list (cons 'question question)
@@ -801,7 +820,7 @@
                     (cons 'graph_facts 0)
                     (cons 'timings (hasheq 'transcribe t-heard 'retrieve 0 'answer 0 'speak (ms-since t3))))
               (if graph (list (cons 'graph graph)) '())
-              (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]
+              speech))]
     [else
      ;; retrieval reads the previous question as well, so a follow-up that names
      ;; nothing ("and in doubles?") still finds the passages it is about
@@ -851,10 +870,7 @@
      (define linked (if (or entities? graph?) (cited-entities conn p text citations) '()))
      (define graph (and graph? (turn-graph conn p b pre-focus pre-reason linked)))
      (define t3 (current-inexact-milliseconds))
-     (define audio
-       (and (flag b 'speak #t) (> (string-length spoken) 0)
-            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p spoken (answer-voice (str b 'voice) spoken))))])
-              (b64 (pcm->wav pcm rate)))))
+     (define speech (speech-entries conn p b spoken))
      (alist->hasheq
       (append base
               (list (cons 'question question)
@@ -873,7 +889,7 @@
                   (list (cons 'graph_facts (length (filter (lambda (x) (hash-ref x 'graph #f)) ps))))
                   '())
               (if graph (list (cons 'graph graph)) '())
-              (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]))
+              speech))]))
 
 ;; Where a kept recording goes. Diana's own recordings are transcribed and so
 ;; searchable, but they are what people said to her, not a collection to ask

@@ -275,9 +275,10 @@ model for the work your own rules allow.
 - **Several-company mode has no admin screens yet.** It is managed over the API.
 - **No built-in single sign-on.** A reverse proxy can supply the signed-in
   identity today.
-- **Voice replies are spoken once the whole answer is ready.** Speaking the
-  first sentence while the rest is written, and interrupting a spoken answer,
-  are designed but not built.
+- **A spoken reply starts once the model has written the whole answer.** The
+  signed-in voice page then plays the first sentence while the rest is
+  synthesised. Speaking while the model is still writing, and interrupting a
+  spoken answer by voice, are designed but not built.
 - **The Japanese edition is machine-assisted** and is being reviewed by a native
   speaker.
 

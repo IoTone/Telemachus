@@ -245,10 +245,12 @@ conversation</a></li>
 <li><a href="#a-public-door" id="toc-a-public-door"><span class="toc-section-number">12.6</span> A public door</a></li>
 <li><a href="#a-device-of-its-own" id="toc-a-device-of-its-own"><span class="toc-section-number">12.7</span> A device of its own</a></li>
 <li><a href="#how-fast" id="toc-how-fast"><span class="toc-section-number">12.8</span> How fast</a></li>
-<li><a href="#what-is-not-built-yet" id="toc-what-is-not-built-yet"><span class="toc-section-number">12.9</span> What is not built yet</a></li>
-<li><a href="#adapting-it-to-your-own-data" id="toc-adapting-it-to-your-own-data"><span class="toc-section-number">12.10</span> Adapting it to your own
+<li><a href="#hearing-the-first-sentence-sooner" id="toc-hearing-the-first-sentence-sooner"><span class="toc-section-number">12.9</span> Hearing the first sentence
+sooner</a></li>
+<li><a href="#what-is-not-built-yet" id="toc-what-is-not-built-yet"><span class="toc-section-number">12.10</span> What is not built yet</a></li>
+<li><a href="#adapting-it-to-your-own-data" id="toc-adapting-it-to-your-own-data"><span class="toc-section-number">12.11</span> Adapting it to your own
 data</a></li>
-<li><a href="#files-to-open-10" id="toc-files-to-open-10"><span class="toc-section-number">12.11</span> Files to open</a></li>
+<li><a href="#files-to-open-10" id="toc-files-to-open-10"><span class="toc-section-number">12.12</span> Files to open</a></li>
 </ul></li>
 <li><a href="#ch-13-routes" id="toc-ch-13-routes"><span class="toc-section-number">13</span> The route table and the generated
 reference</a>
@@ -1515,17 +1517,40 @@ speech to the first word heard:</p>
 <p>These are one machine’s numbers, not a recommendation.
 <code>docs/ops/voice-engines.md</code> has the full table and the
 harness to repeat it on your own hardware and languages.</p>
-<h2 data-number="12.9" id="what-is-not-built-yet"><span class="header-section-number">12.9</span> What is not built yet</h2>
+<h2 data-number="12.9" id="hearing-the-first-sentence-sooner"><span class="header-section-number">12.9</span> Hearing the first sentence
+sooner</h2>
+<p>On the stage, synthesising speech took longer than writing the
+answer: about 0.8 s for the model, then 1 to 4.5 s to turn a whole
+answer into audio. So the signed-in page sends
+<code>speak_first: true</code>. The server cuts the spoken text into
+sentences (<code>plugins/diana/speech.rkt</code>), synthesises only the
+first, and returns the others as text in <code>spoken_rest</code>, with
+the voice it used. The page plays the first piece and fetches each later
+one from <code>POST /api/x/diana/speak</code> while the one before it
+plays, so the speech engine stays one sentence ahead of the
+listener.</p>
+<p>A sentence shorter than 25 characters is joined to the next, so the
+engine is never asked for a single word. Abbreviations such as “e.g.”,
+initials and decimals do not end a sentence; Japanese ends at its own
+full stop, exclamation and question marks. Measured on the stage, a
+three-sentence answer was first heard after 1.9 s instead of 6.0 s. A
+one-sentence answer is unchanged.</p>
+<p>The public page does not do this. It has no <code>/speak</code>
+route, because an unauthenticated speech endpoint would let anyone use
+the team’s speech budget for any text, so it still receives the whole
+answer as one recording.</p>
+<h2 data-number="12.10" id="what-is-not-built-yet"><span class="header-section-number">12.10</span> What is not built yet</h2>
 <p>The design in <code>docs/design/voice-agents.md</code> goes further
 than the code. Not built:</p>
 <ul>
 <li><strong>A conversation resource</strong> with an id, its turns and a
 way to cancel a reply part-way and record how much was heard. Today each
 <code>/ask</code> stands alone and the page carries the history.</li>
-<li><strong>Streaming replies.</strong> The answer is spoken when the
-whole of it has arrived. Speaking the first sentence while the model
-writes the third needs the agent loop and the pull worker wire to carry
-partial output.</li>
+<li><strong>Streaming replies.</strong> Speech starts once the model has
+written the whole answer. The signed-in page then hears the first
+sentence while the rest are synthesised (below), but speaking while the
+model is still writing needs the agent loop and the pull worker wire to
+carry partial output.</li>
 <li><strong>Speech in the browser.</strong> Running recognition and
 synthesis in the page (WebGPU or WASM) would keep audio on the device
 and allow interrupting by voice.</li>
@@ -1533,7 +1558,7 @@ and allow interrupting by voice.</li>
 needs a WebSocket or WebRTC and a separate media process, which the
 platform does not have.</li>
 </ul>
-<h2 data-number="12.10" id="adapting-it-to-your-own-data"><span class="header-section-number">12.10</span> Adapting it to your own
+<h2 data-number="12.11" id="adapting-it-to-your-own-data"><span class="header-section-number">12.11</span> Adapting it to your own
 data</h2>
 <p>The page and routes are not about kendo. To use them for another
 subject:</p>
@@ -1550,7 +1575,7 @@ Knowledge tab naming the entity and relation types that matter to the
 subject.</li>
 <li>Choose the folder on the voice page.</li>
 </ol>
-<h2 data-number="12.11" id="files-to-open-10"><span class="header-section-number">12.11</span> Files to open</h2>
+<h2 data-number="12.12" id="files-to-open-10"><span class="header-section-number">12.12</span> Files to open</h2>
 <p><code>plugins/diana/main.rkt</code> and
 <code>plugins/diana/graph.rkt</code>;
 <code>plugins/diana/landing/voice.js</code>, the page’s script, shared
