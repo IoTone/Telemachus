@@ -111,12 +111,20 @@ Measured on one Apple M5 Pro with every engine local, from the end of speech to 
 
 These are one machine's numbers, not a recommendation. `docs/ops/voice-engines.md` has the full table and the harness to repeat it on your own hardware and languages.
 
+## Hearing the first sentence sooner
+
+On the stage, synthesising speech took longer than writing the answer: about 0.8 s for the model, then 1 to 4.5 s to turn a whole answer into audio. So the signed-in page sends `speak_first: true`. The server cuts the spoken text into sentences (`plugins/diana/speech.rkt`), synthesises only the first, and returns the others as text in `spoken_rest`, with the voice it used. The page plays the first piece and fetches each later one from `POST /api/x/diana/speak` while the one before it plays, so the speech engine stays one sentence ahead of the listener.
+
+A sentence shorter than 25 characters is joined to the next, so the engine is never asked for a single word. Abbreviations such as "e.g.", initials and decimals do not end a sentence; Japanese ends at its own full stop, exclamation and question marks. Measured on the stage, a three-sentence answer was first heard after 1.9 s instead of 6.0 s. A one-sentence answer is unchanged.
+
+The public page does not do this. It has no `/speak` route, because an unauthenticated speech endpoint would let anyone use the team's speech budget for any text, so it still receives the whole answer as one recording.
+
 ## What is not built yet
 
 The design in `docs/design/voice-agents.md` goes further than the code. Not built:
 
 - **A conversation resource** with an id, its turns and a way to cancel a reply part-way and record how much was heard. Today each `/ask` stands alone and the page carries the history.
-- **Streaming replies.** The answer is spoken when the whole of it has arrived. Speaking the first sentence while the model writes the third needs the agent loop and the pull worker wire to carry partial output.
+- **Streaming replies.** Speech starts once the model has written the whole answer. The signed-in page then hears the first sentence while the rest are synthesised (below), but speaking while the model is still writing needs the agent loop and the pull worker wire to carry partial output.
 - **Speech in the browser.** Running recognition and synthesis in the page (WebGPU or WASM) would keep audio on the device and allow interrupting by voice.
 - **Full duplex.** An open microphone while Diana speaks needs a WebSocket or WebRTC and a separate media process, which the platform does not have.
 
