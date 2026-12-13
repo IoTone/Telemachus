@@ -45,13 +45,17 @@
 ;; name is never matched (a single kanji would match half of any Japanese text).
 (define ANSWER-ENTITIES-MAX 8)
 
-;; lower case, with combining marks taken out after decomposition (ō -> o).
-;; Kana and kanji have no combining marks of this kind and pass through.
+;; lower case, with Latin accents taken out (ō -> o): decompose, drop the
+;; combining diacritics block (U+0300-036F) only, recompose. Kana voicing marks
+;; are combining marks too (プ is フ plus U+309A), so dropping every combining
+;; mark would turn プ into フ and げ into け; they are kept and recomposed. NFKD
+;; also makes a full-width digit an ordinary one.
 (define (fold s)
-  (list->string
-   (for/list ([ch (in-string (string-normalize-nfkd (string-downcase s)))]
-              #:unless (eq? (char-general-category ch) 'mn))
-     ch)))
+  (string-normalize-nfc
+   (list->string
+    (for/list ([ch (in-string (string-normalize-nfkd (string-downcase s)))]
+               #:unless (<= #x0300 (char->integer ch) #x036F))
+      ch))))
 
 ;; The candidates that share an entity's name (ignoring case and accents). The
 ;; graph does not merge across types (KG-4), so "Hokushin Ittō-ryū" may be both a
@@ -70,13 +74,30 @@
           [(and (= (score e) (score best)) (string<? (hash-ref e 'id) (hash-ref best 'id))) e]
           [else best])))
 
+;; THE SPELLINGS A NAME IS MATCHED BY: the whole name; each half of
+;; "Chiba Sana (千葉さな)"; and, for a Latin name of three or more words, its
+;; first two ("Chiba Shusaku" for "Chiba Shusaku Narimasa"), because people say
+;; the short form. Never a single word: "Chiba" alone names two people here.
+(define (name-keys name)
+  (define n (fold name))
+  (define m (regexp-match #px"^(.*?)\\s*[(（]([^)）]*)[)）]\\s*$" n))
+  (define parts (if m (list n (string-trim (cadr m)) (string-trim (caddr m))) (list n)))
+  (define short
+    (for*/list ([x (in-list parts)]
+                [ws (in-value (string-split x))]
+                #:when (and (>= (length ws) 3) (regexp-match? #px"^[a-z]" x)))
+      (string-join (take ws 2) " ")))
+  (remove-duplicates (filter (lambda (k) (>= (string-length k) 2)) (append parts short))))
+
 (define (answer-entities text candidates)
   (define low (fold text))
   (define hits
     (for*/list ([c (in-list candidates)]
-                [n (in-value (fold (hash-ref c 'name "")))]
-                #:when (>= (string-length n) 2)
-                [at (in-value (let ([m (regexp-match-positions (regexp-quote n) low)]) (and m (caar m))))]
+                [at (in-value
+                     (for*/fold ([best #f]) ([k (in-list (name-keys (hash-ref c 'name "")))]
+                                             [m (in-value (regexp-match-positions (regexp-quote k) low))]
+                                             #:when m)
+                       (if best (min best (caar m)) (caar m))))]
                 #:when at)
       (cons at c)))
   (define seen (make-hash))
@@ -203,3 +224,68 @@
                'truncated (hash-ref g 'truncated)
                'nodes (hash-ref g 'nodes)
                'edges (hash-ref g 'edges))))
+
+;; ---- spoken commands (slice 3) ---------------------------------------------------
+;;
+;; A few utterances move through the graph instead of asking the documents:
+;;   back         "go back", "previous", 「戻って」
+;;   hops 2 / 1   "two hops", "widen", "zoom out" / "one hop", "narrow", 「広げて」「狭めて」
+;;   connections  "what is X connected to?", "what's related to X", 「Xとつながっているのは？」
+;; They are answered from the graph alone, with no model call, which makes them
+;; fast and exact about what the graph holds. Detection is by phrase, not by a
+;; model, for VAG-31's reason. The navigation commands must be SHORT (a real
+;; question that happens to contain "back" is not a command); asking for
+;; connections may be phrased at any length.
+
+(provide graph-command connections-text COMMAND-MAX-CHARS)
+
+(define COMMAND-MAX-CHARS 40)
+
+(define (graph-command question)
+  (define q (fold (string-trim question)))
+  (define short? (<= (string-length q) COMMAND-MAX-CHARS))
+  (cond
+    [(and short? (or (regexp-match? #px"^(please\\s+)?(go\\s+)?back\\b|^previous\\b|^undo\\b" q)
+                     (regexp-match? #px"戻って|戻る|前に戻|もどって" q)))
+     '(back)]
+    [(and short? (or (regexp-match? #px"\\b(two|2)\\s+(hops?|steps?)\\b|\\bwiden\\b|\\bexpand\\b|\\bzoom\\s+out\\b" q)
+                     (regexp-match? #px"2ホップ|２ホップ|広げて|拡大" q)))
+     '(hops 2)]
+    [(and short? (or (regexp-match? #px"\\b(one|1)\\s+(hop|step)\\b|\\bnarrow\\b|\\bzoom\\s+in\\b" q)
+                     (regexp-match? #px"1ホップ|１ホップ|狭めて|縮小" q)))
+     '(hops 1)]
+    [(or (regexp-match? #px"\\bconnected\\s+(to|with)\\b|\\bconnections?\\b|\\brelated\\s+to\\b|\\blinked\\s+to\\b" q)
+         (regexp-match? #px"つなが|繋が|関係(が|の)ある|関連(する|している|のある)" q))
+     '(connections)]
+    [else #f]))
+
+;; What is spoken for "connections": the focus's own relations, read from the
+;; graph's edges, at most `limit` and then how many more. Japanese for a Japanese
+;; conversation, with names only (the predicates are English, VAG-33).
+(define (connections-text g #:japanese? ja? #:limit [limit 6])
+  (define by-id (for/hash ([n (in-list (hash-ref g 'nodes))]) (values (hash-ref n 'id) (hash-ref n 'name))))
+  (define focus (hash-ref g 'focus))
+  (define name (hash-ref by-id focus ""))
+  (define mine (for/list ([e (in-list (hash-ref g 'edges))]
+                          #:when (or (equal? (hash-ref e 'from) focus) (equal? (hash-ref e 'to) focus)))
+                 e))
+  (define shown (if (> (length mine) limit) (take mine limit) mine))
+  (define more (- (length mine) (length shown)))
+  (cond
+    [(null? mine)
+     (if ja? (format "~aのつながりは、知識グラフにまだありません。" name)
+             (format "The knowledge graph has no connections for ~a yet." name))]
+    [ja?
+     (define others (remove-duplicates
+                     (for/list ([e (in-list shown)])
+                       (hash-ref by-id (if (equal? (hash-ref e 'from) focus) (hash-ref e 'to) (hash-ref e 'from)) "?"))))
+     (string-append (format "~aは、~aとつながっています。" name (string-join others "、"))
+                    (if (> more 0) (format "ほかに~a件あります。" more) ""))]
+    [else
+     (define parts
+       (for/list ([e (in-list shown)])
+         (if (equal? (hash-ref e 'from) focus)
+             (format "~a ~a" (predicate-words (hash-ref e 'predicate)) (hash-ref by-id (hash-ref e 'to) "?"))
+             (format "~a, ~a" (hash-ref by-id (hash-ref e 'from) "?") (predicate-words (hash-ref e 'predicate))))))
+     (string-append (format "~a: ~a." name (string-join parts "; "))
+                    (if (> more 0) (format " And ~a more." more) ""))]))

@@ -4170,6 +4170,11 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and 
   model as numbered passages keyed by the document that states them, corpus
   prefix only. Japanese focus, Japanese facts: English predicates beside
   Japanese passages made qwen2.5:7b answer in Chinese.
+- **Navigation is spoken commands answered from the graph** (VAG‑35,
+  `graph-command`): back, widen, narrow and "what is X connected to", by phrase
+  and with no model call. Back and the hop commands must be short; a long
+  sentence is a question. The fold drops Latin accents (U+0300–036F) only:
+  dropping every combining mark turns プ into フ.
 - **The voice page loads `/console/vendor/d3…` and `/console/21-forcetree.js`**,
   so a change to the force tree changes Diana's picture too. Playwright's
   `waitForFunction` is refused there by `script-src 'self'`; poll with `evaluate`.

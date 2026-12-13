@@ -677,6 +677,56 @@
   (best-connected (filter values (for/list ([c (in-list (same-name hit cands))])
                                    (visible-focus conn p (hash-ref c 'id))))))
 
+;; A COMMAND, answered from the graph (graph.rkt's `graph-command`). -> (values
+;; spoken-text graph-or-#f). The page sends `focus`, `previous` (the entity Back
+;; returns to) and `hops`; nothing here asks the model.
+(define (command-turn conn p b question cmd prefix)
+  (define ja? (kana? question))
+  (define sent (visible-focus conn p (str b 'focus)))
+  (define hops (graph-hops (hash-ref b 'hops 1)))
+  (define (tagged g f reason)
+    (and g (hash-set* g 'reason reason 'name (hash-ref f 'name) 'type (hash-ref f 'type))))
+  (case (car cmd)
+    [(back)
+     (define prev (visible-focus conn p (str b 'previous)))
+     (if prev
+         (values (if ja? (format "~aに戻ります。" (hash-ref prev 'name)) (format "Back to ~a." (hash-ref prev 'name)))
+                 (tagged (focus-graph conn p (hash-ref prev 'id) hops) prev "back"))
+         (values (if ja? "戻る先がありません。" "There is nowhere to go back to.") #f))]
+    [(hops)
+     (define want (cadr cmd))
+     (if sent
+         (values (if ja?
+                     (format "~aから~aステップ先まで表示します。" (hash-ref sent 'name) want)
+                     (format "Showing ~a from ~a." (if (= want 2) "two steps out" "one step out") (hash-ref sent 'name)))
+                 (tagged (focus-graph conn p (hash-ref sent 'id) want) sent "kept"))
+         (values (if ja? "まず何かについて質問してください。" "Ask me about something first, then I can widen the picture.") #f))]
+    [(connections)
+     ;; the entity asked about: one the current picture shows, else one on the
+     ;; documents a search finds for the question, else the current focus
+     (define shown
+       (if sent
+           (let ([g (focus-graph conn p (hash-ref sent 'id) hops)]) (if g (hash-ref g 'nodes) '()))
+           '()))
+     (define (pick cands)
+       (define hit (answer-entities question cands))
+       (and (pair? hit) (best-visible conn p (car hit) cands)))
+     (define target
+       (or (pick shown)
+           (pick (passage-candidates conn p
+                                     (hash-ref (as-refusal (lambda () (passages-for conn p question
+                                                                                    #:limit ASK-PASSAGES #:prefix prefix)))
+                                               'passages)))
+           sent))
+     (define g (and target (focus-graph conn p (hash-ref target 'id) hops)))
+     (if g
+         (values (connections-text g #:japanese? ja?)
+                 (tagged g target (if (eq? target sent) "kept" "named")))
+         (values (if ja? "知識グラフにそれに当たるものが見つかりません。"
+                     "I can't find that in the knowledge graph.")
+                 #f))]
+    [else (error 'diana "unknown graph command ~a" (car cmd))]))
+
 ;; The first retrieved passage, then the graph's facts, then the rest: the facts
 ;; are worth more than the fourth passage and less than the best one, and
 ;; `fit-passages` keeps from the front.
@@ -710,11 +760,43 @@
   (define question (string-trim (or heard (str b 'text) "")))
   (define history (ask-history b))
   (define base (append (hasheq-maybe 'transcript heard) (list (cons 'corpus prefix))))
+  ;; a spoken command moves through the graph without asking the documents; if
+  ;; handling one fails, the utterance is answered as an ordinary question
+  (define cmd (and graph? (not (string=? question "")) (graph-command question)))
+  (define done
+    (and cmd
+         (with-handlers ([exn:fail? (lambda (e) (eprintf "diana: graph command skipped: ~a\n" (exn-message e)) #f)])
+           (call-with-values (lambda () (command-turn conn p b question cmd prefix)) cons))))
   (cond
     [(string=? question "")
      (if heard
          (alist->hasheq (append base (list (cons 'answer "") (cons 'heard_nothing #t))))
          (raise-user-error 'diana "send audio or text"))]
+    [done
+     (define text (car done))
+     (define graph (cdr done))
+     (define t3 (current-inexact-milliseconds))
+     (define audio
+       (and (flag b 'speak #t) (> (string-length text) 0)
+            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p text (answer-voice (str b 'voice) text))))])
+              (b64 (pcm->wav pcm rate)))))
+     (alist->hasheq
+      (append base
+              (list (cons 'question question)
+                    (cons 'answer text)
+                    (cons 'spoken text)
+                    (cons 'command (symbol->string (car cmd)))
+                    (cons 'citations '())
+                    (cons 'reason 'null)
+                    (cons 'top_score 'null)
+                    (cons 'passages 0)
+                    (cons 'tokens 0)
+                    (cons 'model 'null)
+                    (cons 'entities '())
+                    (cons 'graph_facts 0)
+                    (cons 'timings (hasheq 'transcribe t-heard 'retrieve 0 'answer 0 'speak (ms-since t3))))
+              (if graph (list (cons 'graph graph)) '())
+              (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]
     [else
      ;; retrieval reads the previous question as well, so a follow-up that names
      ;; nothing ("and in doubles?") still finds the passages it is about

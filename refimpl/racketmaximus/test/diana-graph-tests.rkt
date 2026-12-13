@@ -111,6 +111,49 @@
                                             (hasheq 'id "b" 'name "大日本武徳会" 'type "concept"))))
                 '("a")))
 
+(test-case "spoken commands are recognised; a real question that mentions one is not"
+  (for ([q '("go back" "Back." "previous" "戻って" "前に戻る")]) (check-equal? (graph-command q) '(back) q))
+  (for ([q '("show two hops" "Widen" "zoom out" "2ホップ" "広げて" "２ホップで")]) (check-equal? (graph-command q) '(hops 2) q))
+  (for ([q '("one hop" "narrow it" "狭めて")]) (check-equal? (graph-command q) '(hops 1) q))
+  (for ([q '("What is Chiba Shusaku connected to?" "what's related to the Butokukai"
+             "高野佐三郎とつながっているのは？" "大日本武徳会と関係がある人は？")])
+    (check-equal? (graph-command q) '(connections) q))
+  (check-false (graph-command "Who founded Hokushin Itto-ryu?"))
+  (check-false (graph-command "When did the kendo federation come back after the war and why?")
+               "a long question that says back is a question")
+  (check-false (graph-command "高野佐三郎とは誰ですか？")))
+
+(test-case "a long Latin name answers to its first two words, and an alias in brackets to either half"
+  (define cands (list (hasheq 'id "s" 'name "Chiba Shusaku Narimasa" 'type "person")
+                      (hasheq 'id "n" 'name "Chiba Sana (千葉さな)" 'type "person")))
+  (check-equal? (map (lambda (x) (hash-ref x 'id)) (answer-entities "what is chiba shusaku connected to?" cands)) '("s"))
+  (check-equal? (map (lambda (x) (hash-ref x 'id)) (answer-entities "千葉さなについて" cands)) '("n"))
+  (check-equal? (map (lambda (x) (hash-ref x 'id)) (answer-entities "tell me about chiba sana" cands)) '("n"))
+  (check-equal? (answer-entities "who is chiba?" cands) '() "one word is not a name"))
+
+(test-case "the fold drops Latin accents and keeps kana voicing marks"
+  (define cands (list (hasheq 'id "p" 'name "ブログ" 'type "concept") (hasheq 'id "f" 'name "フロク" 'type "concept")))
+  (check-equal? (map (lambda (x) (hash-ref x 'id)) (answer-entities "ブログについて" cands)) '("p")
+                "プ is not フ"))
+
+(test-case "connections are read from the focus's own edges, bounded, in the conversation's language"
+  (define g (hasheq 'focus "a"
+                    'nodes (list (hasheq 'id "a" 'name "Hokushin Ittō-ryū") (hasheq 'id "b" 'name "Chiba Shusaku")
+                                 (hasheq 'id "c" 'name "kendō") (hasheq 'id "d" 'name "Chiba Sana")
+                                 (hasheq 'id "e" 'name "elsewhere"))
+                    'edges (list (hasheq 'from "a" 'to "b" 'predicate "founded_by")
+                                 (hasheq 'from "a" 'to "c" 'predicate "teaches")
+                                 (hasheq 'from "d" 'to "a" 'predicate "member_of")
+                                 (hasheq 'from "b" 'to "e" 'predicate "visited"))))
+  (check-equal? (connections-text g #:japanese? #f)
+                "Hokushin Ittō-ryū: founded by Chiba Shusaku; teaches kendō; Chiba Sana, member of.")
+  (check-equal? (connections-text g #:japanese? #f #:limit 2)
+                "Hokushin Ittō-ryū: founded by Chiba Shusaku; teaches kendō. And 1 more.")
+  (check-equal? (connections-text g #:japanese? #t)
+                "Hokushin Ittō-ryūは、Chiba Shusaku、kendō、Chiba Sanaとつながっています。")
+  (check-equal? (connections-text (hash-set g 'edges '()) #:japanese? #f)
+                "The knowledge graph has no connections for Hokushin Ittō-ryū yet."))
+
 (test-case "hops is 1 unless it is exactly 2"
   (check-equal? (map graph-hops (list 1 2 3 0 "2" #f)) '(1 2 1 1 1 1)))
 

@@ -197,6 +197,8 @@
         body: JSON.stringify(Object.assign(
           { corpus: c, messages: history.slice(-6) },
           GRAPH && graph.focus ? { focus: graph.focus.id, hops: graph.hops } : {},
+          // where "go back" returns to, so a spoken Back works like the button
+          GRAPH && graph.stack.length ? { previous: graph.stack[graph.stack.length - 1].id } : {},
           input)),
       });
       const j = await r.json().catch(() => ({}));
@@ -208,8 +210,10 @@
       }
       if (j.heard_nothing) { status("I didn't hear anything."); return; }
       show(j);
-      if (j.graph) moveTo(j.graph);
-      history.push({ role: 'user', content: j.question }, { role: 'assistant', content: j.spoken || j.answer });
+      if (j.graph) moveTo(j.graph, j.command === 'back');
+      // a graph command ("go back", "two hops") was not a question to the
+      // documents, so it stays out of the history the model is shown
+      if (!j.command) history.push({ role: 'user', content: j.question }, { role: 'assistant', content: j.spoken || j.answer });
       status(j.timings ? timing(j.timings) : '');
       if (j.audio) await play(j.audio);
     } catch (e) {
@@ -265,11 +269,13 @@
   }
 
   // ---- drawing the graph -------------------------------------------------------
-  // A new focus pushes the old one for Back; the same focus just redraws.
-  function moveTo(g) {
+  // A new focus pushes the old one for Back; the same focus just redraws; a
+  // spoken "go back" pops instead.
+  function moveTo(g, wentBack) {
     const node = (g.nodes || []).find((n) => n.id === g.focus);
     if (!node) return;
-    if (graph.focus && graph.focus.id !== g.focus) graph.stack.push(graph.focus);
+    if (wentBack) graph.stack.pop();
+    else if (graph.focus && graph.focus.id !== g.focus) graph.stack.push(graph.focus);
     graph.focus = { id: node.id, name: node.name };
     graph.hops = g.hops || 1;
     drawGraph(g);
