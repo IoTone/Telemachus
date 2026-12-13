@@ -244,6 +244,13 @@
          => (lambda (m)
               (define f (build-path plugins-dir (cadr m) "landing" (caddr m)))
               (check-true (file-exists? f) (format "~a: script ~a is missing" where bare)))]
+        ;; A THIRD: `/console/<path>`, the console's own script files (static/console/),
+        ;; served public and same-origin. Diana's signed-in page loads the vendored d3 and the
+        ;; force tree from there so the knowledge graph is drawn by ONE implementation.
+        [(regexp-match #px"^/console/(.+)$" bare)
+         => (lambda (m)
+              (define f (build-path static-dir "console" (cadr m)))
+              (check-true (file-exists? f) (format "~a: script ~a is missing" where bare)))]
         [(string-prefix? bare "/")
          (check-true #f (format "~a: absolute script ~a is not a route this policy knows" where bare))]
         [else
