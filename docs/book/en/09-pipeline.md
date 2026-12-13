@@ -22,12 +22,12 @@ profile that a conformance validator passes at 144 rules. A headless browser was
 obvious alternative and was declined on measurements rather than taste — it implements
 none of those CSS features, cannot emit the archival profile at all, brings a
 JavaScript engine to a template an operator or a customer wrote, and puts a browser in
-the image. What made that choice honest was measuring the *marginal* closure: the
+the image. The choice rested on measuring the *marginal* closure: the
 renderer’s own dependency graph is 1.5 GB, of which 82 of 105 paths were already in the
 image because the book’s toolchain had brought the font and text-shaping stack along, so
-the real cost is 173 MB. The standalone figure was nine times the truth.
+the real cost is 173 MB. Measured on its own, the figure was nine times too high.
 
-Two things about that engine are worth carrying away. A template reaches a repository
+Two things about that engine apply elsewhere. A template reaches a repository
 document by object id and each reference is read *as the caller*, then inlined, so
 every other protocol can be switched off — a template that could reach any object by
 id would be a way past the repository’s own gate. And the exit code is not the verdict:
@@ -92,7 +92,7 @@ indistinguishable from one nobody looked at — and would offer it for review ag
 next pass. An empty label *withdraws* the type, and the record is still written, so who
 withdrew it and why survives.
 
-Two shapes fall out of that and are worth naming because each was tempting to build
+Two designs follow from that, and each was tempting to build
 differently. The backlog is a **workflow**, not a batch mode of the tool: a flag would be
 one tool call doing unbounded work with no per-document retry, no cancellation
 granularity, no quota admission between documents, and a result nothing can branch on.

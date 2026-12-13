@@ -12,7 +12,7 @@ published the declarations as fact. One route declared a permission and enforced
 nothing — straight from authentication to the data, so any authenticated caller could
 read the team’s, the company’s and the *instance’s* retention policy, while its
 sibling two definitions below had the line. One forgotten line and nothing checking.
-The dispatcher applies all three now, and the order is load-bearing: the
+The dispatcher applies all three now, and the order matters: the
 multi-tenancy gate first, so a single-tenant instance answers 404 rather than telling
 an anonymous caller which routes exist; then authentication, so a 401 precedes any
 mention of a permission; then the feature flag; then the permission. The handlers keep

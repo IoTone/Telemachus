@@ -9,7 +9,7 @@
   {
     "file": "01-what",
     "art": "ch-01-what",
-    "title": "What Telemachus is"
+    "title": "What TMach is"
   },
   {
     "file": "02-running",
@@ -62,38 +62,43 @@
     "title": "The knowledge graph, and retrieval"
   },
   {
-    "file": "12-routes",
-    "art": "ch-12-routes",
+    "file": "12-voice",
+    "art": "ch-12-voice",
+    "title": "Voice: asking your documents out loud"
+  },
+  {
+    "file": "13-routes",
+    "art": "ch-13-routes",
     "title": "The route table and the generated reference"
   },
   {
-    "file": "13-queue",
-    "art": "ch-13-queue",
+    "file": "14-queue",
+    "art": "ch-14-queue",
     "title": "The job queue"
   },
   {
-    "file": "14-secrets",
-    "art": "ch-14-secrets",
+    "file": "15-secrets",
+    "art": "ch-15-secrets",
     "title": "Secrets and the front door"
   },
   {
-    "file": "15-extending",
-    "art": "ch-15-extending",
-    "title": "Extending Telemachus"
+    "file": "16-extending",
+    "art": "ch-16-extending",
+    "title": "Extending TMach"
   },
   {
-    "file": "16-tests",
-    "art": "ch-16-tests",
-    "title": "How the project tests"
+    "file": "17-tests",
+    "art": "ch-17-tests",
+    "title": "Testing TMach"
   },
   {
-    "file": "17-operating",
-    "art": "ch-17-operating",
+    "file": "18-operating",
+    "art": "ch-18-operating",
     "title": "Operating notes"
   },
   {
-    "file": "18-contributing",
-    "art": "ch-18-contributing",
+    "file": "19-contributing",
+    "art": "ch-19-contributing",
     "title": "Contributing"
   }
 ]
