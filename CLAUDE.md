@@ -4163,6 +4163,21 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and 
   (`page.addInitScript`), which exercises the page's own capture code.
 - **`label { display: flex }` beats the `hidden` attribute**; the stylesheet
   carries `[hidden] { display: none !important; }`.
+- **The signed-in page walks the knowledge graph** (VAG‑31…34,
+  `plugins/diana/graph.rkt`): an answer carries `graph` and the page sends
+  `focus` back. The server picks the focus (pinned, named, kept, then the
+  answer's); the model never chooses it. The focus entity's relations go to the
+  model as numbered passages keyed by the document that states them, corpus
+  prefix only. Japanese focus, Japanese facts: English predicates beside
+  Japanese passages made qwen2.5:7b answer in Chinese.
+- **Navigation is spoken commands answered from the graph** (VAG‑35,
+  `graph-command`): back, widen, narrow and "what is X connected to", by phrase
+  and with no model call. Back and the hop commands must be short; a long
+  sentence is a question. The fold drops Latin accents (U+0300–036F) only:
+  dropping every combining mark turns プ into フ.
+- **The voice page loads `/console/vendor/d3…` and `/console/21-forcetree.js`**,
+  so a change to the force tree changes Diana's picture too. Playwright's
+  `waitForFunction` is refused there by `script-src 'self'`; poll with `evaluate`.
 - **Answer quality is the model** (VAG‑30): qwen2.5:14b misread "touching the
   line" until the document said it outright, and it cites a passage while
   declining. Write corpus documents with the rule stated, not implied.

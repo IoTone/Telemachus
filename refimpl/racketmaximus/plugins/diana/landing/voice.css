@@ -34,3 +34,23 @@ input { flex: 1; font: inherit; color: var(--ink); background: var(--panel); bor
 form { display: flex; gap: 8px; }
 form button { font: inherit; border: 1px solid #3a4150; background: var(--panel); color: var(--ink);
   border-radius: 10px; padding: 10px 14px; }
+/* The knowledge graph beside the conversation (the signed-in page only). */
+#graph { background: var(--panel); border-radius: 14px; padding: 8px 10px; }
+.gbar { display: flex; gap: 8px; align-items: center; }
+#gtitle { flex: 1; font-weight: 600; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gbar button { font: inherit; font-size: .8rem; border: 1px solid #3a4150; background: transparent; color: var(--ink);
+  border-radius: 8px; padding: 4px 10px; }
+.gbar button:disabled { opacity: .4; }
+#gsvg svg { display: block; width: 100%; height: min(46svh, 360px); touch-action: none; }
+#gsvg .ng-edge { stroke: var(--muted); stroke-opacity: .55; stroke-width: 1.4; }
+#gsvg .ft-edge-x { stroke-opacity: .35; stroke-width: 1; stroke-dasharray: 3 3; }
+#gsvg .ng-g { cursor: pointer; }
+#gsvg .ng-g:active { cursor: grabbing; }
+#gsvg .ng-dot { fill: var(--accent); }
+#gsvg .ft-branch { fill: var(--panel); stroke: var(--accent); stroke-width: 2; }
+#gsvg .focus circle { fill: var(--accent); stroke: var(--ink); stroke-width: 2; }
+#gsvg text { fill: var(--ink); font-size: 11px; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+#gsvg .ng-g:focus { outline: none; }
+#gsvg .ng-g:focus circle { stroke: var(--ink); stroke-width: 3; }
+#gfacts { margin: 4px 0 0; padding-left: 18px; font-size: .85rem; color: var(--muted); }
+#gfacts b { color: var(--ink); font-weight: 600; }

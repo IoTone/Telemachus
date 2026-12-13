@@ -50,6 +50,7 @@
          (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?)
          (only-in "../../domain/kg/kg-tools.rkt" cjk-char?)
          (only-in "../../domain/kg/kg.rkt" kg-entities-on)
+         "graph.rkt"
          (only-in "../../config.rkt" tmach-env))
 
 (provide routes
@@ -599,11 +600,21 @@
       (and (mostly-cjk? spoken) (tmach-env "SPEECH_VOICE_JA"))))
 
 ;; The user message: the question and the numbered passages, each with its key.
+;;
+;; A QUESTION WITH KANA ENDS WITH AN INSTRUCTION TO ANSWER IN JAPANESE. The
+;; system prompt already says "answer in the same language as the question", and
+;; qwen2.5:7b still answers a Japanese question over Japanese passages in Chinese
+;; on some runs (VAG-25), more often the more context it is given. Kana is the
+;; test because kanji alone is also Chinese.
+(define (kana? s)
+  (for/or ([ch (in-string s)]) (<= #x3040 (char->integer ch) #x30FF)))
+
 (define (compose-ask question passages)
   (string-join
    (append (list (format "Question: ~a" question) "" "Passages:")
            (for/list ([x (in-list passages)] [i (in-naturals 1)])
-             (format "~a. [~a]\n~a" i (hash-ref x 'key) (string-trim (hash-ref x 'text)))))
+             (format "~a. [~a]\n~a" i (hash-ref x 'key) (string-trim (hash-ref x 'text))))
+           (if (kana? question) (list "" "日本語で答えてください。") '()))
    "\n"))
 
 ;; What is spoken: the answer without its citation markers, which a listener
@@ -626,34 +637,8 @@
   (if (> (length ok) ASK-HISTORY) (list-tail ok (- (length ok) ASK-HISTORY)) ok))
 
 ;; THE ENTITIES AN ANSWER TALKS ABOUT, so the signed-in page can link each one
-;; to its picture on the Knowledge tab. The candidates are the entities the
-;; knowledge graph recorded on the CITED documents (`kg-entities-on`, which asks
-;; `can?` on each one), and an entity is kept when its name appears in the answer
-;; itself, case-insensitively — what she said, not everything the documents
-;; mention. Ordered by where the name first appears, one per id, at most
-;; ANSWER-ENTITIES-MAX, and a name of one character is never matched (a single
-;; kanji would match half of any Japanese answer).
-(define ANSWER-ENTITIES-MAX 8)
-(define (answer-entities answer candidates)
-  (define low (string-downcase answer))
-  (define hits
-    (for*/list ([c (in-list candidates)]
-                [n (in-value (string-downcase (hash-ref c 'name "")))]
-                #:when (>= (string-length n) 2)
-                [at (in-value (let ([m (regexp-match-positions (regexp-quote n) low)]) (and m (caar m))))]
-                #:when at)
-      (cons at c)))
-  (define seen (make-hash))
-  (define ordered
-    (for/list ([h (in-list (sort hits (lambda (a b) (or (< (car a) (car b))
-                                                         (and (= (car a) (car b))
-                                                              (> (string-length (hash-ref (cdr a) 'name))
-                                                                 (string-length (hash-ref (cdr b) 'name))))))))]
-               #:unless (hash-ref seen (hash-ref (cdr h) 'id) #f))
-      (hash-set! seen (hash-ref (cdr h) 'id) #t)
-      (hasheq 'id (hash-ref (cdr h) 'id) 'name (hash-ref (cdr h) 'name) 'type (hash-ref (cdr h) 'type))))
-  (if (> (length ordered) ANSWER-ENTITIES-MAX) (take ordered ANSWER-ENTITIES-MAX) ordered))
-
+;; to its picture on the Knowledge tab: `answer-entities`, in graph.rkt, over the
+;; entities the knowledge graph recorded on the CITED documents.
 ;; The impure half: the candidates from the cited documents. A link is a
 ;; convenience beside the answer, so a failure here costs the links and never
 ;; the answer — and nothing is asked when nothing was cited.
@@ -669,6 +654,96 @@
 
 (define (ms-since t0) (inexact->exact (round (- (current-inexact-milliseconds) t0))))
 
+;; ---- the graph turn (graph.rkt holds the rules) ---------------------------------
+
+;; Before the answer: the focus a page pinned (a clicked node), else an entity the
+;; question names among those on the retrieved documents, else the focus the page
+;; sent back from the previous turn. A failure here costs the graph, never the
+;; answer.
+(define (pre-answer-focus conn p b question found)
+  (with-handlers ([exn:fail? (lambda (e) (eprintf "diana: graph focus skipped: ~a\n" (exn-message e))
+                               (values #f #f))])
+    (define sent (visible-focus conn p (str b 'focus)))
+    (define pinned (and sent (flag b 'focus_pin #f) sent))
+    (define named
+      (and (not pinned)
+           (let* ([cands (passage-candidates conn p found)]
+                  [hit (answer-entities question cands)])
+             (and (pair? hit) (best-visible conn p (car hit) cands)))))
+    (choose-focus #:pinned pinned #:named named #:kept sent)))
+
+;; Of the candidates sharing `hit`'s name, the visible one with the most relations.
+(define (best-visible conn p hit cands)
+  (best-connected (filter values (for/list ([c (in-list (same-name hit cands))])
+                                   (visible-focus conn p (hash-ref c 'id))))))
+
+;; A COMMAND, answered from the graph (graph.rkt's `graph-command`). -> (values
+;; spoken-text graph-or-#f). The page sends `focus`, `previous` (the entity Back
+;; returns to) and `hops`; nothing here asks the model.
+(define (command-turn conn p b question cmd prefix)
+  (define ja? (kana? question))
+  (define sent (visible-focus conn p (str b 'focus)))
+  (define hops (graph-hops (hash-ref b 'hops 1)))
+  (define (tagged g f reason)
+    (and g (hash-set* g 'reason reason 'name (hash-ref f 'name) 'type (hash-ref f 'type))))
+  (case (car cmd)
+    [(back)
+     (define prev (visible-focus conn p (str b 'previous)))
+     (if prev
+         (values (if ja? (format "~aに戻ります。" (hash-ref prev 'name)) (format "Back to ~a." (hash-ref prev 'name)))
+                 (tagged (focus-graph conn p (hash-ref prev 'id) hops) prev "back"))
+         (values (if ja? "戻る先がありません。" "There is nowhere to go back to.") #f))]
+    [(hops)
+     (define want (cadr cmd))
+     (if sent
+         (values (if ja?
+                     (format "~aから~aステップ先まで表示します。" (hash-ref sent 'name) want)
+                     (format "Showing ~a from ~a." (if (= want 2) "two steps out" "one step out") (hash-ref sent 'name)))
+                 (tagged (focus-graph conn p (hash-ref sent 'id) want) sent "kept"))
+         (values (if ja? "まず何かについて質問してください。" "Ask me about something first, then I can widen the picture.") #f))]
+    [(connections)
+     ;; the entity asked about: one the current picture shows, else one on the
+     ;; documents a search finds for the question, else the current focus
+     (define shown
+       (if sent
+           (let ([g (focus-graph conn p (hash-ref sent 'id) hops)]) (if g (hash-ref g 'nodes) '()))
+           '()))
+     (define (pick cands)
+       (define hit (answer-entities question cands))
+       (and (pair? hit) (best-visible conn p (car hit) cands)))
+     (define target
+       (or (pick shown)
+           (pick (passage-candidates conn p
+                                     (hash-ref (as-refusal (lambda () (passages-for conn p question
+                                                                                    #:limit ASK-PASSAGES #:prefix prefix)))
+                                               'passages)))
+           sent))
+     (define g (and target (focus-graph conn p (hash-ref target 'id) hops)))
+     (if g
+         (values (connections-text g #:japanese? ja?)
+                 (tagged g target (if (eq? target sent) "kept" "named")))
+         (values (if ja? "知識グラフにそれに当たるものが見つかりません。"
+                     "I can't find that in the knowledge graph.")
+                 #f))]
+    [else (error 'diana "unknown graph command ~a" (car cmd))]))
+
+;; The first retrieved passage, then the graph's facts, then the rest: the facts
+;; are worth more than the fourth passage and less than the best one, and
+;; `fit-passages` keeps from the front.
+(define (with-facts found facts)
+  (if (null? found) '() (append (list (car found)) facts (cdr found))))
+
+;; After the answer: the focus already chosen, else the first entity the answer
+;; names; and that focus's neighbourhood as nodes and edges.
+(define (turn-graph conn p b pre reason linked)
+  (with-handlers ([exn:fail? (lambda (e) (eprintf "diana: graph skipped: ~a\n" (exn-message e)) #f)])
+    (define-values (f r)
+      (if pre
+          (values pre reason)
+          (choose-focus #:answer (and (pair? linked) (best-visible conn p (car linked) linked)))))
+    (define g (and f (focus-graph conn p (hash-ref f 'id) (hash-ref b 'hops 1))))
+    (and g (hash-set* g 'reason r 'name (hash-ref f 'name) 'type (hash-ref f 'type)))))
+
 ;; ONE answer for both doors. `p` is the caller on the signed-in route and the
 ;; publisher on the public one; `admit-object?` is the public door's extra rule
 ;; (only documents that are not private) and lets everything through here.
@@ -676,18 +751,52 @@
 (define (ask-corpus conn p b #:prefix prefix #:admit-object? [admit? (lambda (_) #t)]
                     ;; the signed-in page links the entities an answer names to the console's
                     ;; Knowledge tab; the public door has no console to link to, so it asks for none
-                    #:entities? [entities? #f])
+                    #:entities? [entities? #f]
+                    ;; and walks the graph with the conversation (graph.rkt); the public door does not
+                    #:graph? [graph? #f])
   (define t0 (current-inexact-milliseconds))
   (define-values (heard _o) (transcript-of conn p (hash-set b 'keep_audio #f)))
   (define t-heard (ms-since t0))
   (define question (string-trim (or heard (str b 'text) "")))
   (define history (ask-history b))
   (define base (append (hasheq-maybe 'transcript heard) (list (cons 'corpus prefix))))
+  ;; a spoken command moves through the graph without asking the documents; if
+  ;; handling one fails, the utterance is answered as an ordinary question
+  (define cmd (and graph? (not (string=? question "")) (graph-command question)))
+  (define done
+    (and cmd
+         (with-handlers ([exn:fail? (lambda (e) (eprintf "diana: graph command skipped: ~a\n" (exn-message e)) #f)])
+           (call-with-values (lambda () (command-turn conn p b question cmd prefix)) cons))))
   (cond
     [(string=? question "")
      (if heard
          (alist->hasheq (append base (list (cons 'answer "") (cons 'heard_nothing #t))))
          (raise-user-error 'diana "send audio or text"))]
+    [done
+     (define text (car done))
+     (define graph (cdr done))
+     (define t3 (current-inexact-milliseconds))
+     (define audio
+       (and (flag b 'speak #t) (> (string-length text) 0)
+            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p text (answer-voice (str b 'voice) text))))])
+              (b64 (pcm->wav pcm rate)))))
+     (alist->hasheq
+      (append base
+              (list (cons 'question question)
+                    (cons 'answer text)
+                    (cons 'spoken text)
+                    (cons 'command (symbol->string (car cmd)))
+                    (cons 'citations '())
+                    (cons 'reason 'null)
+                    (cons 'top_score 'null)
+                    (cons 'passages 0)
+                    (cons 'tokens 0)
+                    (cons 'model 'null)
+                    (cons 'entities '())
+                    (cons 'graph_facts 0)
+                    (cons 'timings (hasheq 'transcribe t-heard 'retrieve 0 'answer 0 'speak (ms-since t3))))
+              (if graph (list (cons 'graph graph)) '())
+              (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]
     [else
      ;; retrieval reads the previous question as well, so a follow-up that names
      ;; nothing ("and in doubles?") still finds the passages it is about
@@ -697,8 +806,14 @@
      (define rep (as-refusal (lambda ()
                                (passages-for conn p (if prev (string-append prev "\n" question) question)
                                              #:limit ASK-PASSAGES #:prefix prefix))))
-     (define ps (fit-passages question history
-                              (filter (lambda (x) (admit? (hash-ref x 'object_id))) (hash-ref rep 'passages))))
+     (define found (filter (lambda (x) (admit? (hash-ref x 'object_id))) (hash-ref rep 'passages)))
+     (define-values (pre-focus pre-reason)
+       (if graph? (pre-answer-focus conn p b question found) (values #f #f)))
+     (define facts
+       (if pre-focus
+           (graph-passages (hash-ref pre-focus 'name) (hash-ref pre-focus 'relations '()) #:prefix prefix)
+           '()))
+     (define ps (fit-passages question history (with-facts found facts)))
      (define top (and (pair? ps) (hash-ref (car ps) 'score)))
      (define t-found (ms-since t1))
      (define t2 (current-inexact-milliseconds))
@@ -716,7 +831,11 @@
           (define kept (hash-ref verdict 'kept))
           (values t (hash-ref verdict 'reason) 
                   (for/list ([k (in-list kept)])
-                    (define x (for/first ([x (in-list ps)] #:when (equal? (hash-ref x 'key) k)) x))
+                    ;; a document's own passage before the graph's facts from it
+                    (define x (or (for/first ([x (in-list ps)]
+                                              #:when (and (equal? (hash-ref x 'key) k) (not (hash-ref x 'graph #f))))
+                                    x)
+                                  (for/first ([x (in-list ps)] #:when (equal? (hash-ref x 'key) k)) x)))
                     (hasheq 'key k 'object_id (hash-ref x 'object_id)
                             'score (hash-ref x 'score)
                             'excerpt (let ([s (string-trim (hash-ref x 'text))])
@@ -724,6 +843,8 @@
                   tok (if (string? m) m 'null))]))
      (define t-answered (ms-since t2))
      (define spoken (spoken-text text))
+     (define linked (if (or entities? graph?) (cited-entities conn p text citations) '()))
+     (define graph (and graph? (turn-graph conn p b pre-focus pre-reason linked)))
      (define t3 (current-inexact-milliseconds))
      (define audio
        (and (flag b 'speak #t) (> (string-length spoken) 0)
@@ -737,17 +858,21 @@
                     (cons 'citations citations)
                     (cons 'reason (or reason 'null))
                     (cons 'top_score (or top 'null))
-                    (cons 'passages (length ps))
+                    (cons 'passages (length (filter (lambda (x) (not (hash-ref x 'graph #f))) ps)))
                     (cons 'tokens tokens)
                     (cons 'model mdl)
                     (cons 'timings (hasheq 'transcribe t-heard 'retrieve t-found 'answer t-answered
                                            'speak (ms-since t3))))
-              (if entities? (list (cons 'entities (cited-entities conn p text citations))) '())
+              (if entities? (list (cons 'entities linked)) '())
+              (if graph?
+                  (list (cons 'graph_facts (length (filter (lambda (x) (hash-ref x 'graph #f)) ps))))
+                  '())
+              (if graph (list (cons 'graph graph)) '())
               (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]))
 
 (define (ask conn p args)
   (define b (body-of args))
-  (ask-corpus conn p b #:prefix (corpus-prefix (hash-ref b 'corpus #f)) #:entities? #t))
+  (ask-corpus conn p b #:prefix (corpus-prefix (hash-ref b 'corpus #f)) #:entities? #t #:graph? #t))
 
 (define routes
   (list (list "POST" "/turn" "chat:use" turn

@@ -11,6 +11,8 @@
 //   data-endpoint   where a question is POSTed
 //   data-auth       "bearer" (the console's session token) or "none"
 //   data-corpus     a fixed corpus; absent means the page offers a field for one
+//   data-graph      the signed-in page only: where an entity's neighbourhood is
+//                   read (GET <data-graph><id>/graph), for Back and the hop toggle
 //
 // Everything the server sends is written with textContent, never innerHTML: an
 // answer and a document's excerpt are somebody's words.
@@ -34,6 +36,14 @@
 
   const history = [];
   let ctx = null, playing = null, rec = null, busy = false;
+
+  // ---- the graph the conversation is walking (signed-in page only) ---------
+  // The server sends nodes and edges with each answer and says which entity is
+  // the focus; the page keeps that focus and sends it back, so a follow-up that
+  // names nothing stays where it was. Back and the hop toggle redraw from the
+  // graph read alone, with no model call.
+  const GRAPH = body.dataset.graph || null;
+  const graph = { focus: null, stack: [], hops: 1, nodes: [], seq: 0 };
 
   function status(text, bad) {
     const s = $('status');
@@ -184,7 +194,12 @@
     try {
       const r = await fetch(ENDPOINT, {
         method: 'POST', headers: headers(),
-        body: JSON.stringify(Object.assign({ corpus: c, messages: history.slice(-6) }, input)),
+        body: JSON.stringify(Object.assign(
+          { corpus: c, messages: history.slice(-6) },
+          GRAPH && graph.focus ? { focus: graph.focus.id, hops: graph.hops } : {},
+          // where "go back" returns to, so a spoken Back works like the button
+          GRAPH && graph.stack.length ? { previous: graph.stack[graph.stack.length - 1].id } : {},
+          input)),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -195,7 +210,10 @@
       }
       if (j.heard_nothing) { status("I didn't hear anything."); return; }
       show(j);
-      history.push({ role: 'user', content: j.question }, { role: 'assistant', content: j.spoken || j.answer });
+      if (j.graph) moveTo(j.graph, j.command === 'back');
+      // a graph command ("go back", "two hops") was not a question to the
+      // documents, so it stays out of the history the model is shown
+      if (!j.command) history.push({ role: 'user', content: j.question }, { role: 'assistant', content: j.spoken || j.answer });
       status(j.timings ? timing(j.timings) : '');
       if (j.audio) await play(j.audio);
     } catch (e) {
@@ -248,6 +266,149 @@
     }
     log.appendChild(a);
     a.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }
+
+  // ---- drawing the graph -------------------------------------------------------
+  // A new focus pushes the old one for Back; the same focus just redraws; a
+  // spoken "go back" pops instead.
+  function moveTo(g, wentBack) {
+    const node = (g.nodes || []).find((n) => n.id === g.focus);
+    if (!node) return;
+    if (wentBack) graph.stack.pop();
+    else if (graph.focus && graph.focus.id !== g.focus) graph.stack.push(graph.focus);
+    graph.focus = { id: node.id, name: node.name };
+    graph.hops = g.hops || 1;
+    drawGraph(g);
+  }
+
+  async function fetchGraph(id, hops) {
+    const r = await fetch(GRAPH + encodeURIComponent(id) + '/graph?hops=' + hops, { headers: headers() });
+    if (!r.ok) throw new Error('the graph answered ' + r.status);
+    return r.json();
+  }
+
+  async function back() {
+    const prev = graph.stack.pop();
+    if (!prev) return;
+    try {
+      const g = await fetchGraph(prev.id, graph.hops);
+      graph.focus = prev;
+      drawGraph(g);
+    } catch (e) { status(e.message, true); }
+  }
+
+  async function toggleHops() {
+    if (!graph.focus) return;
+    const want = graph.hops === 2 ? 1 : 2;
+    try {
+      const g = await fetchGraph(graph.focus.id, want);
+      graph.hops = g.hops || want;
+      drawGraph(g);
+    } catch (e) { status(e.message, true); }
+  }
+
+  const NS = 'http://www.w3.org/2000/svg';
+  function svgEl(tag, attrs) {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    return e;
+  }
+  const isCJK = (s) => /[\u3040-\u30ff\u3400-\u9fff]/.test(s);
+  const words = (p) => String(p || '').replace(/_/g, ' ').trim() || 'related to';
+
+  // Labels are textContent, like everything else on this page: an entity name is
+  // somebody's words.
+  function drawGraph(g) {
+    const box = $('graph');
+    if (!box) return;
+    box.hidden = false;
+    const nodes = g.nodes || [], edges = g.edges || [];
+    graph.nodes = nodes;
+    const focusName = (nodes.find((n) => n.id === g.focus) || {}).name || '';
+    $('gtitle').textContent = focusName + (g.truncated ? ' (part of the graph)' : '');
+    $('gback').disabled = graph.stack.length === 0;
+    $('ghops').textContent = graph.hops === 2 ? '1 hop' : '2 hops';
+
+    // the focus entity's own relations, in words, under the picture
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const facts = $('gfacts');
+    facts.replaceChildren();
+    edges.filter((e) => e.from === g.focus || e.to === g.focus).slice(0, 8).forEach((e) => {
+      const li = el('li');
+      li.appendChild(el('b', null, (byId.get(e.from) || {}).name || '?'));
+      li.appendChild(document.createTextNode(' ' + words(e.predicate) + ' '));
+      li.appendChild(el('b', null, (byId.get(e.to) || {}).name || '?'));
+      facts.appendChild(li);
+    });
+
+    const holder = $('gsvg');
+    if (typeof forceTreeAvailable !== 'function' || !forceTreeAvailable()) {
+      holder.replaceChildren(el('p', 'note', nodes.map((n) => n.name).join(' · ')));
+      return;
+    }
+    const ft = forceTreeLayout(nodes.map((n) => ({ id: n.id, focus: !!n.focus })),
+                               edges.map((e) => ({ from: e.from, to: e.to })));
+    const ix = new Map(nodes.map((n, i) => [n.id, i]));
+    const id = 'dgraph' + (++graph.seq);
+    // The console's frame keeps a minimum size for its wide card; on a phone-width
+    // panel that leaves a small graph in a large margin, so this page fits the
+    // frame to what was drawn, with room for the labels.
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of ft.laid) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    const w = Math.max(420, x1 - x0 + 120), h = Math.max(260, y1 - y0 + 70);
+    const view = [Math.round((x0 + x1) / 2 - w / 2), Math.round((y0 + y1) / 2 - h / 2 + 6), Math.round(w), Math.round(h)];
+    const svg = svgEl('svg', { id, class: 'kg-force', viewBox: view.join(' '), role: 'img',
+                               'aria-label': 'Knowledge graph around ' + focusName });
+    edges.forEach((e, k) => {
+      const a = ix.get(e.from), b = ix.get(e.to);
+      if (a == null || b == null) return;
+      const ln = svgEl('line', { class: 'ng-edge' + (ft.tree.has(k) ? '' : ' ft-edge-x'),
+                                 'data-a': a, 'data-b': b,
+                                 x1: ft.laid[a].x, y1: ft.laid[a].y, x2: ft.laid[b].x, y2: ft.laid[b].y });
+      const t = svgEl('title', {});
+      t.textContent = nodes[a].name + ' ' + words(e.predicate) + ' ' + nodes[b].name;
+      ln.appendChild(t);
+      svg.appendChild(ln);
+    });
+    ft.laid.forEach((p, i) => {
+      const n = nodes[i];
+      const gr = svgEl('g', { class: 'ng-g' + (n.focus ? ' focus' : ''), 'data-i': i,
+                              transform: 'translate(' + p.x + ',' + p.y + ')', tabindex: 0 });
+      gr.appendChild(svgEl('circle', { r: n.focus ? 10 : 7, class: p.kids ? 'ft-branch' : 'ng-dot' }));
+      const label = svgEl('text', { y: n.focus ? 24 : 20, 'text-anchor': 'middle' });
+      label.textContent = n.name;
+      gr.appendChild(label);
+      const tip = svgEl('title', {});
+      tip.textContent = n.name + ' (' + n.type + ')';
+      gr.appendChild(tip);
+      svg.appendChild(gr);
+    });
+    // the simulation goes with the SVG, so a node can be dragged once it is on the page
+    ftRemember(id, ft.sim, ft.simNodes);
+    holder.replaceChildren(svg);
+  }
+
+  // A node is a question. d3-drag swallows the click that ends a drag, so
+  // dragging a node does not ask about it.
+  function nodeAsk(ev) {
+    const gr = ev.target.closest && ev.target.closest('g.ng-g[data-i]');
+    if (!gr || busy) return;
+    const n = graph.nodes[+gr.getAttribute('data-i')];
+    if (!n) return;
+    audio();
+    // the question follows the conversation's language, not the name's: GHQ in a
+    // Japanese conversation is still asked about in Japanese
+    const last = [...history].reverse().find((m) => m.role === 'user');
+    const ja = last ? /[\u3040-\u30ff]/.test(last.content) : isCJK(n.name);
+    ask({ text: ja ? n.name + 'について教えてください。' : 'Tell me about ' + n.name + '.',
+          focus: n.id, focus_pin: true });
+  }
+
+  if ($('graph')) {
+    $('gsvg').addEventListener('click', nodeAsk);
+    $('gsvg').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') nodeAsk(ev); });
+    $('gback').addEventListener('click', back);
+    $('ghops').addEventListener('click', toggleHops);
   }
 
   // ---- wiring ----------------------------------------------------------------

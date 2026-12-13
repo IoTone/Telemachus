@@ -11,18 +11,33 @@
      diana's public landing directory; see voice.js. -->
 <link rel="stylesheet" href="/beta/bundle/diana/voice.css">
 </head>
-<body data-endpoint="/api/x/diana/ask" data-auth="bearer">
+<body data-endpoint="/api/x/diana/ask" data-auth="bearer" data-graph="/api/kg/entities/">
 <main>
   <header>
     <h1>Ask Diana</h1>
     <p>She answers from your team's documents in one folder, and says where she read it.</p>
   </header>
+  <!-- The knowledge graph around what the conversation is about. The server
+       sends nodes and edges with each answer; voice.js lays them out with the
+       console's force tree (d3, vendored, same origin). A node is a question:
+       clicking one asks about it. -->
+  <section id="graph" hidden aria-label="Knowledge graph">
+    <div class="gbar">
+      <span id="gtitle"></span>
+      <button id="gback" type="button" title="The previous entity">Back</button>
+      <button id="ghops" type="button" title="Show neighbours of neighbours">2 hops</button>
+    </div>
+    <div id="gsvg"></div>
+    <ul id="gfacts"></ul>
+  </section>
   <label>Folder <input id="corpus" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
   <section id="log" aria-live="polite"></section>
   <div id="status" role="status"></div>
   <button id="talk" type="button">Tap to talk</button>
   <form id="ask"><input id="text" placeholder="…or type a question" autocomplete="off"><button id="send" type="submit">Ask</button></form>
 </main>
+<script src="/console/vendor/d3.v7.9.0.min.js"></script>
+<script src="/console/21-forcetree.js"></script>
 <script src="/beta/bundle/diana/voice.js"></script>
 </body>
 </html>
