@@ -22,7 +22,11 @@
          "../domain/repo/blobs.rkt"
          "../domain/repo/repo.rkt"
          "../domain/kg/kg.rkt"
-         "../plugins/diana/graph.rkt")
+         "../plugins/diana/graph.rkt"
+         (only-in "../plugins/diana/main.rkt" corpora)
+         (only-in "../domain/repo/extract.rkt" repo-text-upsert!)
+         (only-in "../domain/ai/chunk.rkt" chunk-text)
+         (only-in "../domain/ai/chunkstore.rkt" chunks-replace!))
 
 ;; ---- the pure rules -------------------------------------------------------------
 
@@ -111,6 +115,10 @@
                                             (hasheq 'id "b" 'name "大日本武徳会" 'type "concept"))))
                 '("a")))
 
+(test-case "a graph answer is spoken without its bracketed aliases"
+  (check-equal? (spoken-graph-text "Chiba Sana (千葉さな) is a member of Hokushin Ittō-ryū.")
+                "Chiba Sana is a member of Hokushin Ittō-ryū."))
+
 (test-case "spoken commands are recognised; a real question that mentions one is not"
   (for ([q '("go back" "Back." "previous" "戻って" "前に戻る")]) (check-equal? (graph-command q) '(back) q))
   (for ([q '("show two hops" "Widen" "zoom out" "2ホップ" "広げて" "２ホップで")]) (check-equal? (graph-command q) '(hops 2) q))
@@ -146,9 +154,19 @@
                                  (hasheq 'from "d" 'to "a" 'predicate "member_of")
                                  (hasheq 'from "b" 'to "e" 'predicate "visited"))))
   (check-equal? (connections-text g #:japanese? #f)
-                "Hokushin Ittō-ryū: founded by Chiba Shusaku; teaches kendō; Chiba Sana, member of.")
+                (string-append "Hokushin Ittō-ryū has three connections in the knowledge graph. "
+                               "Hokushin Ittō-ryū was founded by Chiba Shusaku. Hokushin Ittō-ryū teaches kendō. "
+                               "Chiba Sana is a member of Hokushin Ittō-ryū."))
   (check-equal? (connections-text g #:japanese? #f #:limit 2)
-                "Hokushin Ittō-ryū: founded by Chiba Shusaku; teaches kendō. And 1 more.")
+                (string-append "Hokushin Ittō-ryū has three connections in the knowledge graph. "
+                               "Hokushin Ittō-ryū was founded by Chiba Shusaku. Hokushin Ittō-ryū teaches kendō. "
+                               "And one more."))
+  (check-equal? (connections-text (hasheq 'focus "m" 'nodes (list (hasheq 'id "m" 'name "mokuroku")
+                                                                  (hasheq 'id "h" 'name "Hokushin Ittō-ryū"))
+                                          'edges (list (hasheq 'from "h" 'to "m" 'predicate "uses")))
+                                  #:japanese? #f)
+                "mokuroku has one connection in the knowledge graph: Hokushin Ittō-ryū uses mokuroku."
+                "the reported case, as a sentence")
   (check-equal? (connections-text g #:japanese? #t)
                 "Hokushin Ittō-ryūは、Chiba Shusaku、kendō、Chiba Sanaとつながっています。")
   (check-equal? (connections-text (hash-set g 'edges '()) #:japanese? #f)
@@ -222,3 +240,26 @@
                 "nodes and edges and nothing drawn: a page or an XR client lays it out")
   (check-equal? (length (hash-ref (focus-graph c alice (hash-ref chiba 'id) 1) 'nodes)) 3
                 "alice, who may read both documents, sees the third node"))
+
+(test-case "the folder list: searchable folders only, with counts; not Diana's recordings; not a folder you cannot read"
+  (define-values (c tid alice bob up!) (world))
+  (define (embedded! p key #:vis [vis "team"])
+    (define text "Kendo is the way of the sword. Zanshin is the alertness that remains.")
+    (define o (up! p key text #:vis vis))
+    (define-values (cs _t) (chunk-text text))
+    (repo-text-upsert! c (hash-ref o 'id) (hash-ref o 'version_id) text)
+    (chunks-replace! c (hash-ref o 'id) (hash-ref o 'version_id) "test-embed" cs
+                     (for/list ([i (in-range (length cs))]) (for/vector ([k 8]) (sin (+ i (* 0.37 k))))))
+    o)
+  (embedded! alice "kendo-en/a.md")
+  (embedded! alice "kendo-en/b.md")
+  (embedded! alice "kendo-ja/a.md")
+  (embedded! alice "voice/diana/1.wav")
+  (embedded! alice "secret/plan.md" #:vis "private")
+  (up! alice "unindexed/only-text.md" "never embedded")
+  (define (names p) (for/list ([x (hash-ref (corpora c p (hasheq)) 'corpora)])
+                      (list (hash-ref x 'name) (hash-ref x 'documents))))
+  (check-equal? (names bob) '(("kendo-en" 2) ("kendo-ja" 1))
+                "no recordings, nothing unembedded, and no folder bob may not read")
+  (check-equal? (names alice) '(("kendo-en" 2) ("kendo-ja" 1) ("secret" 1))
+                "the owner of the private folder is offered it"))

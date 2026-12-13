@@ -50,7 +50,9 @@ previous entity and **2 hops** widens the picture, the last two without asking
 the model anything.
 You can also say or type **"go back"**, **"two hops"**, **"one hop"** or
 **"what is … connected to?"** (in Japanese 「戻って」「広げて」「狭めて」
-「…とつながっているのは？」); Diana answers those from the graph at once.
+「…とつながっているのは？」); Diana answers those from the graph at once. The **Folder** list offers only the
+folders that hold searchable documents you may read, and choosing another one
+starts a new conversation.
 
 **The picture.** The entity view also draws the entity's neighbourhood: the
 entity in the middle, the entities it has a relation with around it, and a line

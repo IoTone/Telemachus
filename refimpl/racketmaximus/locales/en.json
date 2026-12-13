@@ -3487,6 +3487,10 @@
       "text": "Run the tool-using agent loop over the team's enabled tools; every tool call is RBAC-checked and metered.",
       "hash": "ba6777989b583f514ff66b05e086ce6523bef0bc"
     },
+    "doc.route.get.api.x.diana.corpora": {
+      "text": "The caller's top-level folders that hold searchable documents, each with how many, for the voice page's folder list.",
+      "hash": "b307ac6a6847c69c5af1183fdededc410042e6cd"
+    },
     "doc.route.get.api.x.example-tools.ping": {
       "text": "A public liveness ping: the plain text `pong`, with no token and no principal. Declared public in the route table; it reads no team data.",
       "hash": "dbd1f304b8328ef5c1a542667c5126ac0626bf7f"

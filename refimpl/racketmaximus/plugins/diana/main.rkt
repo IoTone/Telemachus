@@ -40,7 +40,9 @@
                   model-exchange response-tokens estimate-tokens model-context
                   speak-exchange transcribe-exchange)
          (only-in "../../domain/ai/content.rkt" content->text)
-         (only-in "../../domain/repo/repo.rkt" repo-put!)
+         (only-in "../../domain/repo/repo.rkt" repo-put! repo-prefixes LIKE-ESCAPED prefix-pattern)
+         (only-in db-kit/portable query-value)
+         (only-in "../../domain/authz/authz.rkt" principal-team-id)
          (only-in "../../domain/repo/extract.rkt" repo-text-for)
          (only-in "../../domain/repo/voice-tools.rkt"
                   transcribe-object! meter-transcribe! meter-speak!)
@@ -59,7 +61,9 @@
          ;; exported for the test: the pure halves
          pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words
          compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate answer-voice
-         answer-entities)
+         answer-entities
+         ;; exported for the test: the folder list, against a real database
+         corpora)
 
 ;; ---- audio ---------------------------------------------------------------------
 
@@ -159,7 +163,7 @@
   (define language (str b 'language))
   (cond
     [(flag b 'keep_audio #t)
-     (define o (repo-put! conn p #:key (format "voice/diana/~a.wav" (current-milliseconds))
+     (define o (repo-put! conn p #:key (format "~a~a.wav" RECORDINGS (current-milliseconds))
                           #:port (open-input-bytes wav) #:content-type "audio/wav"
                           #:filename "diana.wav" #:visibility "private"))
      (define id (hash-ref o 'id))
@@ -775,16 +779,17 @@
     [done
      (define text (car done))
      (define graph (cdr done))
+     (define spoken (if (kana? question) text (spoken-graph-text text)))
      (define t3 (current-inexact-milliseconds))
      (define audio
-       (and (flag b 'speak #t) (> (string-length text) 0)
-            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p text (answer-voice (str b 'voice) text))))])
+       (and (flag b 'speak #t) (> (string-length spoken) 0)
+            (let-values ([(pcm rate _c _b _m _v) (as-refusal (lambda () (speak-pcm conn p spoken (answer-voice (str b 'voice) spoken))))])
               (b64 (pcm->wav pcm rate)))))
      (alist->hasheq
       (append base
               (list (cons 'question question)
                     (cons 'answer text)
-                    (cons 'spoken text)
+                    (cons 'spoken spoken)
                     (cons 'command (symbol->string (car cmd)))
                     (cons 'citations '())
                     (cons 'reason 'null)
@@ -870,6 +875,32 @@
               (if graph (list (cons 'graph graph)) '())
               (if audio (list (cons 'audio audio) (cons 'audio_format "wav")) '())))]))
 
+;; Where a kept recording goes. Diana's own recordings are transcribed and so
+;; searchable, but they are what people said to her, not a collection to ask
+;; about, so the folder list does not count them.
+(define RECORDINGS "voice/diana/")
+
+;; THE FOLDERS A PAGE MAY OFFER: the caller's top-level folders (`repo-prefixes`,
+;; which shows a folder only when the caller may read something in it) that hold
+;; at least one document with embedded text on its current version, since only
+;; those can answer a question. The count is a count, not a list: the folder's
+;; name is already visible to this caller.
+(define (corpus-documents conn p prefix)
+  (define n (query-value conn
+              (string-append "SELECT COUNT(DISTINCT o.id) FROM repo_chunks c "
+                             "JOIN repo_objects o ON o.id = c.object_id AND o.current_version_id = c.version_id "
+                             "WHERE o.team_id = ? AND o.deleted_at IS NULL AND o.key " LIKE-ESCAPED
+                             " AND o.key NOT " LIKE-ESCAPED)
+              (principal-team-id p) (prefix-pattern prefix) (prefix-pattern RECORDINGS)))
+  (if (exact-integer? n) n (or (string->number (format "~a" n)) 0)))
+
+(define (corpora conn p args)
+  (hasheq 'corpora
+          (for*/list ([f (in-list (hash-ref (repo-prefixes conn p) 'prefixes))]
+                      [n (in-value (corpus-documents conn p (hash-ref f 'prefix)))]
+                      #:when (> n 0))
+            (hasheq 'name (hash-ref f 'name) 'prefix (hash-ref f 'prefix) 'documents n))))
+
 (define (ask conn p args)
   (define b (body-of args))
   (ask-corpus conn p b #:prefix (corpus-prefix (hash-ref b 'corpus #f)) #:entities? #t #:graph? #t))
@@ -881,6 +912,8 @@
               "Speak text with the configured speech model; answers base64 16-bit PCM and its rate.")
         (list "POST" "/transcribe" "chat:use" transcribe
               "Transcribe a recording without calling the chat model.")
+        (list "GET" "/corpora" "chat:use" corpora
+              "The caller's top-level folders that hold searchable documents, each with how many, for the voice page's folder list.")
         (list "POST" "/ask" "chat:use" ask
               "A spoken or typed question answered from one corpus of the team's documents (a key prefix), with citations and the answer spoken.")
         (list "POST" "/warm" "chat:use" warm

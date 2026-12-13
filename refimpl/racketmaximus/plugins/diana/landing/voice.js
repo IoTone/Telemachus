@@ -11,6 +11,8 @@
 //   data-endpoint   where a question is POSTed
 //   data-auth       "bearer" (the console's session token) or "none"
 //   data-corpus     a fixed corpus; absent means the page offers a field for one
+//   data-corpora    where the folders the caller may ask about are listed; the
+//                   field is then a <select> filled from it
 //   data-graph      the signed-in page only: where an entity's neighbourhood is
 //                   read (GET <data-graph><id>/graph), for Back and the hop toggle
 //
@@ -28,9 +30,34 @@
   const params = new URLSearchParams(location.search);
   const fixedCorpus = body.dataset.corpus || (AUTH === 'none' ? params.get('c') : null);
   const corpusField = $('corpus');
+  const wanted = () => params.get('corpus') || localStorage.getItem('diana_corpus') || '';
+  const bare = (c) => String(c || '').replace(/\/+$/, '');
   if (corpusField) {
     if (fixedCorpus) corpusField.closest('label').hidden = true;
-    else corpusField.value = params.get('corpus') || localStorage.getItem('diana_corpus') || 'pickleball';
+    else if (corpusField.tagName === 'SELECT') fillFolders();
+    else corpusField.value = wanted() || 'pickleball';
+  }
+
+  // The folders this caller may ask about, as a drop-down. Each option says how
+  // many searchable documents the folder holds. If the list cannot be read the
+  // saved folder is still offered, so the page keeps working.
+  function option(value, text) {
+    const o = document.createElement('option');
+    o.value = value; o.textContent = text;
+    return o;
+  }
+  async function fillFolders() {
+    const want = bare(wanted());
+    let list = [];
+    try {
+      const r = await fetch(body.dataset.corpora, { headers: headers() });
+      if (r.ok) list = (await r.json()).corpora || [];
+    } catch (_) {}
+    corpusField.replaceChildren();
+    if (!list.length && want) corpusField.appendChild(option(want, want));
+    if (!list.length && !want) corpusField.appendChild(option('', 'No folders with searchable documents'));
+    for (const c of list) corpusField.appendChild(option(c.name, c.name + ' (' + c.documents + ')'));
+    if (want && list.some((c) => c.name === want)) corpusField.value = want;
   }
   const corpus = () => fixedCorpus || (corpusField && corpusField.value.trim()) || '';
 
@@ -412,6 +439,18 @@
   }
 
   // ---- wiring ----------------------------------------------------------------
+  // Another folder is another conversation: the history and the graph belonged
+  // to the old one.
+  if (corpusField && corpusField.tagName === 'SELECT') {
+    corpusField.addEventListener('change', () => {
+      localStorage.setItem('diana_corpus', corpusField.value);
+      history.length = 0;
+      graph.focus = null; graph.stack = []; graph.hops = 1; graph.nodes = [];
+      if ($('graph')) $('graph').hidden = true;
+      $('log').replaceChildren();
+      status('');
+    });
+  }
   $('talk').addEventListener('click', () => {
     if (busy) return;
     stopSpeaking();

@@ -259,9 +259,35 @@
      '(connections)]
     [else #f]))
 
-;; What is spoken for "connections": the focus's own relations, read from the
-;; graph's edges, at most `limit` and then how many more. Japanese for a Japanese
-;; conversation, with names only (the predicates are English, VAG-33).
+;; What is spoken for "connections": the focus's own relations as whole
+;; sentences, at most `limit`, then how many more. A relation is a sentence with
+;; both names ("Hokushin Ittō-ryū uses mokuroku."), after one saying how many
+;; there are, because a list of fragments ("mokuroku: Hokushin Ittō-ryū, uses.")
+;; reads badly and is worse spoken. Japanese for a Japanese conversation, with
+;; names only (the predicates are English, VAG-33).
+;;
+;; A predicate is an extractor's lower_snake_case verb, so it is made speakable
+;; by rule, not by a model: "founded_by" -> "was founded by", "member_of" -> "is
+;; a member of", "teaches" stays, an empty one is "is related to".
+(define PREPOSITIONS '("by" "of" "in" "at" "to" "from" "with" "for" "on" "under" "as"))
+
+(define (verbal pred)
+  (define ws (string-split (string-replace pred "_" " ")))
+  (cond
+    [(null? ws) "is related to"]
+    [else
+     (define first (car ws))
+     (define last-word (list-ref ws (sub1 (length ws))))
+     (define prep? (and (pair? (cdr ws)) (member last-word PREPOSITIONS)))
+     (cond
+       [(and prep? (equal? last-word "by") (regexp-match? #px"ed$" first)) (string-append "was " (string-join ws " "))]
+       [(and prep? (not (regexp-match? #px"(s|ed|ing)$" first))) (string-append "is a " (string-join ws " "))]
+       [else (string-join ws " ")])]))
+
+(define (count-words n)
+  (case n [(1) "one"] [(2) "two"] [(3) "three"] [(4) "four"] [(5) "five"] [(6) "six"]
+    [(7) "seven"] [(8) "eight"] [(9) "nine"] [(10) "ten"] [else (number->string n)]))
+
 (define (connections-text g #:japanese? ja? #:limit [limit 6])
   (define by-id (for/hash ([n (in-list (hash-ref g 'nodes))]) (values (hash-ref n 'id) (hash-ref n 'name))))
   (define focus (hash-ref g 'focus))
@@ -271,6 +297,7 @@
                  e))
   (define shown (if (> (length mine) limit) (take mine limit) mine))
   (define more (- (length mine) (length shown)))
+  (define (nm id) (hash-ref by-id id "?"))
   (cond
     [(null? mine)
      (if ja? (format "~aのつながりは、知識グラフにまだありません。" name)
@@ -278,14 +305,23 @@
     [ja?
      (define others (remove-duplicates
                      (for/list ([e (in-list shown)])
-                       (hash-ref by-id (if (equal? (hash-ref e 'from) focus) (hash-ref e 'to) (hash-ref e 'from)) "?"))))
+                       (nm (if (equal? (hash-ref e 'from) focus) (hash-ref e 'to) (hash-ref e 'from))))))
      (string-append (format "~aは、~aとつながっています。" name (string-join others "、"))
                     (if (> more 0) (format "ほかに~a件あります。" more) ""))]
     [else
-     (define parts
+     (define n (length mine))
+     (define sentences
        (for/list ([e (in-list shown)])
-         (if (equal? (hash-ref e 'from) focus)
-             (format "~a ~a" (predicate-words (hash-ref e 'predicate)) (hash-ref by-id (hash-ref e 'to) "?"))
-             (format "~a, ~a" (hash-ref by-id (hash-ref e 'from) "?") (predicate-words (hash-ref e 'predicate))))))
-     (string-append (format "~a: ~a." name (string-join parts "; "))
-                    (if (> more 0) (format " And ~a more." more) ""))]))
+         (format "~a ~a ~a." (nm (hash-ref e 'from)) (verbal (hash-ref e 'predicate)) (nm (hash-ref e 'to)))))
+     (string-join
+      (append (list (format "~a has ~a connection~a in the knowledge graph~a"
+                            name (count-words n) (if (= n 1) "" "s") (if (= n 1) ":" ".")))
+              sentences
+              (if (> more 0) (list (format "And ~a more." (count-words more))) '()))
+      " ")]))
+
+;; What is SPOKEN of a graph answer: an alias in brackets is dropped, because an
+;; English voice reading "(千葉さな)" spells it out or skips it unevenly.
+(provide spoken-graph-text)
+(define (spoken-graph-text s)
+  (string-normalize-spaces (regexp-replace* #px"\\s*[(（][^)）]*[)）]" s "")))
