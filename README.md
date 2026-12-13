@@ -11,7 +11,8 @@ TMach is a self-hosted AI workspace for teams. You install it on your own
 server, point it at a local model, and your group gets chat, an agent that can
 use tools, document processing, translation, search, and workflows, all behind
 real accounts and permissions. Your prompts and documents stay on your machines.
-It works with no internet connection at all.
+It works with no internet connection at all, and you can ask your documents a
+question out loud.
 
 Two things follow from that design:
 
@@ -79,13 +80,24 @@ somebody else operates.
   limited to what the person searching is allowed to see.
 - **Translation** with a team glossary, so agreed terms are used every time,
   including for long documents.
-- **Notes** in Markdown or Org format, with tags, links between notes, and a
-  graph view.
-- **A knowledge graph** built from your documents, where every fact points back
-  to the document and version it came from.
-- **Research bookmarks** that save a copy of a web page so you still have it
-  after the original changes or disappears.
+- **Voice conversations with your documents.** Choose a folder, ask a question
+  by speaking, and hear the answer, with the documents it came from listed and
+  a picture of the related part of the knowledge graph. Say "what is that
+  connected to?" or "go back" to move through the graph. Speech recognition and
+  synthesis can run on your own machines, like the model. A public page can open one folder to
+  visitors without an account.
+- **Notes** in Markdown or Org format, with tags, templates, links between notes
+  and to documents and saved web pages, and a graph view.
+- **A knowledge graph** built from your documents, drawn as a picture you can
+  explore and drag, where every fact points back to the document and version it
+  came from.
+- **Research bookmarks** that save a copy of a web page, re-fetch it on a
+  schedule, and keep every version, so you still have it after the original
+  changes or disappears.
 - **Voice notes**, transcribed and made searchable.
+- **Email to people outside the company**, such as suppliers and customers,
+  from fixed templates in the recipient's language, signed with DKIM, with
+  their replies collected from a mailbox.
 - **Workflows and schedules.** Chain steps together, run them when a document
   arrives or at a set time, and see every run.
 - **Feeds** that pull in GitHub issues, security advisories, uptime alerts, and
@@ -104,6 +116,10 @@ are open to you.
   structured data.
 - **A private research assistant** over your own files and saved web pages that
   answers with citations.
+- **A voice agent for any set of documents.** Load a folder, and people can ask
+  it questions by speaking, on a web page or a small device. The bundled
+  examples cover kendo and pickleball rules in English and Japanese; the same
+  steps work for a product manual, a policy handbook, or a parts catalogue.
 - **A bilingual document service** that translates incoming documents with your
   own terminology and keeps both versions side by side.
 - **An operations queue** that collects alerts and issues from several systems
@@ -131,7 +147,8 @@ are open to you.
   actions are logged. The log is chained so tampering can be detected, and it
   can be exported.
 - **Controls for sensitive data.** Encryption at rest for stored secrets and,
-  optionally, extracted document text. Names, emails, and ID numbers can be
+  optionally, extracted document text. Every outbound HTTPS connection checks
+  the server's certificate. Names, emails, and ID numbers can be
   removed from text before it goes to a model. Documents can be labeled so they
   are only ever sent to the models you approve.
 - **Several companies on one install.** An optional mode keeps each company's
@@ -217,11 +234,20 @@ four well-known open source projects you can also host yourself.
 | Fill forms and PDFs from extracted data | 🟢 | ⚪ | ⚪ | ⚪ | ⚪ |
 | Human review step in a workflow | 🟢 | ⚪ | ⚪ | ⚪ | 🟢 |
 | Workflows with triggers and schedules | 🟢 defined as data | 🟡 scheduled prompts | 🟡 flows and schedules | ⚪ | 🟢 visual builder |
-| Knowledge graph from documents | 🟢 | ⚪ | ⚪ | ⚪ | ⚪ |
+| Knowledge graph from documents | 🟢 with an interactive picture | ⚪ | ⚪ | ⚪ | ⚪ |
+| Voice chat with local speech engines | 🟢 | 🟢 | 🟢 | 🟢 | 🟡 |
+| Spoken questions answered from your documents, with sources | 🟢 | 🟡 | ⚪ | ⚪ | ⚪ |
+| Move through the knowledge graph by voice | 🟢 | ⚪ | ⚪ | ⚪ | ⚪ |
+| Public page that answers from chosen documents | 🟢 | ⚪ | 🟢 embed widget | ⚪ | 🟢 public app |
+| Notes with links between them and a graph | 🟢 | 🟡 notes, no links | ⚪ | ⚪ | ⚪ |
+| Saved web pages re-fetched and versioned | 🟢 | ⚪ | 🟡 beta sync | ⚪ | 🟡 import only |
 | Audit log | 🟢 tamper-evident | 🟡 off by default | 🟡 event log | ⚪ | ⚪ |
 | Remove personal data before a model sees it | 🟢 | ⚪ | ⚪ | ⚪ | ⚪ |
 | Rules for which model a document may go to | 🟢 | ⚪ | ⚪ | ⚪ | ⚪ |
 | S3-compatible API for documents | 🟢 | ⚪ | ⚪ | ⚪ | ⚪ |
+| Email to outside contacts from templates | 🟢 | ⚪ | ⚪ | ⚪ | 🟡 email plugin |
+| Post-quantum signatures on audit records | 🟢 ML-DSA-87 | ⚪ | ⚪ | ⚪ | ⚪ |
+| Bill of materials for every dependency | 🟢 | 🟡 generator script | ⚪ | ⚪ | ⚪ |
 | Several companies on one install | 🟢 over the API | ⚪ | ⚪ | ⚪ | 🔴 not allowed by license |
 | Plugins and extensions | 🟢 | 🟢 | 🟢 | 🟡 | 🟢 |
 | Single sign-on (OIDC, LDAP) | 🟡 through a reverse proxy | 🟢 | 🟡 | 🟢 | 🔴 paid edition |
@@ -229,7 +255,9 @@ four well-known open source projects you can also host yourself.
 | Install methods | Nix, container, Compose, Kubernetes, source | Docker, Compose, Helm, pip, desktop app | Docker, Kubernetes, desktop app | Docker, Compose, Helm | Compose, source |
 
 The other columns were checked against each project's own documentation and
-repository on 16 November 2026, for the free self-hosted edition. A white
+repository on 16 November 2026, and the rows on voice, public pages, notes,
+saved web pages, email, signatures and the bill of materials on 13 December
+2026, for the free self-hosted edition. A white
 circle means we did not find the feature documented, not that we know it is
 missing. These projects move fast. If a cell is out of date, please open an
 issue and we will fix it.
@@ -247,6 +275,9 @@ model for the work your own rules allow.
 - **Several-company mode has no admin screens yet.** It is managed over the API.
 - **No built-in single sign-on.** A reverse proxy can supply the signed-in
   identity today.
+- **Voice replies are spoken once the whole answer is ready.** Speaking the
+  first sentence while the rest is written, and interrupting a spoken answer,
+  are designed but not built.
 - **The Japanese edition is machine-assisted** and is being reviewed by a native
   speaker.
 
@@ -295,14 +326,20 @@ the [console guide](docs/ui/README.md), the
 **Search and knowledge**
 - Keyword search and search by meaning across notes and documents
 - A knowledge graph of people, organizations, and other entities, with each
-  fact tied to its source document and version, and a graph view
-- Research bookmarks that archive web pages and keep each fetched version
+  fact tied to its source document and version; an interactive picture of the
+  whole graph and of any entity's neighbourhood; and a per-team note that tells
+  the extractor which kinds of entity and relation matter
+- Plugins can add their own documents to the knowledge graph
+- Research bookmarks that archive web pages, re-fetch them on a schedule, and
+  keep each fetched version
 - Questions answered from the product documentation, with sources
 
 **Notes**
 - Markdown or Org format with live preview
-- Tags, with suggestions from the model
-- Links between notes, backlinks, and a graph of how notes connect
+- Tags, with suggestions from the model; notes marked as templates for new ones
+- Links between notes, and to documents and saved web pages; backlinks; a graph
+  of how notes connect; lists of notes that link to nothing and links that go
+  nowhere
 - Import and export of `.org` files
 
 **Translation and languages**
@@ -313,6 +350,17 @@ the [console guide](docs/ui/README.md), the
   and human review
 
 **Voice**
+- Questions about a folder of documents, asked by speaking or typing, answered
+  aloud with sources
+- The knowledge graph in the conversation: a picture that follows what is being
+  discussed, and spoken commands to widen it, narrow it, go back, or read out
+  what an entity is connected to, in English and Japanese
+- A public voice page for one folder, with per-visitor limits, running as the
+  team member who published it
+- Speech recognition and speech through any OpenAI-compatible engine, such as
+  whisper.cpp, MLX Whisper, Piper, or Kokoro, with recipes and measured
+  response times in [the voice engine guide](docs/ops/voice-engines.md)
+- A device protocol for pocket voice assistants that run their own tools
 - Transcription of uploaded or streamed recordings, searchable like any other
   document
 
@@ -321,6 +369,8 @@ the [console guide](docs/ui/README.md), the
   and human review steps; runs survive a restart
 - Schedules at an interval or at a set local time on chosen days
 - Signed webhooks with retries; notifications by email and Matrix
+- Email to outside contacts from templates in the recipient's language, DKIM
+  signed, with suppression lists and replies read from an IMAP mailbox
 - Feeds from GitHub issues, the NVD vulnerability database, Uptime Kuma,
   Discord, and Prometheus Alertmanager, with a work queue and drafted proposals
 
@@ -335,7 +385,12 @@ the [console guide](docs/ui/README.md), the
 - Several companies on one install, each with its own teams, branding, and
   hostname
 - An audit log of sign-ins, document reads, and admin actions, chained to
-  detect tampering, exportable, and optionally signed for outside safekeeping
+  detect tampering, exportable, and optionally signed for outside safekeeping,
+  with a post-quantum ML-DSA-87 signature beside the Ed25519 one
+- Certificate checks on every outbound HTTPS connection
+- Tools to sign and verify releases with ML-DSA-87, and a software bill of
+  materials covering every package in the build, not only the project's own
+  code
 - Encryption at rest for stored credentials and, optionally, for extracted
   document text and job data
 - Rules for which models a labeled document may be sent to, and a log of every
