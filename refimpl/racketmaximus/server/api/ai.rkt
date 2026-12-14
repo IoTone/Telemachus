@@ -516,8 +516,9 @@
            ;; run-chat refuses a reply that does not honour the format, so a
            ;; 200 here means the schema held; `parsed` is that reply as JSON.
            ;; the provider's reason for stopping, when it gave one: a reply cut at the model's output
-          ;; ceiling is otherwise indistinguishable from a complete one, and this answer is where the
-          ;; console's own chat reads it
+           ;; ceiling is otherwise indistinguishable from a complete one, and this answer is where the
+           ;; console's own chat reads it. `null` rather than an absent key, because this is a response
+           ;; shape a client parses and a stable key is kinder than one that appears and disappears.
           (define finish (box #f))
           (define-values (reply0 tokens) (run-chat sent #:executor ex #:response-format rf #:finish-reason finish))
            ;; the values go back into the REPLY and then into `parsed`, before

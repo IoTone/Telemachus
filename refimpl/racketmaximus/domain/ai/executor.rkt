@@ -73,7 +73,10 @@
 ;; server installs a router (name messages temperature response-format) -> (cons
 ;; reply tokens) that enqueues an infer.chat sub-job and waits; executor.rkt knows
 ;; nothing of the database. #f for a name the router does not own.
-(define pull-router (box (lambda (name msgs temp rf [finish-reason #f]) #f)))
+;; FOUR ARGUMENTS, and the reason arrives as a FOURTH LIST ELEMENT instead of a fifth parameter:
+;; the caller cannot hand a box to a router it does not control, and a router that answers three
+;; elements (a test's stub, an older one) must keep working, so the arity is what stays still.
+(define pull-router (box (lambda (name msgs temp rf) #f)))
 
 ;; RED-17: the model-request log (issue #91 requirement 3). This module writes no
 ;; rows — the same reason `pull-router` above is a box — so `server/main.rkt`
