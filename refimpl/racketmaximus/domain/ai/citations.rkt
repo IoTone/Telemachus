@@ -80,9 +80,15 @@
           [else #f]))
   (define resolved (remove-duplicates (filter values (map resolve named))))
   (define invented (for/list ([c (in-list named)] #:unless (resolve c)) c))
+;; THE COUNT IS OF SOURCES, NOT PASSAGES. Several passages may share one
+  ;; identifier — three chunks of one archived page — and counting passages
+  ;; made an answer that cited the only page it was shown read as citing
+  ;; everything: "cites one of one", which the minimum below exists to allow.
+  ;; Found by the first research answer against a real model (#191).
+  (define sources (remove-duplicates offered))
   (define inventory?
-    (and (>= (length offered) inv-min)
-         (= (length resolved) (length (remove-duplicates offered)))))
+    (and (>= (length sources) inv-min)
+         (= (length resolved) (length sources))))
   (define kept (if inventory? '() resolved))
   (hasheq 'kept kept
           'invented invented

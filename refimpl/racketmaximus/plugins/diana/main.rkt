@@ -50,7 +50,7 @@
          (only-in "../../domain/tools/faults.rkt" exn:fail:misconfigured?)
          (only-in "../../domain/repo/passages.rkt" passages-for)
          (only-in "../../domain/ai/citations.rkt" verify-citations floor-admits?)
-         (only-in "../../domain/kg/kg-tools.rkt" cjk-char?)
+         (only-in "../../domain/ai/prompt-fit.rkt" prompt-token-estimate fit-to-window)
          (only-in "../../domain/kg/kg.rkt" kg-entities-on)
          "graph.rkt" "speech.rkt"
          (only-in "../../config.rkt" tmach-env))
@@ -567,22 +567,14 @@
 (define ASK-REPLY-TOKENS 300)
 (define ASK-WIRE-RESERVE 128)     ; role markers and the wire's own overhead
 
-(define (prompt-token-estimate s)
-  (define cjk (for/sum ([c (in-string s)]) (if (cjk-char? c) 1 0)))
-  (+ cjk (quotient (+ (- (string-length s) cjk) 3) 4)))
-
+;; The arithmetic is `domain/ai/prompt-fit.rkt`'s, shared with the research
+;; answer (#191); what is Diana's is her system prompt, the history and the reply
+;; size.
 (define (fit-passages question history passages #:context [ctx (model-context)])
   (define fixed (+ (prompt-token-estimate ASK-SYSTEM)
                    (for/sum ([m (in-list history)]) (prompt-token-estimate (hash-ref m 'content "")))
                    ASK-REPLY-TOKENS ASK-WIRE-RESERVE))
-  (let loop ([kept '()] [rest passages])
-    (cond
-      [(null? rest) (reverse kept)]
-      [else
-       (define try (reverse (cons (car rest) kept)))
-       (if (or (null? kept) (<= (+ fixed (prompt-token-estimate (compose-ask question try))) ctx))
-           (loop (cons (car rest) kept) (cdr rest))
-           (reverse kept))])))
+  (fit-to-window passages #:fixed fixed #:compose (lambda (try) (compose-ask question try)) #:context ctx))
 
 ;; WHICH VOICE SPEAKS THE ANSWER. A caller that names a voice gets it. Otherwise a
 ;; reply that is mostly Japanese or Chinese script is spoken with

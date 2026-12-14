@@ -429,6 +429,14 @@
 ;; Only when the archive is really there (RG-23's join): a 304 against a
 ;; document retention has since deleted would leave the bookmark with nothing
 ;; behind it and a status saying all is well.
+;; A request with no User-Agent at all is refused outright by some of the sites
+;; people bookmark most: Wikipedia answers it 403, so a bookmark of a Wikipedia
+;; article archived nothing. The value names the product and the surface and
+;; nothing about this instance or who asked, because it goes to somebody else's
+;; server. Sent on the real fetch only; a test seam sees the request headers it
+;; always saw.
+(define RESEARCH-USER-AGENT "TMach-bookmarks")
+
 (define (conditional-headers row)
   (define etag (field row 'etag))
   (define lm (field row 'last_modified))
@@ -465,7 +473,7 @@
                    ;; default, because this is the decision of the slice and a
                    ;; reader must be able to see it made rather than inherited.
                    #:policy 'untrusted
-                   #:headers request-headers)]))
+                   #:headers (cons (cons "User-Agent" RESEARCH-USER-AGENT) request-headers))]))
       (hasheq 'ok (or (and (>= status 200) (< status 300))
                       (and conditional? (= status 304)))
               'not-modified (and conditional? (= status 304))

@@ -4,7 +4,7 @@
 
 (provide ep-research-list ep-research-create ep-research-get ep-research-delete
          ep-research-fetch ep-research-entities ep-research-notes
-         ep-research-refetch-get ep-research-refetch-put)
+         ep-research-refetch-get ep-research-refetch-put ep-research-ask)
 
 (require db-kit/portable
          web-kit
@@ -19,6 +19,9 @@
                   canonical-url research-problem research-create! research-list research-get
                   research-delete! research-fetch!)
          (only-in "../../domain/research/refetch.rkt" refetch-problem refetch-config refetch-set!)
+         (only-in "../../domain/research/ask.rkt" research-ask RESEARCH-SYSTEM)
+         (only-in "../../domain/orgs/orgs.rkt" tenant-quota-check)
+         (only-in "../../domain/ai/executor.rkt" estimate-tokens)
          "../admission.rkt"
          "../kit.rkt")
 
@@ -62,6 +65,30 @@
     (if row
         (json-response (hasheq 'source_id id 'notes (notes-citing-bookmark db-conn p row)))
         (err "no such bookmark" 404)))))
+
+;; #191 — a question answered from the team's bookmarks. The decision is all in
+;; `domain/research/ask.rkt`; what is here is the HTTP: the budget is checked
+;; BEFORE anything is spent, as `/api/ai/chat` checks it, on the two dimensions
+;; an answer spends (one request, the completion's tokens). The estimate is the
+;; question plus the instructions; the passages are not known until after the
+;; embedding, which `passages-for` meters on its own dimension.
+(define (ep-research-ask req)
+  (with-auth req (lambda (p)
+    (require-perm db-conn p "research:use")
+    (require-perm db-conn p "chat:use")
+    (define b (read-json-body req))
+    (define q (hash-ref b 'question #f))
+    (cond
+      [(not (and (string? q) (> (string-length (string-trim q)) 0)))
+       (err "question required" 400)]
+      [else
+       (define est (estimate-tokens (string-append RESEARCH-SYSTEM "\n" q)))
+       (define rq (tenant-quota-check db-conn p "ai.requests" 1))
+       (define tq (tenant-quota-check db-conn p "ai.tokens.total" est))
+       (cond
+         [(not (hash-ref rq 'allowed)) (quota-429 rq "ai.requests")]
+         [(not (hash-ref tq 'allowed)) (quota-429 tq "ai.tokens.total")]
+         [else (json-response (research-ask db-conn p q))])]))))
 
 ;; ---- RG-12: re-fetching on a timer ------------------------------------------------
 ;; Reading the setting is `research:use`, because a member looking at a bookmark

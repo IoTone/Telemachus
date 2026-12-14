@@ -29,6 +29,7 @@
 ;; readable reply, or the model proposed entities and none of them passed.
 
 (require db-kit/portable
+         (only-in "../ai/prompt-fit.rkt" cjk-char?)   ; one home for the script test
          racket/string racket/list
          json
          "../tools/dsl.rkt"
@@ -70,12 +71,6 @@
 ;; A caller that passes `#:window` gets exactly that size.
 (define EXTRACT-WINDOW-MIN 1000)
 (define WINDOW-RESERVE-TOKENS 256)
-(define (cjk-char? c)
-  (define n (char->integer c))
-  (or (<= #x3040 n #x30FF)      ; hiragana, katakana
-      (<= #x3400 n #x9FFF)      ; CJK ideographs
-      (<= #xAC00 n #xD7AF)      ; hangul
-      (<= #xFF00 n #xFFEF)))    ; full-width forms
 ;; The team's guidance is part of the prompt, so it is part of what the window has to leave room
 ;; for: a long guidance text makes every window smaller rather than pushing the document out.
 (define (extract-window-chars text #:context [ctx (model-context)] #:guidance [guidance ""])

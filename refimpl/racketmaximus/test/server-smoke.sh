@@ -4102,6 +4102,20 @@ assert "research: …and a stranger gets 401" \
 assert "research: a member sees an empty archive" \
   "$(curl -s $B/api/research -H "Authorization: Bearer $BOB")" '"sources":[]'
 
+# #191 — asking the bookmarks. This suite has no embedding model, so what is
+# reachable is the degradation, and it is a REASON with a 200, never an error:
+# the caller asked a question and is told why it could not be answered. The
+# permission is asserted with the VIEWER, for HELP-7's reason above.
+assert "research ask: a viewer may not ask" \
+  "$(curl -s -X POST $B/api/research/ask -H "Authorization: Bearer $VERA" -H 'Content-Type: application/json' \
+      -d '{"question":"what did we bookmark?"}')" '"permission":"research:use"'
+RQ0=$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/research/ask -H "Authorization: Bearer $OP" \
+      -H 'Content-Type: application/json' -d '{"question":"   "}')
+assert "research ask: an empty question is a 400" "$RQ0" '400'
+assert "research ask: with no embedding model the answer says so" \
+  "$(curl -s -X POST $B/api/research/ask -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' \
+      -d '{"question":"what did we bookmark?"}')" '"reason":"unconfigured"'
+
 # RG-1: what a bookmark refuses at the write.
 assert "research: a credential in the URL is refused — this row has nowhere to keep one" \
   "$(curl -s -X POST $B/api/research -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' \

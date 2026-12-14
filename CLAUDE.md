@@ -3197,6 +3197,47 @@ raco test test/citations-tests.rkt test/help-tests.rkt   # 7 + 27 cases, two con
 - **For now it has one caller.** RG‑6 is still waiting on a recall measurement,
   so this is #110 r4's stated exception: an export with a test behind it.
 
+## Asking the bookmarks (#191)
+
+`domain/research/ask.rkt`; `POST /api/research/ask` behind `research:use` and
+`chat:use`; the "Ask your bookmarks" card on the Research tab. **No migration,
+no new permission.** Retrieval is plain `passages-for` because RG‑35 measured
+the graph and it did not help.
+
+```sh
+raco test test/research-ask-tests.rkt test/citations-tests.rkt   # 11 + the inventory regression
+bash test/server-smoke.sh                                        # three "research ask:" assertions
+```
+
+- **The prefix narrows; a bookmark admits.** The scan runs under `research/`,
+  then only objects some bookmark owns are offered — a member can upload
+  anything under that prefix by hand. Positive-controlled.
+- **A citation names the archived version** (`version_id`, `archived_epoch`
+  from `repo_versions.created_epoch`), which is RG‑2's permanence point: the
+  reader can open the bytes that were quoted after the live page changed.
+- **`indices` are the passage numbers the answer USED**, not the page's first
+  passage. A page is several passages, and the first live run showed `[1]`
+  beside an answer citing `[6]`.
+- **`citations.rkt`'s inventory rule counted PASSAGES and now counts SOURCES.**
+  Three passages from one page, the page cited, read as "cites everything" and
+  the citation was dropped (`unfocused`). Diana had the same bug. Found only by
+  a real model run; the scripted embedder never produced one page as several
+  passages.
+- **The window fit is `domain/ai/prompt-fit.rkt`**, one home for Diana and this.
+  `cjk-char?` moved there; `kg-tools` requires it.
+- **Bookmark fetches send `User-Agent: TMach-bookmarks`.** With none, Wikipedia
+  answers 403 and the bookmark archives nothing. The value names nothing about
+  the instance or who asked.
+- **Reasons are closed** (`RESEARCH-ASK-REASONS`): the rule's `uncited`/
+  `unfocused` plus `unconfigured`, `empty`, `nothing-relevant`, `no-model`.
+- **The floor (0.35) is provisional.** With bge-m3: relevant 0.51–0.73,
+  unrelated 0.30–0.35. The bag-of-words test embedder scores far lower, so tests
+  pass `#:floor`.
+- **A throwaway server writes blobs to the checkout's `data/`** unless
+  `TMACH_DATA_DIR` is set. Set it.
+- Not built: follow-up questions (history), and the HTML extractor's noise
+  (Wikipedia's data attributes reach the excerpt).
+
 ## Graph expansion was measured and is not built (RG‑35, #191)
 
 `test/calibrate-graph-retrieval.rkt`. Not a suite: it needs a live embedder and

@@ -57,6 +57,14 @@
   ;; several passages may share one source: five passages from three files,
   ;; all three cited, is still every source
   (check-equal? (hash-ref (verify-citations "[a] [b] [c]" '("a" "a" "b" "c" "c")) 'reason) "unfocused")
+  ;; …and the minimum counts SOURCES, not passages (#191's first real-model run):
+  ;; three passages from ONE page, the page cited, is one of one — an answer
+  (define one-page '("research/a.html" "research/a.html" "research/a.html"))
+  (define v1 (verify-citations "It is 418 [2]." one-page))
+  (check-false (hash-ref v1 'reason) "citing the only source shown is not an inventory")
+  (check-equal? (hash-ref v1 'kept) '("research/a.html"))
+  ;; and two pages over four passages, both cited, is still below the minimum
+  (check-false (hash-ref (verify-citations "[1] [4]" '("a" "a" "b" "b")) 'reason))
   (check-false (hash-ref (verify-citations "[1] [2] [3]" three #:inventory-min 4) 'reason)
                "the minimum is the caller's to raise")
   (check-equal? CITATION-INVENTORY-MIN 3))

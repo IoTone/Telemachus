@@ -396,7 +396,7 @@
    ;; permanence answer RG-2 found already built.
    'research-list ep-research-list 'research-create ep-research-create
    'research-get ep-research-get 'research-delete ep-research-delete
-   'research-fetch ep-research-fetch 'research-entities ep-research-entities 'research-notes ep-research-notes
+   'research-fetch ep-research-fetch 'research-entities ep-research-entities 'research-notes ep-research-notes 'research-ask ep-research-ask
    'research-refetch-get ep-research-refetch-get 'research-refetch-put ep-research-refetch-put
    ;; #65: a region a person marked. LAY-5's spans are where a machine says it
    ;; read something; these are what somebody said about a place.
