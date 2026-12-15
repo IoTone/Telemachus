@@ -4232,8 +4232,15 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # /ask and 
   returns the rest as `spoken_rest`; the page fetches each from `/speak` while
   the one before plays. `plugins/diana/speech.rkt` decides the pieces and is
   pure (`test/diana-speech-tests.rkt`). Without the flag `/ask` is unchanged,
-  which is what the device and the public page rely on. The public door has no
-  `/speak` on purpose: it would be free speech synthesis for anybody.
+  which is what the device relies on.
+- **The public page speaks in pieces too, from text it never sees** (VAG‑38).
+  Its `/ask` takes `speak_first`, keeps the rest of the answer in memory under
+  a one-time token and returns `rest_token`/`rest_count`;
+  `POST /api/x/public-diana/speak {token, n}` speaks piece n once, for the
+  address that asked, within ten minutes, while the corpus is published. A
+  `/speak` that took text would be free speech synthesis for anybody, which is
+  why it does not. Over an SSH tunnel the first word came after 5.2–5.5 s
+  instead of 9.1–18.2 s. `test/public-diana-tests.rkt` pins the store's rules.
 
 ## An embedding wire, a label store, a meter (EMB‑1…11, issue #163)
 

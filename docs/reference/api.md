@@ -366,5 +366,6 @@ Routes contributed by loaded plugins, mounted under `/api/x/<plugin>/`. **Auth**
 | GET | `/api/x/public-diana/corpora` | `public-diana` | bearer | `settings:manage` | role | The team's published corpora, with how many documents each reaches and how many private ones are held back. |
 | DELETE | `/api/x/public-diana/corpora/:slug` | `public-diana` | bearer | `settings:manage` | role | Unpublish a corpus; its public page stops answering at once. |
 | GET | `/api/x/public-diana/c/:slug` | `public-diana` | public | — | — | Public: the title of a published corpus, or the same refusal whether it was never published, is paused, or its publisher has left. |
-| POST | `/api/x/public-diana/ask` | `public-diana` | public | — | — | Public: a spoken or typed question to one published corpus, {corpus: slug, text \| audio, messages?}. Throttled per address and per corpus. |
+| POST | `/api/x/public-diana/ask` | `public-diana` | public | — | — | Public: a spoken or typed question to one published corpus, {corpus: slug, text \| audio, messages?, speak_first?}. Throttled per address and per corpus. With speak_first only the first sentence is spoken and the rest is kept for /speak. |
+| POST | `/api/x/public-diana/speak` | `public-diana` | public | — | — | Public: one later piece of an answer this address was just given with speak_first, {token, n}. Each piece is spoken once, within ten minutes, and never from text the caller sends. |
 

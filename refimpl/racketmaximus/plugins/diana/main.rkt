@@ -57,7 +57,8 @@
 
 (provide routes
          ;; for the public-diana plugin, which answers the same question without a session
-         ask-corpus corpus-prefix
+         ;; and speaks the later pieces of that answer itself (VAG-38)
+         ask-corpus corpus-prefix speak-pcm
          ;; exported for the test: the pure halves
          pcm->wav wav->pcm normalize-tools gemini->messages drop-heard-line tidy-reply mime-rate plain-words
          compose-ask spoken-text ASK-SCORE-FLOOR fit-passages prompt-token-estimate answer-voice

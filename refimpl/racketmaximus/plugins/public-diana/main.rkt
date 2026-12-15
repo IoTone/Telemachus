@@ -32,18 +32,35 @@
 ;;   GET    /api/x/public-diana/corpora         the team's published corpora (settings:manage)
 ;;   DELETE /api/x/public-diana/corpora/:slug   unpublish (settings:manage)
 ;;   GET    /api/x/public-diana/c/:slug         public: the title, if it is published
-;;   POST   /api/x/public-diana/ask             public: {corpus: slug, text | audio}
+;;   POST   /api/x/public-diana/ask             public: {corpus: slug, text | audio, speak_first?}
+;;   POST   /api/x/public-diana/speak           public: {token, n}, a later piece of that answer
+;;
+;; HEARING AN ANSWER SOONER WITHOUT A FREE SPEECH ROUTE (VAG-38). The signed-in
+;; page speaks the first sentence with the answer and fetches the rest from
+;; /speak, sending the text back (VAG-37). The public door cannot take text: a
+;; speech route that synthesises whatever a stranger sends would spend the
+;; publishing team's budget on anything. So with `speak_first` the rest of the
+;; answer stays HERE, under a random one-time token, and the page asks for piece
+;; n of that token. What can be spoken is only what this door just answered, once
+;; per piece, for the address that asked, for REST-TTL seconds, while the corpus
+;; is still published. The store is in memory, like the throttles: a restart, or
+;; a piece asked of another replica, loses the remaining pieces, and the words
+;; are on the screen anyway.
 ;;
 ;; The page is landing/index.html, served at /beta/bundle/public-diana/?c=<slug>.
 
 (require racket/string json db-kit/portable
-         (only-in "../diana/main.rkt" ask-corpus corpus-prefix)
+         (only-in racket/random crypto-random-bytes)
+         (only-in file/sha1 bytes->hex-string)
+         (only-in net/base64 base64-encode)
+         (only-in "../diana/main.rkt" ask-corpus corpus-prefix speak-pcm)
          (only-in "../../domain/authz/authz.rkt" user-principal principal-team-id principal-user-id audit!)
          (only-in "../../domain/beta/antispam.rkt" make-limiter limiter-allow?))
 
 (provide routes migrations
          ;; exported for the test
-         published publish unpublish slug-ok? throttle! IP-MAX CORPUS-MAX WINDOW MAX-TEXT MAX-AUDIO-B64)
+         published publish unpublish slug-ok? throttle! IP-MAX CORPUS-MAX WINDOW MAX-TEXT MAX-AUDIO-B64
+         stash-rest! take-piece! rest-pending REST-TTL REST-MAX)
 
 (define migrations
   (list
@@ -84,6 +101,52 @@
   (unless (limiter-allow? corpus-limiter slug now #:max CORPUS-MAX #:window WINDOW)
     (raise-user-error 'public-diana "this corpus is answering too many questions right now; try again shortly"))
   #t)
+
+;; ---- the rest of an answer, kept for its own listener (VAG-38) ---------------------
+;; token -> (vector slug ip voice pieces taken expires). `pieces` is a vector of
+;; strings; `taken` a mutable set of the indices already spoken.
+(define REST-TTL 600)
+;; a ceiling on what one process holds; past it the oldest entries go first
+(define REST-MAX 2000)
+(define rest-store (make-hash))
+(define rest-lock (make-semaphore 1))
+
+(define (sweep-rest! now)
+  (for ([(k v) (in-hash rest-store)] #:when (<= (vector-ref v 5) now)) (hash-remove! rest-store k))
+  (when (>= (hash-count rest-store) REST-MAX)
+    (define by-age (sort (hash->list rest-store) < #:key (lambda (kv) (vector-ref (cdr kv) 5))))
+    (for ([kv (in-list by-age)] [_ (in-range (- (hash-count rest-store) (sub1 REST-MAX)))])
+      (hash-remove! rest-store (car kv)))))
+
+;; -> the token
+(define (stash-rest! slug ip voice pieces #:now [now (current-seconds)])
+  (define token (bytes->hex-string (crypto-random-bytes 16)))
+  (call-with-semaphore rest-lock
+    (lambda ()
+      (sweep-rest! now)
+      (hash-set! rest-store token (vector slug ip voice (list->vector pieces) (make-hash) (+ now REST-TTL)))))
+  token)
+
+;; -> (values slug text voice), and the piece cannot be spoken again. One refusal
+;; for an unknown token, an expired one, another address's, a piece already
+;; spoken and a number out of range: none of them should teach a caller anything.
+(define (take-piece! token n ip #:now [now (current-seconds)])
+  (define (refuse) (raise-user-error 'public-diana "that piece of the answer is not available"))
+  (call-with-semaphore rest-lock
+    (lambda ()
+      (sweep-rest! now)
+      (define e (and (string? token) (hash-ref rest-store token #f)))
+      (unless (and e (equal? (vector-ref e 1) (or ip "?"))
+                   (exact-nonnegative-integer? n) (< n (vector-length (vector-ref e 3)))
+                   (not (hash-ref (vector-ref e 4) n #f)))
+        (refuse))
+      (hash-set! (vector-ref e 4) n #t)
+      (when (= (hash-count (vector-ref e 4)) (vector-length (vector-ref e 3)))
+        (hash-remove! rest-store token))
+      (values (vector-ref e 0) (vector-ref (vector-ref e 3) n) (vector-ref e 2)))))
+
+;; for the test: how many answers are waiting for their later pieces
+(define (rest-pending) (call-with-semaphore rest-lock (lambda () (hash-count rest-store))))
 
 ;; A slug is part of a public URL and a limiter key: lower case, digits and
 ;; dashes, 2 to 40 characters, starting with a letter.
@@ -202,14 +265,47 @@
   (define p (user-principal conn (vector-ref row 1) (vector-ref row 0)))
   ;; Only what a stranger may send is passed on: the question, the short
   ;; history and nothing that chooses a voice, a corpus or a model.
-  (define safe (for/hasheq ([k (in-list '(text audio rate messages speak))] #:when (hash-has-key? b k))
+  (define safe (for/hasheq ([k (in-list '(text audio rate messages speak speak_first))] #:when (hash-has-key? b k))
                  (values k (hash-ref b k))))
   (define (not-private? id)
     (not (equal? (query-maybe-value conn "SELECT visibility FROM repo_objects WHERE id = ?" id) "private")))
   (define reply (ask-corpus conn p safe #:prefix (vector-ref row 2) #:admit-object? not-private?))
   ;; The corpus is named by its slug on this door; the prefix is the team's
   ;; folder layout and nobody outside it needs to read that.
-  (hash-set (hash-remove reply 'corpus) 'corpus slug))
+  (define named (hash-set (hash-remove reply 'corpus) 'corpus slug))
+  ;; The rest of a `speak_first` answer stays here (VAG-38): the page gets a
+  ;; token and a count, never text to send back.
+  (define rest (hash-ref reply 'spoken_rest #f))
+  (cond
+    [(not (list? rest)) named]
+    [else
+     (define stripped (hash-remove (hash-remove named 'spoken_rest) 'voice))
+     (if (null? rest)
+         (hash-set stripped 'rest_count 0)
+         (hash-set* stripped
+                    'rest_token (stash-rest! slug (or (hash-ref args 'client_ip #f) "?")
+                                             (let ([v (hash-ref reply 'voice #f)]) (and (string? v) v))
+                                             rest)
+                    'rest_count (length rest)))]))
+
+;; One later piece of an answer this door has just given, spoken as the
+;; publisher and billed to the team's speech budget like the first piece was.
+(define (public-speak conn args)
+  (define b (body-of args))
+  (define-values (slug text voice)
+    (take-piece! (hash-ref b 'token #f) (hash-ref b 'n #f) (hash-ref args 'client_ip #f)))
+  ;; unpublishing, pausing or the publisher leaving stops the rest of an answer too
+  (define row (published conn slug))
+  (unless row (no-such slug))
+  (define p (user-principal conn (vector-ref row 1) (vector-ref row 0)))
+  (define-values (pcm rate ch bits _mdl vc)
+    (with-handlers ([exn:fail:user? raise]
+                    [exn:fail? (lambda (e)
+                                 (eprintf "public-diana: a piece could not be spoken: ~a\n" (exn-message e))
+                                 (raise-user-error 'public-diana "that piece of the answer could not be spoken"))])
+      (speak-pcm conn p text voice)))
+  (hasheq 'audio (bytes->string/latin-1 (base64-encode pcm #"")) 'format "pcm_s16le"
+          'rate rate 'channels ch 'bits bits 'voice (if (string? vc) vc 'null)))
 
 (define routes
   (list (list "PUT" "/corpora/:slug" "settings:manage" publish
@@ -222,5 +318,8 @@
               "Public: the title of a published corpus, or the same refusal whether it was never published, is paused, or its publisher has left."
               'public)
         (list "POST" "/ask" #f public-ask
-              "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?}. Throttled per address and per corpus."
+              "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?, speak_first?}. Throttled per address and per corpus. With speak_first only the first sentence is spoken and the rest is kept for /speak."
+              'public)
+        (list "POST" "/speak" #f public-speak
+              "Public: one later piece of an answer this address was just given with speak_first, {token, n}. Each piece is spoken once, within ten minutes, and never from text the caller sends."
               'public)))

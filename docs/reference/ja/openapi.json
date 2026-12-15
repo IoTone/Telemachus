@@ -7143,7 +7143,7 @@
     },
     "/api/x/public-diana/ask": {
       "post": {
-        "description": "公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text | audio, messages?}。アドレスごと・コーパスごとに回数を制限する。",
+        "description": "公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text | audio, messages?, speak_first?}。アドレスごと・コーパスごとに回数を制限する。speak_first のときは最初の一文だけを音声にし、残りは /speak のために保持する。",
         "operationId": "post.api.x.public-diana.ask",
         "security": [],
         "tags": [
@@ -7249,6 +7249,19 @@
         "x-tmach-handler": "plugin:public-diana",
         "x-tmach-permission": "settings:manage",
         "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/speak": {
+      "post": {
+        "description": "公開: speak_first で同じアドレスに返したばかりの回答の、後続の一片。{token, n}。各片は十分以内に一度だけ音声にし、呼び出し側が送った文から音声を作ることはない。",
+        "operationId": "post.api.x.public-diana.speak",
+        "security": [],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "public",
+        "x-tmach-handler": "plugin:public-diana",
         "x-tmach-plugin": "public-diana"
       }
     },

@@ -20,6 +20,10 @@
 //                   piece to be spoken with the answer and fetches the rest while
 //                   that piece plays (VAG-37); without it the whole answer comes
 //                   back as one recording, as before
+//   data-speak-rest the public page only: where a later piece of an answer is
+//                   spoken by token (POST {token, n}). The server keeps the rest
+//                   of the answer and the page never sends text to be spoken, so
+//                   the public door is not a free speech route (VAG-38)
 //
 // Everything the server sends is written with textContent, never innerHTML: an
 // answer and a document's excerpt are somebody's words.
@@ -28,6 +32,7 @@
   const body = document.body;
   const ENDPOINT = body.dataset.endpoint;
   const SPEAK = body.dataset.speak || null;
+  const SPEAK_REST = body.dataset.speakRest || null;
   const AUTH = body.dataset.auth || 'bearer';
   const TARGET_RATE = 16000;
   const MAX_SECONDS = 30;
@@ -234,11 +239,12 @@
     return playBuffer(buf, turn);
   }
 
-  // A piece from /speak: 16-bit little-endian mono PCM and its rate.
-  async function fetchPiece(text, voice) {
+  // A piece from /speak: 16-bit little-endian mono PCM and its rate. The
+  // signed-in page sends the piece's text; the public page sends the token and
+  // the piece's number, and the server speaks the text it kept.
+  async function fetchPiece(url, payload) {
     try {
-      const r = await fetch(SPEAK, { method: 'POST', headers: headers(),
-                                     body: JSON.stringify(voice ? { text, voice } : { text }) });
+      const r = await fetch(url, { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
       if (!r.ok) return null;
       const j = await r.json();
       const bytes = bytesOf(j.audio);
@@ -255,13 +261,18 @@
   // A piece that cannot be spoken is skipped: the words are on the screen.
   async function speakAnswer(j) {
     const turn = speechTurn;
-    const rest = (SPEAK && Array.isArray(j.spoken_rest)) ? j.spoken_rest : [];
-    let next = rest.length ? fetchPiece(rest[0], j.voice) : null;
+    let pieces = [];
+    if (SPEAK && Array.isArray(j.spoken_rest)) {
+      pieces = j.spoken_rest.map((text) => () => fetchPiece(SPEAK, j.voice ? { text, voice: j.voice } : { text }));
+    } else if (SPEAK_REST && j.rest_token && j.rest_count > 0) {
+      pieces = Array.from({ length: j.rest_count }, (_, n) => () => fetchPiece(SPEAK_REST, { token: j.rest_token, n }));
+    }
+    let next = pieces.length ? pieces[0]() : null;
     await play(j.audio, turn);
-    for (let i = 0; i < rest.length; i++) {
+    for (let i = 0; i < pieces.length; i++) {
       const buf = await next;
       if (turn !== speechTurn) return;
-      next = i + 1 < rest.length ? fetchPiece(rest[i + 1], j.voice) : null;
+      next = i + 1 < pieces.length ? pieces[i + 1]() : null;
       if (buf) await playBuffer(buf, turn);
     }
   }
@@ -280,7 +291,7 @@
         method: 'POST', headers: headers(),
         body: JSON.stringify(Object.assign(
           { corpus: c, messages: history.slice(-6) },
-          SPEAK ? { speak_first: true } : {},
+          SPEAK || SPEAK_REST ? { speak_first: true } : {},
           GRAPH && graph.focus ? { focus: graph.focus.id, hops: graph.hops } : {},
           // where "go back" returns to, so a spoken Back works like the button
           GRAPH && graph.stack.length ? { previous: graph.stack[graph.stack.length - 1].id } : {},
