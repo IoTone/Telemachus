@@ -486,6 +486,12 @@ still waits on a recall measurement.
    should say exactly that. CHUNK‑10 is the precedent: the hypothesis was sound
    and the measurement disconfirmed it.
    **Done, 20 Nov 2026 (RG‑35): no improvement.** The figures are under RG‑6.
+6. **The answerer** — **BUILT, 14 Dec 2026.** `POST /api/research/ask` and the
+   Research tab's ask card: plain `passages-for` under `research/`, only
+   bookmark-owned objects, RG‑10's citation rule, and every citation naming the
+   archived version it quoted. Its first real-model run found that the shared
+   inventory rule counted passages rather than sources, and fixed it for help
+   and Diana too.
 
 **Slices 1 and 2 are built, so what #191 asked for first is answered**: a bookmarked URL
 is fetched, archived under its own repository key, re-fetchable into new versions

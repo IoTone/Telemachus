@@ -4803,6 +4803,24 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/research/ask": {
+      "post": {
+        "description": "チームがブックマークしたページから質問に答える: `question`。検索対象はアーカイブされたページの埋め込み済みの文章で、他のすべての読み取りと同じ文書ごとの `can?` を通り、ブックマークが所有する文書だけが提示される — `research/` フォルダは検索範囲を絞るだけで、文書をブックマークにはしない。回答は番号で引用し、各引用はブックマーク、その URL、引用したアーカイブの「版」とその取得時刻を示すため、元のページが変わった後でも、引用されたバイトそのものを開ける。引用の規則はアプリ内ヘルプと同じ: モデルを呼ぶ前のスコアの下限、提示されていない文章への引用は除かれて `invented_citations` に挙げられ、示されたすべての文章を引用した回答は何も引用していないとみなされる。答えられないときは `reason` が理由を示す: `unconfigured`(埋め込みモデルがない)、`empty`(埋め込み済みのブックマークのページがまだない)、`nothing-relevant`、`no-model`(文章は返るが回答は作られない)、`uncited` または `unfocused`。質問を埋め込んでから回答するため `chat:use` も必要: 1 リクエストと生成のトークンを `ai.tokens.total` に計上し、何かを消費する前に確認する。",
+        "operationId": "post.api.research.ask",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "research"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "research-ask",
+        "x-tmach-permission": "research:use",
+        "x-tmach-permission-checked": "role"
+      }
+    },
     "/api/research/refetch": {
       "get": {
         "description": "このチームのブックマークを定期的に再取得するかどうかと、その方法。`enabled` と、有効な場合は `every_seconds`、次回と前回の実行時刻を返す。適用される上限も返す — 最短の間隔、1 回の実行で取得するブックマーク数、ホストごとの待ち時間と上限。チームが有効にしない限り無効であり、`enabled` は実際に起動するスケジュールから読み取るため、何も動いていないのに有効と表示されることはない。",

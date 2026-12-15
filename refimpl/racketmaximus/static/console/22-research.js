@@ -32,9 +32,92 @@ async function researchView(){
         <div style="flex:none"><button class="btn" id="rsadd" data-h-click="${H(() => rsCreate())}">${t('rs_add')}</button></div>
       </div>
     </div>
+    ${rsAskCard()}
     ${rsListHTML(r.json.sources || [])}
     ${kr.ok ? rsKeepCard(kr.json) : ''}
     <div id="rsdetail">${S.rs.sel ? await rsDetailHtml(S.rs.sel) : ''}</div>`;
+}
+
+// ---------- asking the bookmarks (#191, domain/research/ask.rkt) ----------
+//
+// The answer lands in its own element and asking never re-renders the tab: the
+// question box and the add form above it are plain inputs, and CARD-2's rule is
+// that a partial update is not a render pass. One send at a time (#174): the
+// flag is the guard and the pending state, nothing awaits between the check and
+// the set, and the `finally` is what stops one network error leaving the button
+// dead. The question and the answer stay in `S` so a later tab render (a
+// bookmark added, a re-fetch) shows them again rather than losing them.
+function rsAskCard(){
+  return `<div class="card" id="rsaskcard">
+      <h3 style="margin:0 0 4px">${t('rs_ask')}</h3>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">${t('rs_askhint')}</div>
+      <div class="row" style="align-items:end">
+        <div style="flex:1"><textarea id="rsq" class="grow" rows="2" placeholder="${t('rs_askq')}"
+          data-h-keydown="${H((el, ev) => sendKey(ev, rsAsk))}">${esc(S.rs.q || '')}</textarea></div>
+        <div style="flex:none"><button class="btn" id="rsaskbtn" data-h-click="${H(() => rsAsk())}">${t('rs_askbtn')}</button></div>
+      </div>
+      ${rsAnsBox()}
+    </div>`;
+}
+
+// A refusal's reason, said in words; the vocabulary is the server's closed one
+// (RESEARCH-ASK-REASONS), and an unknown one falls back to saying nothing new.
+const RS_ASK_REASON = {
+  'unconfigured': 'rs_ask_unconfigured', 'empty': 'rs_ask_empty',
+  'nothing-relevant': 'rs_ask_norel', 'no-model': 'rs_ask_nomodel',
+  'uncited': 'rs_ask_uncited', 'unfocused': 'rs_ask_unfocused'
+};
+
+function rsSafeHref(u){ return (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : null; }
+
+// One source line: the number the answer cites it by, the page, and the
+// archived copy it was quoted from — the copy is the point, because the live
+// page may have changed since.
+function rsSourceHTML(c){
+  const href = rsSafeHref(c.url);
+  const name = esc(c.title && c.title !== 'null' ? c.title : c.url);
+  const when = (typeof c.archived_epoch === 'number')
+    ? `<span class="muted" style="font-size:12px"> — ${esc(tRaw('rs_archivedon').replace('{date}', new Date(c.archived_epoch*1000).toLocaleString()))}</span>` : '';
+  const nums = (c.indices && c.indices.length) ? c.indices : (c.index ? [c.index] : []);
+  return `<li>${nums.length ? `<b>${esc(nums.map(n => '[' + n + ']').join(' '))}</b> ` : ''}${
+      href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name}${when}
+    <button class="btn sm ghost" data-h-click="${H(() => kgOpenDoc(c.object_id))}">${t('rs_openpage')}</button>
+    <div class="muted" style="font-size:12px;margin:2px 0 6px">${esc(c.excerpt || '')}</div></li>`;
+}
+
+function rsAnswerHTML(a){
+  const reason = a.reason && a.reason !== 'null' ? a.reason : null;
+  const note = reason && RS_ASK_REASON[reason] ? `<p class="muted" style="font-size:12px">${t(RS_ASK_REASON[reason])}</p>` : '';
+  const answer = (typeof a.answer === 'string') ? `<p style="white-space:pre-wrap">${esc(a.answer)}</p>` : '';
+  const invented = (a.invented_citations || []).length
+    ? `<p class="muted" style="font-size:12px">${esc(tRaw('rs_askinvented').replace('{list}', a.invented_citations.join(', ')))}</p>` : '';
+  // the cited sources when there are any; otherwise (no-model, unfocused) the
+  // passages the answer would have been built from
+  const list = (a.citations || []).length ? a.citations : (a.passages || []);
+  const sources = list.length
+    ? `<h4 style="margin:10px 0 6px">${t('rs_sources')}</h4><ul style="margin:0;padding-left:18px">${list.map(rsSourceHTML).join('')}</ul>` : '';
+  return `${answer}${note}${invented}${sources}`;
+}
+
+function rsAnsBox(){ return `<div id="rsans">${S.rs.ans ? rsAnswerHTML(S.rs.ans) : ''}</div>`; }
+
+async function rsAsk(){
+  if(S.rsAsking) return;
+  const q = val('rsq');
+  if(!q) return;
+  S.rsAsking = true;
+  S.rs.q = q;
+  const b = document.getElementById('rsaskbtn'); if(b){ b.disabled = true; b.textContent = tRaw('rs_asking'); }
+  try {
+    const r = await api('/api/research/ask', { method: 'POST', body: { question: q } });
+    if(!r.ok){ toast(r.json.error || 'error'); return; }
+    S.rs.ans = r.json;
+    // a card slot, so the answer's own buttons are freed by the next swap (SWEEP-4)
+    await cardSwap('rsans', async () => rsAnsBox());
+  } finally {
+    S.rsAsking = false;
+    const b2 = document.getElementById('rsaskbtn'); if(b2){ b2.disabled = false; b2.textContent = tRaw('rs_askbtn'); }
+  }
 }
 
 // #321: the bookmark list is its own card, so a write swaps it and leaves the

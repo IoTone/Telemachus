@@ -4803,6 +4803,24 @@
         "x-tmach-permission-checked": "role"
       }
     },
+    "/api/research/ask": {
+      "post": {
+        "description": "A question answered from the team's bookmarked pages: `question`. The retrieval is the archived pages' embedded passages, through the same per-document `can?` as every other read, and only documents a bookmark owns are offered — the `research/` folder narrows the scan, it does not make a document a bookmark. The answer cites by number, and each citation names the bookmark, its URL, and the archived VERSION it quoted with when that version was fetched, so a reader can open exactly the bytes that were quoted after the live page has changed. The citation rule is in-product help's: a score floor before any model call, a citation to a passage that was not offered is dropped and listed in `invented_citations`, and an answer that cites every passage it was shown has cited nothing. When it cannot answer, `reason` says why: `unconfigured` (no embedding model), `empty` (no bookmarked page has been embedded yet), `nothing-relevant`, `no-model` (the passages come back and nothing composed an answer), `uncited` or `unfocused`. Needs `chat:use` as well, because the question is embedded and then answered: one request and the completion's tokens on `ai.tokens.total`, checked before anything is spent.",
+        "operationId": "post.api.research.ask",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "tags": [
+          "research"
+        ],
+        "x-tmach-auth": "bearer",
+        "x-tmach-handler": "research-ask",
+        "x-tmach-permission": "research:use",
+        "x-tmach-permission-checked": "role"
+      }
+    },
     "/api/research/refetch": {
       "get": {
         "description": "Whether this team's bookmarks are re-fetched on a timer, and how: `enabled`, and when it is, `every_seconds` with the next and last run. Also the bounds that apply — the shortest interval, how many bookmarks one run fetches, and the delay and cap per host. It is off unless a team turns it on, and `enabled` is read off the schedule that fires it, so it cannot say on with nothing running.",
