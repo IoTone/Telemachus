@@ -18,8 +18,15 @@
 #   STAGE_APP_PORT      TMach's port (default 8965; 8835 is left for your own server)
 #   STAGE_ENGINE_BASE   first engine port (default 8961): whisper.cpp, Piper,
 #                       Kokoro, MLX Whisper take base, +1, +2, +3
-#   STAGE_RECOGNISER    mlx | whispercpp — which one TMach transcribes with
-#                       (default mlx on Apple Silicon, whispercpp elsewhere)
+#   STAGE_RECOGNISER    mlx | whispercpp | url — which one TMach transcribes with
+#                       (default mlx on Apple Silicon, whispercpp elsewhere, url
+#                       when STAGE_TRANSCRIBE_URL is set)
+#   STAGE_TRANSCRIBE_URL  a transcription endpoint this script does not start
+#                       (OpenAI's /v1/audio/transcriptions), e.g. a GPU engine on
+#                       the same box. whisper.cpp is then not required, started or warmed.
+#   STAGE_TRANSCRIBE_MODEL  the model name sent to it (default whisper-large-v3-turbo).
+#                       Some servers route on it: inferzero sends a name containing
+#                       "whisper" to Whisper, anything else to Qwen3-ASR.
 #   STAGE_MODEL_URL     chat model endpoint (default ollama on 127.0.0.1:11434)
 #   STAGE_MODEL         chat model name (default qwen2.5:7b-instruct)
 #   STAGE_EMBED_URL     embedding endpoint, for Diana's /ask and search by meaning
@@ -55,13 +62,26 @@ WCPP_MODEL="$VOICE/models/ggml-large-v3-turbo.bin"
 USERNAME=stage-admin
 
 apple_silicon() { [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; }
-if apple_silicon; then RECOGNISER=${STAGE_RECOGNISER:-mlx}; else RECOGNISER=${STAGE_RECOGNISER:-whispercpp}; fi
+TRANSCRIBE_URL=${STAGE_TRANSCRIBE_URL:-}
+TRANSCRIBE_MODEL=${STAGE_TRANSCRIBE_MODEL:-whisper-large-v3-turbo}
+if [ -n "$TRANSCRIBE_URL" ]; then RECOGNISER=${STAGE_RECOGNISER:-url}
+elif apple_silicon; then RECOGNISER=${STAGE_RECOGNISER:-mlx}; else RECOGNISER=${STAGE_RECOGNISER:-whispercpp}; fi
 
 log() { printf '%s\n' "$*" >&2; }
+
+# Where TMach and the warm-up send audio: the one place this is decided.
+transcribe_url() {
+  case $RECOGNISER in
+    mlx) echo "http://127.0.0.1:$P_MLX/v1/audio/transcriptions" ;;
+    url) echo "$TRANSCRIBE_URL" ;;
+    *) echo "http://127.0.0.1:$P_WCPP/v1/audio/transcriptions" ;;
+  esac
+}
 die() { log "stage-voice: $*"; exit 1; }
 
 # name, port, and what its command line must contain (so a reused pid is never killed)
-SERVICES="wcpp:$P_WCPP:whisper-server piper:$P_PIPER:piper-openai.py kokoro:$P_KOKORO:kokoro-openai.py"
+SERVICES="piper:$P_PIPER:piper-openai.py kokoro:$P_KOKORO:kokoro-openai.py"
+[ "$RECOGNISER" = whispercpp ] && SERVICES="wcpp:$P_WCPP:whisper-server $SERVICES"
 apple_silicon && SERVICES="$SERVICES mlx:$P_MLX:mlx-whisper-openai.py"
 APP="tmach:$APP_PORT:server/main.rkt"
 
@@ -120,13 +140,12 @@ app_inside() {
   # A developer's own plugin settings would load their plugins into the stage.
   unset TMACH_PLUGINS TMACH_PLUGINS_LINKS
   local turl
-  if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
-  else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
+  turl=$(transcribe_url)
   launch tmach env PORT="$APP_PORT" TMACH_BIND="$BIND" TMACH_HOME=login \
     TMACH_DATA_DIR="$STAGE/data" DATABASE_URL="sqlite:///$STAGE/data/telemachus.db" \
     TMACH_MODEL_URL="$MODEL_URL" TMACH_MODEL="$MODEL" \
     TMACH_EMBED_URL="$EMBED_URL" TMACH_EMBED_MODEL="$EMBED_MODEL" \
-    TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL=whisper-large-v3-turbo \
+    TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL="$TRANSCRIBE_MODEL" \
     TMACH_SPEECH_URL="http://127.0.0.1:$P_KOKORO/v1/audio/speech" TMACH_SPEECH_MODEL=kokoro \
     TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-af_heart}" \
     TMACH_SPEECH_VOICE_JA="${STAGE_SPEECH_VOICE_JA:-jf_alpha}" \
@@ -136,11 +155,12 @@ app_inside() {
 # ---- outside -------------------------------------------------------------------------
 precheck() {
   for c in nix curl openssl lsof; do command -v "$c" >/dev/null || die "needs '$c' on PATH"; done
-  [ -f "$WCPP_MODEL" ] || die "no whisper.cpp model at $WCPP_MODEL — see 'whisper.cpp' in docs/ops/voice-engines.md"
+  [ "$RECOGNISER" != whispercpp ] || [ -f "$WCPP_MODEL" ] || die "no whisper.cpp model at $WCPP_MODEL — see 'whisper.cpp' in docs/ops/voice-engines.md"
   [ -f "$VOICE/piper/en_US-lessac-medium.onnx" ] && [ -f "$VOICE/piper/ja_JP-hi_fi_captain-medium.onnx" ] \
     || die "Piper voices missing from $VOICE/piper — see 'Piper' in docs/ops/voice-engines.md"
   [ "$RECOGNISER" = mlx ] && ! apple_silicon && die "STAGE_RECOGNISER=mlx needs Apple Silicon"
-  case $RECOGNISER in mlx|whispercpp) ;; *) die "STAGE_RECOGNISER must be mlx or whispercpp" ;; esac
+  case $RECOGNISER in mlx|whispercpp|url) ;; *) die "STAGE_RECOGNISER must be mlx, whispercpp or url" ;; esac
+  [ "$RECOGNISER" = url ] && [ -z "$TRANSCRIBE_URL" ] && die "STAGE_RECOGNISER=url needs STAGE_TRANSCRIBE_URL"
   if [ "$(uname -s)" = Linux ] && ! command -v ldd >/dev/null; then
     die "ldd is needed to find the GPU driver's libraries"
   fi
@@ -168,7 +188,15 @@ prepare_gpu() {
   egl=$( (command -v ldconfig >/dev/null && ldconfig -p || /sbin/ldconfig -p) 2>/dev/null |
     awk '/libEGL_nvidia\.so\.0 / && /x86-64|AArch64/ {print $NF; exit}')
   if [ -z "$icd" ] || [ -z "$egl" ]; then
-    log "  whisper.cpp: no NVIDIA Vulkan driver found; it will transcribe on the CPU"
+    if ls /usr/share/vulkan/icd.d/intel_icd.*.json >/dev/null 2>&1; then
+      # Intel's driver is Mesa's, and handing it to a Nix whisper.cpp has not been
+      # tried; what has been measured on an Arc card is a GPU engine of its own.
+      log "  whisper.cpp: found Intel's Vulkan driver, which this script does not hand to whisper.cpp;"
+      log "               it will transcribe on the CPU (about ten times slower). On an Intel Arc card,"
+      log "               set STAGE_TRANSCRIBE_URL to a GPU engine instead (docs/ops/voice-engines.md)"
+    else
+      log "  whisper.cpp: no NVIDIA Vulkan driver found; it will transcribe on the CPU"
+    fi
     return 0
   fi
   mkdir -p "$d"
@@ -259,13 +287,12 @@ bootstrap() {
 # failure is a note, never a reason to stop a stage that is otherwise up.
 warm_engines() {
   local turl wav ollama tags m warmed=""
-  if [ "$RECOGNISER" = mlx ]; then turl="http://127.0.0.1:$P_MLX/v1/audio/transcriptions"
-  else turl="http://127.0.0.1:$P_WCPP/v1/audio/transcriptions"; fi
+  turl=$(transcribe_url)
   # half a second of silence, 16 kHz mono 16-bit, written byte for byte
   wav="$STAGE/warm.wav"
   { printf 'RIFF\xa4\x3e\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x80\x3e\x00\x00'
     head -c 16000 /dev/zero; } >"$wav"
-  if curl -s -o /dev/null -f -m 120 -F model=whisper-large-v3-turbo -F "file=@$wav;type=audio/wav" "$turl"; then
+  if curl -s -o /dev/null -f -m 120 -F "model=$TRANSCRIBE_MODEL" -F "file=@$wav;type=audio/wav" "$turl"; then
     warmed="transcriber"
   else log "  note: the transcriber did not answer a warm-up request"; fi
   if curl -s -o /dev/null -f -m 120 -H 'Content-Type: application/json' \
@@ -318,8 +345,8 @@ cmd_start() {
       || die "the voice shell failed — see $STAGE/nix-voice.log"
   fi
   for s in $SERVICES; do IFS=: read -r name port mark <<<"$s"; wait_healthy "$name" "$port" 300; done
-  log "  whisper.cpp is running on: $(wcpp_device)"
-  if [ -d "$STAGE/gpu" ] && [ "$(wcpp_device)" = CPU ]; then
+  [ "$RECOGNISER" = whispercpp ] && log "  whisper.cpp is running on: $(wcpp_device)"
+  if [ "$RECOGNISER" = whispercpp ] && [ -d "$STAGE/gpu" ] && [ "$(wcpp_device)" = CPU ]; then
     log "  note: an NVIDIA driver was found but whisper.cpp fell back to the CPU (about ten times"
     log "        slower); see $STAGE/wcpp.log, or set STAGE_WHISPER_GPU=off to stop trying"
   fi

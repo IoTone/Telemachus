@@ -1,0 +1,58 @@
+# inferzero: chat AND speech to text on one Intel Arc card, for a voice stage (#303).
+#
+#   systemctl --user enable --now inferzero
+#
+# Verified 15 Dec 2026 on an Arc A770M (16 GB), Ubuntu 24.10, inferzero built
+# from https://github.com/rizagp/inferzero at 186e904da621 (`./build.sh serverz`,
+# plain g++, no sudo; it needs Intel's compute runtime: intel-opencl-icd,
+# libze-intel-gpu1, libze1). docs/ops/voice-engines.md has the numbers.
+#
+# Why this engine on Arc: ollama 0.19's Vulkan build answers GARBAGE on an
+# Alchemist card (its embeddings are fine); llama.cpp's own Vulkan build is
+# correct but reads a prompt at a quarter of this speed, and a voice turn's
+# wait is mostly the prompt.
+#
+# Five things this unit does on purpose, each of which fails quietly if undone:
+#
+#   1. --no-terminal. inferzero serves POST /v1/tools/run_command, a shell
+#      command tool for its web UI, UNLESS told not to. With the flag the route
+#      answers 404. Never remove it, and never bind anything but 127.0.0.1.
+#   2. KillSignal=SIGINT. SIGTERM, systemd's default, makes it abort with a core
+#      dump ("longjmp causes uninitialized stack frame", inside Intel's OpenCL
+#      compiler library); SIGINT exits cleanly.
+#   3. --think-budget 0. Qwen3.5 thinks unless the request says otherwise, and
+#      TMach's requests do not, so every answer would start with a hidden essay.
+#   4. --asr, not --whisper. Qwen3-ASR takes ~3.7 GB of card memory; enabling
+#      Whisper takes ~9.8 GB and no longer fits beside the chat model and
+#      bge-m3. A transcription request whose model name contains "whisper" is
+#      routed to Whisper, so the stage sends STAGE_TRANSCRIBE_MODEL=qwen3-asr.
+#   5. Pin the commit. The project releases daily; re-measure before moving it.
+#
+# Point the stage at it:
+#   STAGE_MODEL_URL=http://127.0.0.1:8971/v1/chat/completions STAGE_MODEL=qwen
+#   STAGE_TRANSCRIBE_URL=http://127.0.0.1:8971/v1/audio/transcriptions
+#   STAGE_TRANSCRIBE_MODEL=qwen3-asr  scripts/stage-voice.sh start
+#
+# The first start compiles its kernels (about a minute); later starts take
+# seconds. Install as ~/.config/systemd/user/inferzero.service and run
+# `loginctl enable-linger $USER`, or a user unit stops when you log out.
+[Unit]
+Description=inferzero (chat and speech to text) on the Intel Arc card
+After=network-online.target
+
+[Service]
+Environment=IZ_HOME=%h/inferzero
+Environment=IZ_MODEL=%h/models/Qwen3.5-9B-UD-Q4_K_XL.gguf
+Environment=IZ_ASR=%h/models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf
+Environment=IZ_CTX=8192
+WorkingDirectory=%h/inferzero
+ExecStart=%h/inferzero/bin/serverz -m ${IZ_MODEL} --asr ${IZ_ASR} \
+  --no-terminal --think-budget 0 \
+  --host 127.0.0.1 --port 8971 -c ${IZ_CTX} --alias qwen
+KillSignal=SIGINT
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

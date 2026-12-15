@@ -90,6 +90,87 @@ driver 595, whisper.cpp 1.9.5 from nixpkgs.
   `qwen2.5:7b` and bge-m3 on the same card, a spoken Pickleball question took
   1.7–3.8 s end to end.
 
+### On Linux with an Intel Arc card
+
+Verified 15 Dec 2026 on an Intel NUC with an Arc **A770M** (16 GB, the
+laptop part) beside an Iris Xe iGPU: Ubuntu 24.10, kernel 6.11, `i915`,
+Mesa 24.2.8, Intel compute runtime 24.45, Resizable BAR on. Issue #303 has
+the full runs.
+
+- **Do not use ollama for chat on this card.** ollama 0.19's Vulkan build
+  loaded every layer on the GPU and answered garbage: a repeated phrase from
+  `qwen2.5:14b`, brackets and digits from `qwen2.5:7b`. The same models are
+  correct on the CPU, and llama.cpp's own Vulkan build is correct on the same
+  driver, so the fault is ollama's. **Its bge-m3 embeddings are correct**:
+  GPU and CPU vectors for the same text agree to 0.9999. So ollama stays, for
+  embeddings only. A check that the server is up does not catch this; read an
+  answer.
+- **Chat and speech to text: inferzero**, a C++ engine for Intel Arc
+  ([rizagp/inferzero](https://github.com/rizagp/inferzero), Apache-2.0), with
+  [`deploy/voice/inferzero.service`](../../deploy/voice/inferzero.service).
+  Read that unit's notes before starting it by hand. It serves a shell-command
+  tool unless given `--no-terminal`. It aborts on SIGTERM. And it needs
+  `--think-budget 0` for Qwen3.5.
+- **Speech to text is Qwen3-ASR 1.7B inside inferzero, not Whisper.**
+  Qwen3-ASR takes about 3.7 GB of card memory; Whisper there takes about
+  9.8 GB and does not fit beside the chat model and bge-m3. whisper.cpp on an
+  Intel card has not been tried: `stage-voice.sh` does not hand it Intel's
+  driver, and says so.
+- **Stage it with `STAGE_TRANSCRIBE_URL`**, so the script starts Piper,
+  Kokoro and TMach and leaves transcription to inferzero:
+
+  ```sh
+  STAGE_MODEL_URL=http://127.0.0.1:8971/v1/chat/completions STAGE_MODEL=qwen \
+  STAGE_TRANSCRIBE_URL=http://127.0.0.1:8971/v1/audio/transcriptions \
+  STAGE_TRANSCRIBE_MODEL=qwen3-asr scripts/stage-voice.sh start
+  ```
+
+  `STAGE_TRANSCRIBE_MODEL` must not contain "whisper", which inferzero routes
+  to Whisper.
+- **Pin the card.** With an iGPU present, every engine sees two devices:
+  - `GGML_VK_VISIBLE_DEVICES` for a Vulkan build;
+  - `ONEAPI_DEVICE_SELECTOR=level_zero:0` for SYCL;
+  - inferzero chooses the discrete card by itself.
+
+The engines compared, all running Qwen3.5 9B (`UD-Q4_K_XL`, the same file). A
+prompt of Diana's size is about 1,930 tokens; the last column is the time to
+read it:
+
+| Engine | Answers, EN and JA | Generation | Prompt | Diana's prompt |
+|---|---|---|---|---|
+| inferzero (`186e904da621`) | correct | 46 tok/s | 1,379 tok/s | ~1.4 s |
+| llama.cpp b13304, SYCL | correct | 29 tok/s | 989 tok/s | ~2.0 s |
+| llama.cpp b13304, Vulkan | correct | 30 tok/s | 384 tok/s | ~5 s |
+| ollama 0.19, Vulkan (qwen2.5) | garbage | 8 tok/s | 59 tok/s | ~33 s |
+
+The SYCL build is the official prebuilt one. It needs Intel's oneAPI runtime,
+which installs without sudo from Intel's Python wheels into a venv (about
+3 GB). Its log says flash attention falls back to the CPU for this model.
+
+The whole loop, measured with `calibrate-voice.rkt`:
+- **Recognition:** Qwen3-ASR in inferzero.
+- **Chat:** Qwen3.5 9B in inferzero.
+- **Speech:** Kokoro on the CPU (`af_heart`, `jf_alpha`).
+- **Utterances:** eight per language, spoken by Kokoro.
+
+| Language | Error rate | Transcribe | First sentence | Speak it | Loop, mean | Loop, worst |
+|---|---|---|---|---|---|---|
+| English | 0.0% of words | 0.28 s | 0.56 s | 1.33 s | 2.17 s | 4.91 s |
+| Japanese | 1.0% of characters | 0.35 s | 0.59 s | 1.26 s | 2.21 s | 3.33 s |
+
+The two Japanese misses were 二つ written as 2つ, and 四号棟 heard as 四号胸.
+
+Through TMach's own `/ask` on the kendo corpus (`kendo-ja/`), ten Japanese
+questions were answered:
+- in Japanese, with the expected fact and a citation, 10 of 10 (twice);
+- in a median of 2.1–2.3 s.
+
+A 15-minute soak of chat, streamed Japanese, transcription and embeddings
+together finished 1,571 requests without a failure.
+
+**Not measured:** a person speaking into a microphone. The recordings above
+were synthetic, so the error rates are a floor.
+
 ## Piper (text to speech)
 
 Verified 5 Dec 2026, same box, piper-tts 1.8.0 from nixpkgs. Runs on the CPU.
@@ -185,6 +266,12 @@ that uses them, from the checkout it is run in:
 | State | `~/tmach-stage/`: pidfiles, logs, `credentials`, `token`, both files mode 600 |
 
 `status` reports what is up and `stop` stops what the script started.
+
+**Transcription can come from an engine the script does not start.** Set
+`STAGE_TRANSCRIBE_URL` to its `/v1/audio/transcriptions` and
+`STAGE_TRANSCRIBE_MODEL` to the model name it expects. The script then neither
+needs, starts nor warms whisper.cpp. That is how an Intel Arc box is staged
+(above).
 
 **The staged instance is a second TMach, not your existing one.** It starts
 from an empty database and bootstraps one operator, `stage-admin`, whose

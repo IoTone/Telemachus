@@ -12,8 +12,9 @@ WHY THE PLATFORM ASKS A URL RATHER THAN READING A GPU: what "ready" means is the
 operator's, and it differs per rig — VRAM headroom, a temperature ceiling, ECC
 errors, a maintenance window, a card that drives a desktop and should stand down
 while somebody is using it. TMach needs no knowledge of GPUs at all, and this
-file is the seam where yours goes. Add `nvidia-smi` checks here; do not add them
-to the worker.
+file is the seam where yours goes. Add `nvidia-smi` checks here (or, on an Intel
+Arc card, `xpu-smi` or `intel_gpu_top`, neither installed by default); do not
+add them to the worker.
 
 The pause flag is the manual lever, and it is the quickest live demonstration of
 the readiness gate there is:

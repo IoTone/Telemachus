@@ -36,6 +36,12 @@ After=network-online.target
 # %i is the GPU index and the port's last digit: 1143%i leaves ollama's own
 # 11434 free, exactly as the ollama template's port scheme does.
 Environment=CUDA_VISIBLE_DEVICES=%i
+# CUDA_VISIBLE_DEVICES does nothing for a Vulkan build: an Intel Arc card, or a
+# Pascal card on ollama-vulkan. Pin a Vulkan device with a drop-in naming its
+# index as `vulkaninfo --summary` reports it (or `llama-server --list-devices`), never %i:
+# Vulkan's order is not nvidia-smi's, an integrated GPU takes an index too, and
+# so does llvmpipe, which is the CPU.
+#   systemctl --user edit llama-server@0   →   [Service]  Environment=GGML_VK_VISIBLE_DEVICES=<n>
 Environment=LLAMA_MODEL=%h/models/gguf/Qwen3.8-27B/Qwen3.8-27B-Q4_K_M.gguf
 Environment=LLAMA_ALIAS=qwen3.8-27b-it
 Environment=LLAMA_CTX=32768
