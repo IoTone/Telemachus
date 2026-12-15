@@ -23,6 +23,23 @@ input, select { flex: 1; font: inherit; color: var(--ink); background: var(--pan
 .cite summary { cursor: pointer; color: var(--accent); }
 .entities { font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
 .entities a { color: var(--accent); }
+/* The turn clock: from sending a question to the first sound of its answer. */
+.clock { display: flex; align-items: center; gap: 10px; font-size: .85rem; color: var(--muted);
+  --c-green:#3fb950; --c-yellow:#e3b341; --c-orange:#f0883e; --c-red:#f85149; }
+@media (prefers-color-scheme: light) {
+  .clock { --c-green:#1a7f37; --c-yellow:#9a6700; --c-orange:#bc4c00; --c-red:#cf222e; }
+}
+.clock-track { position: relative; flex: 1; height: 10px; border-radius: 5px; background: var(--q); overflow: hidden; }
+/* faint marks at 5, 10 and 15 s on the 20-second track */
+.clock-track::after { content: ""; position: absolute; inset: 0; opacity: .4;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), var(--muted) calc(25% - 1px) 25%); }
+.clock-fill { height: 100%; width: 0; background: var(--band); }
+.clock[data-band="green"]  { --band: var(--c-green); }
+.clock[data-band="yellow"] { --band: var(--c-yellow); }
+.clock[data-band="orange"] { --band: var(--c-orange); }
+.clock[data-band="red"]    { --band: var(--c-red); }
+.clock-label { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--band); font-weight: 600; }
+.clock.failed .clock-label { color: var(--bad); }
 #status { min-height: 1.4em; color: var(--muted); font-size: .85rem; }
 #status.bad { color: var(--bad); }
 #talk { font: inherit; font-size: 1.1rem; font-weight: 600; width: 100%; padding: 18px; border: 0;
