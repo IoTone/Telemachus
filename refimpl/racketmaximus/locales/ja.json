@@ -3685,8 +3685,12 @@
       "hash": "75afbae47e8b67a75411dc6b570f4f9fd0da5cd6"
     },
     "doc.route.post.api.x.public-diana.ask": {
-      "text": "公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text | audio, messages?}。アドレスごと・コーパスごとに回数を制限する。",
-      "hash": "9e082bc765ea1b3fcadeefbdb369f445dc9176d7"
+      "text": "公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text | audio, messages?, speak_first?}。アドレスごと・コーパスごとに回数を制限する。speak_first のときは最初の一文だけを音声にし、残りは /speak のために保持する。",
+      "hash": "801f0a54ef16cb9eb49e0763d0a083b7028d1196"
+    },
+    "doc.route.post.api.x.public-diana.speak": {
+      "text": "公開: speak_first で同じアドレスに返したばかりの回答の、後続の一片。{token, n}。各片は十分以内に一度だけ音声にし、呼び出し側が送った文から音声を作ることはない。",
+      "hash": "f53507106cf3179cc46888d1b7b1cea7776bf10f"
     },
     "doc.route.post.api.x.diana.gemini.generate": {
       "text": "Gemini の generateContent 形式で 1 ターンを処理する（その形式をすでに話すデバイス向け）。音声メッセージの書き起こしは、返答の先頭に >> 行として置かれる。",

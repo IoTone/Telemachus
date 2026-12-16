@@ -7143,7 +7143,7 @@
     },
     "/api/x/public-diana/ask": {
       "post": {
-        "description": "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?}. Throttled per address and per corpus.",
+        "description": "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?, speak_first?}. Throttled per address and per corpus. With speak_first only the first sentence is spoken and the rest is kept for /speak.",
         "operationId": "post.api.x.public-diana.ask",
         "security": [],
         "tags": [
@@ -7249,6 +7249,19 @@
         "x-tmach-handler": "plugin:public-diana",
         "x-tmach-permission": "settings:manage",
         "x-tmach-permission-checked": "role",
+        "x-tmach-plugin": "public-diana"
+      }
+    },
+    "/api/x/public-diana/speak": {
+      "post": {
+        "description": "Public: one later piece of an answer this address was just given with speak_first, {token, n}. Each piece is spoken once, within ten minutes, and never from text the caller sends.",
+        "operationId": "post.api.x.public-diana.speak",
+        "security": [],
+        "tags": [
+          "x"
+        ],
+        "x-tmach-auth": "public",
+        "x-tmach-handler": "plugin:public-diana",
         "x-tmach-plugin": "public-diana"
       }
     },

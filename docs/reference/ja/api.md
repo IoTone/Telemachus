@@ -366,5 +366,6 @@ Routes contributed by loaded plugins, mounted under `/api/x/<plugin>/`. **Auth**
 | GET | `/api/x/public-diana/corpora` | `public-diana` | bearer | `settings:manage` | role | チームが公開しているコーパスの一覧。それぞれが参照する文書の数と、除外される非公開文書の数を含む。 |
 | DELETE | `/api/x/public-diana/corpora/:slug` | `public-diana` | bearer | `settings:manage` | role | コーパスの公開を取り消す。公開ページはただちに応答しなくなる。 |
 | GET | `/api/x/public-diana/c/:slug` | `public-diana` | public | — | — | 公開: 公開中のコーパスのタイトル。公開されたことがない、一時停止中、公開者が退出した、のいずれでも同じ拒否を返す。 |
-| POST | `/api/x/public-diana/ask` | `public-diana` | public | — | — | 公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text \| audio, messages?}。アドレスごと・コーパスごとに回数を制限する。 |
+| POST | `/api/x/public-diana/ask` | `public-diana` | public | — | — | 公開: 公開中の一つのコーパスへの、話した、または入力した質問。{corpus: slug, text \| audio, messages?, speak_first?}。アドレスごと・コーパスごとに回数を制限する。speak_first のときは最初の一文だけを音声にし、残りは /speak のために保持する。 |
+| POST | `/api/x/public-diana/speak` | `public-diana` | public | — | — | 公開: speak_first で同じアドレスに返したばかりの回答の、後続の一片。{token, n}。各片は十分以内に一度だけ音声にし、呼び出し側が送った文から音声を作ることはない。 |
 

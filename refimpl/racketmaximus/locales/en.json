@@ -3684,8 +3684,12 @@
       "hash": "75afbae47e8b67a75411dc6b570f4f9fd0da5cd6"
     },
     "doc.route.post.api.x.public-diana.ask": {
-      "text": "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?}. Throttled per address and per corpus.",
-      "hash": "9e082bc765ea1b3fcadeefbdb369f445dc9176d7"
+      "text": "Public: a spoken or typed question to one published corpus, {corpus: slug, text | audio, messages?, speak_first?}. Throttled per address and per corpus. With speak_first only the first sentence is spoken and the rest is kept for /speak.",
+      "hash": "801f0a54ef16cb9eb49e0763d0a083b7028d1196"
+    },
+    "doc.route.post.api.x.public-diana.speak": {
+      "text": "Public: one later piece of an answer this address was just given with speak_first, {token, n}. Each piece is spoken once, within ten minutes, and never from text the caller sends.",
+      "hash": "f53507106cf3179cc46888d1b7b1cea7776bf10f"
     },
     "doc.route.post.api.x.diana.gemini.generate": {
       "text": "The turn in Gemini's generateContent shape, for a device that already speaks it; a voice message's transcript leads the reply as a >> line.",

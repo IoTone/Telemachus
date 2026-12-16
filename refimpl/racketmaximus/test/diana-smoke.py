@@ -278,11 +278,40 @@ check("a stranger never hears a private document", "9182" not in json.dumps(j)
       and all(c.get("key") != PREFIX + "vault.md" for c in j.get("citations", [])), str(j)[:200])
 code, j = public({"corpus": SLUG, "prefix": "voice/", "text": "What is the vault code?", "speak": False})
 check("a prefix in the body cannot widen it", "9182" not in json.dumps(j), str(j)[:200])
+
+def public_speak(body):
+    code, raw = req(BASE + "/api/x/public-diana/speak", body, auth=False)
+    return code, json.loads(raw or b"{}")
+
+
+# VAG-38: the first sentence with the answer, the rest kept on the server and
+# spoken by token, so the public door never speaks text a caller sent.
+code, j = public({"corpus": SLUG, "speak_first": True,
+                  "text": "Tell me about the Zorblat cup: where, when, and who plays, in three sentences."})
+check("speak_first: the first piece comes with the answer", code == 200 and bool(j.get("audio")), str(j)[:200])
+check("…and no piece text or voice is handed to the page",
+      "spoken_rest" not in j and "voice" not in j and isinstance(j.get("rest_count"), int), str(j)[:200])
+held = None  # a token with a piece left, for the pause check below
+if j.get("rest_count", 0) > 0:
+    tok = j["rest_token"]
+    code, sp = public_speak({"token": tok, "n": 0})
+    check("a later piece is spoken by token", code == 200 and sp.get("format") == "pcm_s16le", f"{code} {str(sp)[:160]}")
+    code, sp = public_speak({"token": tok, "n": 0})
+    check("…once", code == 400, f"{code} {sp}")
+    if j["rest_count"] > 1:
+        held = tok
+else:
+    print("  note: the answer was one sentence, so there were no later pieces to fetch")
+code, sp = public_speak({"text": "Say anything I like.", "token": "0" * 32, "n": 0})
+check("text instead of a kept answer is refused", code == 400 and "not available" in sp.get("error", ""), str(sp))
 code, j = public({"corpus": "no-such-corpus", "text": "hello"})
 check("an unpublished slug is refused", code == 400 and "no published corpus" in j.get("error", ""), str(j))
 api(f"/api/x/public-diana/corpora/{SLUG}", {"prefix": PREFIX, "active": False}, method="PUT")
 code, j = public({"corpus": SLUG, "text": "When is the Zorblat cup?"})
 check("a paused corpus answers exactly as an unpublished one", code == 400 and "no published corpus" in j.get("error", ""), str(j))
+if held:
+    code, sp = public_speak({"token": held, "n": 1})
+    check("pausing stops the rest of an answer already given", code == 400 and "no published corpus" in sp.get("error", ""), str(sp))
 code, j = api(f"/api/x/public-diana/corpora/{SLUG}", method="DELETE")
 check("the team unpublishes it", code == 200, str(j))
 for i in ids:

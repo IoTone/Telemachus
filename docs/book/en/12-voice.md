@@ -117,7 +117,7 @@ On the stage, synthesising speech took longer than writing the answer: about 0.8
 
 A sentence shorter than 25 characters is joined to the next, so the engine is never asked for a single word. Abbreviations such as "e.g.", initials and decimals do not end a sentence; Japanese ends at its own full stop, exclamation and question marks. Measured on the stage, a three-sentence answer was first heard after 1.9 s instead of 6.0 s. A one-sentence answer is unchanged.
 
-The public page does not do this. It has no `/speak` route, because an unauthenticated speech endpoint would let anyone use the team's speech budget for any text, so it still receives the whole answer as one recording.
+The public page does this too, in a way that never lets a stranger choose what is spoken. A `/speak` route that took text would let anyone spend the team's speech budget on anything. So the public `/ask` keeps the rest of the answer on the server under a random one-time token and returns only the token and the number of pieces. The page then asks `POST /api/x/public-diana/speak` for piece n of that token. Each piece is spoken once, for the address that asked, within ten minutes, and only while the corpus is still published. Through an SSH tunnel to the Intel Arc stage, the first word came after about 5.4 s instead of 9 to 18 s.
 
 ## What is not built yet
 

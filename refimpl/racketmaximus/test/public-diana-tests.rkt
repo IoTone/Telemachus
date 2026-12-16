@@ -73,3 +73,35 @@
                 '("diana.corpus.published" "diana.corpus.unpublished"))
   (check-false (pd:published conn "rules"))
   (close-db! conn))
+
+;; ---- the rest of an answer, kept for its own listener (VAG-38) ---------------------
+;; The public door speaks later pieces only from what it kept, never from text a
+;; caller sends, so these are the whole of what makes /speak safe to leave public.
+
+(define REFUSED #rx"that piece of the answer is not available")
+(define (take tok n ip now)
+  (call-with-values (lambda () (pd:take-piece! tok n ip #:now now)) list))
+
+(test-case "each kept piece is spoken once, in any order, and the answer is forgotten after its last"
+  (define now 3000000)
+  (define before (pd:rest-pending))
+  (define tok (pd:stash-rest! "kendo" "10.9.0.1" "jf_alpha" '("二つ目。" "三つ目。") #:now now))
+  (check-regexp-match #px"^[0-9a-f]{32}$" tok)
+  (check-equal? (pd:rest-pending) (add1 before))
+  (check-equal? (take tok 1 "10.9.0.1" now) '("kendo" "三つ目。" "jf_alpha"))
+  (check-exn REFUSED (lambda () (take tok 1 "10.9.0.1" now)) "a piece is spoken once")
+  (check-equal? (take tok 0 "10.9.0.1" now) '("kendo" "二つ目。" "jf_alpha"))
+  (check-equal? (pd:rest-pending) before "an answer whose pieces are all spoken is gone"))
+
+(test-case "another address, an unknown token, a bad number and a late request are one refusal, and spend nothing"
+  (define now 4000000)
+  (define tok (pd:stash-rest! "kendo" "10.9.0.2" #f '("only piece.") #:now now))
+  (check-exn REFUSED (lambda () (take tok 0 "10.9.0.3" now)) "another address")
+  (check-exn REFUSED (lambda () (take (make-string 32 #\0) 0 "10.9.0.2" now)) "an unknown token")
+  (check-exn REFUSED (lambda () (take tok 1 "10.9.0.2" now)) "past the last piece")
+  (for ([n (list -1 0.5 "0" #f)]) (check-exn REFUSED (lambda () (take tok n "10.9.0.2" now)) (format "~s" n)))
+  (check-exn REFUSED (lambda () (take #f 0 "10.9.0.2" now)) "no token")
+  ;; none of those refusals used the piece up
+  (check-equal? (take tok 0 "10.9.0.2" now) '("kendo" "only piece." #f))
+  (define late (pd:stash-rest! "kendo" "10.9.0.2" #f '("too late.") #:now now))
+  (check-exn REFUSED (lambda () (take late 0 "10.9.0.2" (+ now pd:REST-TTL))) "expired"))
