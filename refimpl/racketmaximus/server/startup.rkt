@@ -68,8 +68,9 @@
 ;; neither of which a connected peer ever arrives as; normalize those and let
 ;; peer.rkt answer the actual question.
 (define (loopback-bind? ip) (loopback-host? ip))
-;; The one key value this platform itself publishes. Compared as text and never
-;; echoed: this is the only key it is safe to recognise by sight.
+;; The one key value this platform itself published: compose.yaml shipped it
+;; until Dec 2026 (Cyberscope S1), so copies of that file still carry it.
+;; Compared as text and never echoed: the only key it is safe to recognise.
 (define (well-known-secret-key? [v (tmach-env "SECRET_KEY")])
   (and (string? v) (regexp-match? #px"^0{64}$" v)))
 
@@ -254,15 +255,17 @@
                             "\n  volume snapshot of this database is replayable. This is a supported"
                             "\n  position (the trusted-database one); set a key to seal them, and see"
                             "\n  docs/ops/secrets-at-rest-runbook.md.")))
-     ;; The all-zeros key is what `compose.yaml` ships so an evaluation starts
-     ;; with one command. It seals nothing from anybody: the key is published.
-     ;; Advisory rather than fatal, because refusing would break exactly that
-     ;; evaluation — but a compose file is what gets copied into production, and
-     ;; there `secrets: sealed` on the boot line would be read as protection.
+     ;; The all-zeros key is what `compose.yaml` shipped until Dec 2026. It seals
+     ;; nothing from anybody: the key is published. compose.yaml now generates a
+     ;; key per evaluation (scripts/compose-env.sh), so nothing legitimate uses
+     ;; this one any more, and a copied compose file still carrying it is exactly
+     ;; the deployment that reads `secrets: sealed` as protection. So it REFUSES
+     ;; on any bind other than loopback, strict or not; on loopback it stays
+     ;; advice, so a developer's own box with an old .env still starts.
      (and secrets? well-known-key?
-          (startup-problem advisory 'well-known-key
+          (startup-problem (if (loopback-bind? bind-ip) advisory 'error) 'well-known-key
                            (string-append
-                            "TMACH_SECRET_KEY is the all-zeros evaluation key from compose.yaml."
+                            "TMACH_SECRET_KEY is the all-zeros key an old compose.yaml shipped."
                             "\n  It is published, so stored secrets are sealed against nobody. Generate"
                             "\n  a real one (`telemachus-secrets keygen`), set TMACH_SECRET_KEY_OLD to the"
                             "\n  zeros key, and run `telemachus-secrets rewrap`.")))
