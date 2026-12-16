@@ -134,8 +134,8 @@
                 '(no-tls)))
 
 (test-case "the all-zeros evaluation key is named, and only when it is the key in use"
-  ;; compose.yaml ships it so an evaluation starts with one command. It is
-  ;; published, so `secrets: sealed` under it protects nothing.
+  ;; compose.yaml shipped it until Dec 2026. It is published, so
+  ;; `secrets: sealed` under it protects nothing.
   (check-true (well-known-secret-key? (make-string 64 #\0)))
   (check-false (well-known-secret-key? (make-string 63 #\0)) "not the key unless it is all of it")
   (check-false (well-known-secret-key? (string-append (make-string 63 #\0) "1")))
@@ -144,8 +144,14 @@
                                   #:well-known-key? #t #:strict? #f))
   (check-equal? (keys loose) '(well-known-key))
   (check-equal? (sev loose 'well-known-key) 'warning)
-  ;; advisory, so `docker compose up` still starts…
+  ;; advisory on loopback, so a developer's own box still starts…
   (check-true (report-startup-problems! loose #:out (open-output-nowhere)))
+  ;; …a refusal on any other bind even without strict, because that is a copied
+  ;; compose file serving a network with a published key…
+  (define exposed (startup-problems #:bind-ip "0.0.0.0" #:tls? #t #:secrets? #t
+                                    #:well-known-key? #t #:strict? #f))
+  (check-equal? (sev exposed 'well-known-key) 'error)
+  (check-false (report-startup-problems! exposed #:out (open-output-nowhere)))
   ;; …and a refusal once an operator has asked for refusals
   (check-equal? (sev (startup-problems #:bind-ip "127.0.0.1" #:tls? #f #:secrets? #t
                                        #:well-known-key? #t #:strict? #t)

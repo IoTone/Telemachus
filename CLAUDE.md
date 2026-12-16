@@ -6321,7 +6321,7 @@ nix build .#container && docker load < result   # LINUX ONLY (see below)
 bash scripts/container-smoke.sh                 # 24 assertions, starts its own Postgres
 bash scripts/check-config-reference.sh          # the config-doc drift gate
 raco test test/migration-tests.rkt test/startup-tests.rkt
-docker compose up                               # app + Postgres + a model stub
+scripts/compose-env.sh && docker compose up     # app + Postgres + a model stub; .env holds the secrets
 ```
 
 ### The image

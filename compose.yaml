@@ -3,14 +3,21 @@
 # so the AI paths answer without a GPU or an API key.
 #
 #   nix build .#container && docker load < result     # on a Linux host
+#   scripts/compose-env.sh      # writes .env with fresh secrets, once
 #   docker compose up
 #   # then:
 #   curl localhost:8835/health
+#   . ./.env
 #   curl -XPOST localhost:8835/api/bootstrap \
-#        -H 'X-Telemachus-Bootstrap: compose-evaluation-bootstrap' \
+#        -H "X-Telemachus-Bootstrap: $TMACH_BOOTSTRAP_SECRET" \
 #        -d '{"username":"ops","password":"pw-pw-pw1"}'
 #   # (the header is why TMACH_BOOTSTRAP_SECRET is set below — bootstrap is
 #   #  loopback-only, and from your shell the container is not loopback)
+#
+# No secret is written in this file. The three below come from `.env` (which
+# compose reads on its own, and which git ignores), and `up` stops with the
+# remedy if any is missing. A key published in a repository seals nothing, and
+# a compose file is what gets copied into production.
 #
 # This is for EVALUATION. Three things make it unsuitable as-is for production,
 # each called out at its line: the database password is in the file, no TLS
@@ -137,20 +144,19 @@ services:
       TMACH_MODEL_URL: http://model-stub:8900/v1/chat/completions
       TMACH_MODEL: mock
       # Seals TOTP seeds and S3/executor keys at rest. 64 hex = the key itself.
-      # EVALUATION ONLY — generate your own with `telemachus-secrets keygen`.
-      TMACH_SECRET_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
-      TMACH_SECRET: compose-evaluation-secret
+      # scripts/compose-env.sh generates it; `telemachus-secrets keygen` does too.
+      TMACH_SECRET_KEY: ${TMACH_SECRET_KEY:?run scripts/compose-env.sh first, or set TMACH_SECRET_KEY}
+      TMACH_SECRET: ${TMACH_SECRET:?run scripts/compose-env.sh first, or set TMACH_SECRET}
       # POST /api/bootstrap is LOOPBACK-ONLY (issue #40): a fresh instance on a
       # network otherwise belongs to whoever calls first. From your shell the
       # container sees the bridge gateway, not loopback, so without this the
       # documented first step — bootstrapping the first operator — is refused.
-      # EVALUATION ONLY: in production leave it unset and bootstrap over an SSH
-      # tunnel or `docker exec`, or set a real secret.
-      TMACH_BOOTSTRAP_SECRET: compose-evaluation-bootstrap
+      # In production leave it unset and bootstrap over an SSH tunnel or
+      # `docker exec`, or keep the generated value secret.
+      TMACH_BOOTSTRAP_SECRET: ${TMACH_BOOTSTRAP_SECRET:?run scripts/compose-env.sh first, or set TMACH_BOOTSTRAP_SECRET}
       # Strict startup turns the advisory startup checks into refusals. It is
-      # OFF in this file, and has to be: two of those checks fire here on
-      # purpose — plaintext HTTP on a non-loopback bind, and the all-zeros
-      # evaluation key above. Replace the key and put TLS in front, then
+      # OFF in this file, and has to be: one of those checks fires here on
+      # purpose — plaintext HTTP on a non-loopback bind. Put TLS in front, then
       # uncomment this for anything that is not an evaluation.
       # TMACH_STRICT_STARTUP: "1"
       #

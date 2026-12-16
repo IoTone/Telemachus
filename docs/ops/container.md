@@ -121,19 +121,31 @@ deterministic model stub:
 
 ```sh
 nix build .#container && docker load < result
+scripts/compose-env.sh            # once: writes .env with fresh secrets
 docker compose up                 # or: docker-compose up, for the standalone v2 binary
 HOST_PORT=18835 docker compose up # if something already holds 8835
 
 curl localhost:8835/health
+. ./.env
 curl -XPOST localhost:8835/api/bootstrap \
-     -H 'X-Telemachus-Bootstrap: compose-evaluation-bootstrap' \
+     -H "X-Telemachus-Bootstrap: $TMACH_BOOTSTRAP_SECRET" \
      -d '{"username":"ops","password":"pw-pw-pw1"}'
 ```
 
-The header is needed because **bootstrap is loopback-only** and from your shell
-the container is the bridge gateway, not loopback; `compose.yaml` sets the
-matching `TMACH_BOOTSTRAP_SECRET` so the documented first step works. It is
-an evaluation value, and the file says so.
+**`compose.yaml` holds no secret.** `TMACH_SECRET_KEY`, `TMACH_SECRET` and
+`TMACH_BOOTSTRAP_SECRET` come from `.env`, which compose reads on its own and
+git ignores; `docker compose up` without them stops and names
+`scripts/compose-env.sh`. The script needs only bash and `/dev/urandom`, writes
+the file owner-only, and never overwrites one: a new key cannot open rows sealed
+under the old one, so rotate with `telemachus-secrets rewrap` instead.
+
+The file used to carry an all-zeros key, which is published and therefore seals
+nothing. A server still configured with it **refuses to start** on any bind
+other than loopback, and warns on loopback.
+
+The bootstrap header is needed because **bootstrap is loopback-only** and from
+your shell the container is the bridge gateway, not loopback; the generated
+`TMACH_BOOTSTRAP_SECRET` is what lets the documented first step work.
 
 It is for **evaluation**, and says so at each line that would be wrong in
 production: the database password is in the file, no TLS terminates in front of
