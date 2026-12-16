@@ -1728,7 +1728,7 @@
         "  prev_hash TEXT,"              ; NULL on the first receipt only
         "  hash TEXT NOT NULL,"          ; sha256 of the signed payload
         "  payload TEXT NOT NULL,"       ; the exact bytes that were signed
-        "  signature TEXT NOT NULL,"     ; hex Ed25519
+        "  signature TEXT NOT NULL,"     ; hex; the algorithm is the payload's version (ANCHOR-16)
         "  public_key TEXT NOT NULL,"    ; hex, so a mismatch is diagnosable
         "  instance_id TEXT NOT NULL,"
         "  emitted_epoch INTEGER NOT NULL,"

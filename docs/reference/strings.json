@@ -273,7 +273,7 @@
   "doc.route.post.api.2fa.enable": "Enable TOTP two-factor authentication for the caller; returns the secret and a set of single-use recovery codes, once.",
   "doc.route.post.api.2fa.recovery-codes": "Issue a fresh set of single-use recovery codes, invalidating any outstanding ones; returned once (issue #26).",
   "doc.route.post.api.activate": "Hosted mode: redeem an activation token and set the owner's password.",
-  "doc.route.post.api.admin.anchor.emit": "Emit an anchor receipt now: seal the audit chain, read both chains' heads (the review chain per team, the audit chain per org) and sign the measurement with TMACH_ANCHOR_KEY. 400 when no anchor key is configured. Two concurrent emissions are refused by the sequence's unique index rather than retried — a forked series could not be told from a forgery.",
+  "doc.route.post.api.admin.anchor.emit": "Emit an anchor receipt now: seal the audit chain, read both chains' heads (the review chain per team, the audit chain per org) and sign the measurement with ML-DSA-87 (TMACH_ANCHOR_PQ_KEY). 400 when no anchor key is configured. Two concurrent emissions are refused by the sequence's unique index rather than retried — a forked series could not be told from a forgery.",
   "doc.route.post.api.admin.email-deliveries.id.redeliver": "Send any dead letter again, including one that belongs to no team. `instance:manage`, not `:read` — this one WRITES, which is the whole of #124's split.",
   "doc.route.post.api.admin.seed": "Seed sample notes and documents into the caller's team.",
   "doc.route.post.api.admin.seed-tenants": "Seed Acme and Globex with known dev passwords — demo fixture only.",

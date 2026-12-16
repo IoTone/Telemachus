@@ -2,12 +2,15 @@
 
 ;; cli/telemachus-anchor.rkt — the operator side of issue #66's external anchor.
 ;;
-;;   racket cli/telemachus-anchor.rkt keygen                 # a fresh Ed25519 anchor key
+;;   racket cli/telemachus-anchor.rkt keygen                 # a fresh ML-DSA-87 anchor key
 ;;   racket cli/telemachus-anchor.rkt pubkey                 # the public key for the configured one
 ;;   racket cli/telemachus-anchor.rkt status                 # how far the series has got
 ;;   racket cli/telemachus-anchor.rkt emit                   # take a measurement now
 ;;   racket cli/telemachus-anchor.rkt export [file]          # receipts as JSONL (- = stdout)
-;;   racket cli/telemachus-anchor.rkt verify <file> [--public-key HEX]
+;;   racket cli/telemachus-anchor.rkt verify <file> [--public-key HEX|@FILE]
+;;
+;; Receipts are signed with ML-DSA-87 only (ANCHOR-16); `keygen-pq`, `pubkey
+;; --pq` and `--pq-public-key` are kept as the names v2 retainers already use.
 ;;
 ;; `verify` IS THE POINT OF THE WHOLE FEATURE, and it is the one subcommand that
 ;; touches neither the server nor the database (ANCHOR-5). An anchor is worth
@@ -21,18 +24,16 @@
 ;; supplies both — so the honest output says which check was skipped rather than
 ;; implying one that could not happen.
 ;;
-;;   DATABASE_URL=… TELEMACHUS_ANCHOR_KEY=… racket cli/telemachus-anchor.rkt emit
+;;   DATABASE_URL=… TMACH_ANCHOR_PQ_KEY=… racket cli/telemachus-anchor.rkt emit
 
 (require racket/string racket/list racket/port json db-kit db-kit/portable
          "../config.rkt"
-         (only-in "../domain/authz/signing.rkt"
-                  anchor-key-seed ed25519-generate-seed ed25519-public-key bytes->hex)
          (only-in sha2-kit sha256-hex)
          (only-in "../domain/authz/pq-signing.rkt"
-                  anchor-pq-seed mldsa87-generate-seed mldsa87-public-key)
+                  anchor-pq-seed mldsa87-generate-seed mldsa87-public-key bytes->hex)
          (only-in "../domain/audit/anchor.rkt"
                   anchor-emit! anchor-status anchor-export-jsonl anchor-verify-series
-                  anchor-public-key-hex))
+                  anchor-public-key-hex anchor-retired-key-set?))
 
 (define (die msg) (eprintf "~a\n" msg) (exit 2))
 
@@ -81,38 +82,21 @@
 ;; ---- keygen / pubkey ----------------------------------------------------------
 
 (define (cmd-keygen)
-  (define seed (ed25519-generate-seed))
-  (printf "TMACH_ANCHOR_KEY=~a\n" (bytes->hex seed))
-  (printf "public key: ~a\n" (bytes->hex (ed25519-public-key seed)))
-  (displayln "")
-  (displayln "Keep the first line secret — it signs receipts. Publish the public key:")
-  (displayln "whoever retains your receipts verifies them with it, and cannot forge one.")
-  (displayln "Rotating it starts a NEW series; keep the old public key to verify old receipts."))
-
-(define (cmd-keygen-pq)
   (define seed (mldsa87-generate-seed))
   (define pk (mldsa87-public-key seed))
   (printf "TMACH_ANCHOR_PQ_KEY=~a\n" (bytes->hex seed))
   (printf "public key sha256: ~a\n" (sha256-hex pk))
   (displayln "")
-  (displayln "An ML-DSA-87 key for the second signature on every receipt (ANCHOR-11).")
-  (displayln "Keep the first line secret. Publish the public key with")
-  (displayln "  racket cli/telemachus-anchor.rkt pubkey --pq > anchor-pq.pub")
-  (displayln "and hand that file to whoever retains your receipts. It is 2,592 bytes,")
-  (displayln "so compare the sha256 above rather than the key itself.")
-  (displayln "TMACH_ANCHOR_KEY is still required: a receipt carries both signatures."))
+  (displayln "An ML-DSA-87 key: the one signature every receipt carries (ANCHOR-16).")
+  (displayln "Keep the first line secret — it signs receipts. Publish the public key with")
+  (displayln "  racket cli/telemachus-anchor.rkt pubkey > anchor.pub")
+  (displayln "and hand that file to whoever retains your receipts: they verify with it and")
+  (displayln "cannot forge one. It is 2,592 bytes, so compare the sha256 above, not the key.")
+  (displayln "Rotating it starts a NEW series; keep the old public key to verify old receipts."))
 
-(define (cmd-pubkey args)
-  (cond
-    [(member "--pq" args)
-     (define s (anchor-pq-seed))
-     (unless s (die "no TMACH_ANCHOR_PQ_KEY is configured"))
-     (displayln (bytes->hex (mldsa87-public-key s)))]
-    [else (cmd-pubkey-ed)]))
-
-(define (cmd-pubkey-ed)
+(define (cmd-pubkey _args)
   (define pk (anchor-public-key-hex))
-  (unless pk (die "no TMACH_ANCHOR_KEY is configured"))
+  (unless pk (die "no TMACH_ANCHOR_PQ_KEY is configured — run `keygen` first"))
   (displayln pk))
 
 ;; ---- status / emit / export ---------------------------------------------------
@@ -120,11 +104,12 @@
 (define (cmd-status)
   (with-db (lambda (conn)
   (define st (anchor-status conn))
-  (printf "anchoring:   ~a\n" (if (hash-ref st 'enabled) "on" "OFF (no TMACH_ANCHOR_KEY)"))
-  (printf "public key:  ~a\n" (hash-ref st 'public_key))
-  (printf "post-quantum: ~a\n" (if (hash-ref st 'post_quantum)
-                                    (format "ML-DSA-87, key sha256 ~a" (hash-ref st 'pq_public_key_sha256))
-                                    "off (no TMACH_ANCHOR_PQ_KEY)"))
+  (printf "anchoring:   ~a\n" (if (hash-ref st 'enabled) "on, ML-DSA-87" "OFF (no TMACH_ANCHOR_PQ_KEY)"))
+  (printf "key sha256:  ~a\n" (hash-ref st 'public_key_sha256))
+  (printf "version:     ~a\n" (hash-ref st 'anchor_version))
+  (when (hash-ref st 'retired_key_set)
+    (displayln "NOTE: TMACH_ANCHOR_KEY is set. It is the retired classical key and signs nothing")
+    (displayln "      now (ANCHOR-16); remove it once TMACH_ANCHOR_PQ_KEY is set."))
   (printf "instance:    ~a\n" (hash-ref st 'instance_id))
   (printf "receipts:    ~a\n" (hash-ref st 'receipts))
   (printf "latest seq:  ~a\n" (hash-ref st 'latest_seq))
@@ -134,7 +119,11 @@
   (displayln "retained copy is the anchor. Check your copy with `verify`."))))
 
 (define (cmd-emit)
-  (unless (anchor-key-seed) (die "no TMACH_ANCHOR_KEY is configured — run `keygen` first"))
+  (unless (anchor-pq-seed)
+    (die (string-append "no TMACH_ANCHOR_PQ_KEY is configured — run `keygen` first"
+                        (if (anchor-retired-key-set?)
+                            " (TMACH_ANCHOR_KEY is the retired classical key and signs nothing now)"
+                            ""))))
   (with-db (lambda (conn)
     (define r (anchor-emit! conn))
     (printf "receipt ~a emitted, covering ~a chain(s)\n" (hash-ref r 'seq) (hash-ref r 'chains))
@@ -164,16 +153,21 @@
     (with-handlers ([exn:fail? (lambda (_) (die (format "not JSONL: ~a" (substring l 0 (min 60 (string-length l))))))])
       (string->jsexpr l))))
 
+;; a key hex string to bytes, for a fingerprint only
+(define (hex->bytes* h)
+  (list->bytes (for/list ([i (in-range 0 (string-length h) 2)])
+                 (string->number (substring h i (+ i 2)) 16))))
+
 (define (file->lines path)
   (call-with-input-file path port->lines))
 
 (define (cmd-verify args)
   (define p (positional args))
-  (when (null? p) (die "usage: verify <file.jsonl|-> [--public-key HEX] [--pq-public-key HEX|@FILE]"))
-  (define expected (flag args "--public-key"))
+  (when (null? p) (die "usage: verify <file.jsonl|-> [--public-key HEX|@FILE]"))
   ;; The ML-DSA-87 key is 5,184 hex characters, so it may be given as @file.
-  (define expected-pq
-    (let ([v (flag args "--pq-public-key")])
+  ;; `--pq-public-key` is the name v2 retainers already pass; it means the same.
+  (define expected
+    (let ([v (or (flag args "--public-key") (flag args "--pq-public-key"))])
       (cond [(not v) #f]
             [(regexp-match? #rx"^@" v)
              (define f (substring v 1))
@@ -185,11 +179,17 @@
   ;; verdict about their chain rather than a complaint about their file
   (define sorted (sort receipts < #:key (lambda (r) (let ([s (hash-ref r 'seq 0)])
                                                       (if (exact-integer? s) s 0)))))
-  (define v (anchor-verify-series sorted #:public-key expected #:pq-public-key expected-pq))
+  (define v (anchor-verify-series sorted #:public-key expected))
+  (define legacy (hash-ref v 'legacy_unchecked '()))
   (printf "receipts:        ~a\n" (length sorted))
   (printf "checked:         ~a\n" (hash-ref v 'checked))
   (printf "instance:        ~a\n" (hash-ref v 'instance_id))
-  (printf "signed by:       ~a\n" (hash-ref v 'signed_by))
+  (printf "signed by:       ~a\n" (let ([k (hash-ref v 'signed_by)])
+                                     (if (string? k)
+                                         (format "ML-DSA-87 key, sha256 ~a"
+                                                 (with-handlers ([exn:fail? (lambda (_) "?")])
+                                                   (sha256-hex (hex->bytes* k))))
+                                         k)))
   (printf "sequence:        ~a..~a\n" (hash-ref v 'first_seq 'null) (hash-ref v 'last_seq 'null))
   (printf "self-consistent: ~a\n" (if (hash-ref v 'self_consistent) "yes" "NO"))
   (printf "reaches origin:  ~a\n" (if (hash-ref v 'complete #f) "yes" "NO — see the note below"))
@@ -202,21 +202,23 @@
           (cond [(null? sorted)
                  "nothing to verify — this file contains no receipts"]
                 [(hash-ref v 'verified) "VERIFIED against the key you supplied"]
-                [expected "FAILED against the key you supplied"]
+                [(not (hash-ref v 'ok)) (if expected "FAILED against the key you supplied" "FAILED")]
+                [(and expected (pair? legacy))
+                 "ML-DSA-87 receipts VERIFIED against the key you supplied; v1 receipts NOT checked (below)"]
                 [else "not verified — no --public-key given, so only the key the file carries was used"]))
   (printf "post-quantum:    ~a\n"
           (let ([from (hash-ref v 'post_quantum_from 'null)])
-            (cond [(eq? from 'null) "no receipt carries an ML-DSA-87 signature"]
-                  [(hash-ref v 'pq_verified #f)
-                   (format "ML-DSA-87 from receipt ~a, VERIFIED against the key you supplied" from)]
-                  [expected-pq (format "ML-DSA-87 from receipt ~a, FAILED against the key you supplied" from)]
-                  [else (format "ML-DSA-87 from receipt ~a; not verified — no --pq-public-key given" from)])))
+            (if (eq? from 'null)
+                "no receipt carries an ML-DSA-87 signature"
+                (format "ML-DSA-87 from receipt ~a" from))))
+  (when (pair? legacy)
+    (printf "unchecked:       ~a v1 receipt(s), signature not checked\n" (length legacy)))
   (unless (hash-ref v 'ok)
     (printf "\nPROBLEM at receipt ~a:\n  ~a\n" (hash-ref v 'broken_at) (hash-ref v 'problem)))
   (when (and (hash-ref v 'ok) (not expected))
     (displayln "")
     (displayln "This file agrees with itself, which a forger could also arrange. Re-run with")
-    (displayln "--public-key <the key you were given out of band> for a check that means something."))
+    (displayln "--public-key @<the key file you were given out of band> for a check that means something."))
   (when (and (hash-ref v 'note #f) (not (eq? (hash-ref v 'note) 'null)))
     (printf "\nnote: ~a\n" (hash-ref v 'note)))
   ;; An EMPTY file exits non-zero even though the library calls it `ok`. The two
@@ -237,7 +239,7 @@
   (define rest (if (null? args) '() (cdr args)))
   (case cmd
     [("keygen") (cmd-keygen)]
-    [("keygen-pq") (cmd-keygen-pq)]
+    [("keygen-pq") (cmd-keygen)]   ; v2's name for the same key
     [("pubkey") (cmd-pubkey rest)]
     [("status") (cmd-status)]
     [("emit") (cmd-emit)]
@@ -246,13 +248,12 @@
     [else
      (displayln "usage: telemachus-anchor <keygen|keygen-pq|pubkey|status|emit|export|verify>")
      (displayln "")
-     (displayln "  keygen                      a fresh Ed25519 anchor key")
-     (displayln "  keygen-pq                   a fresh ML-DSA-87 key for the second signature")
-     (displayln "  pubkey [--pq]               the public key for TMACH_ANCHOR_KEY (or TMACH_ANCHOR_PQ_KEY)")
+     (displayln "  keygen                      a fresh ML-DSA-87 anchor key (keygen-pq: the same)")
+     (displayln "  pubkey                      the public key for TMACH_ANCHOR_PQ_KEY, hex")
      (displayln "  status                      how far the receipt series has got (needs the database)")
      (displayln "  emit                        take a measurement of both chains now")
      (displayln "  export [file|-]             receipts as JSONL  [--since-seq N]")
-     (displayln "  verify <file|-> [--public-key HEX] [--pq-public-key HEX|@FILE]")
+     (displayln "  verify <file|-> [--public-key HEX|@FILE]")
      (displayln "                              check a RETAINED series offline")
      (exit (if (equal? cmd "help") 0 2))]))
 

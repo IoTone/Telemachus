@@ -1,6 +1,6 @@
 #lang racket/base
 
-;; test/pq-signing-tests.rkt — ML-DSA-87 for anchor receipts (ANCHOR-11…15).
+;; test/pq-signing-tests.rkt — ML-DSA-87 for anchor receipts (ANCHOR-11…16).
 ;;
 ;;   raco test test/pq-signing-tests.rkt
 ;;
@@ -8,9 +8,11 @@
 ;; key it derives from the same seed must equal ours, and it must accept the
 ;; signature we made. A box without `openssl` SKIPS those two cases AND SAYS SO.
 ;;
-;; THE CASE THAT MATTERS FOR THE RECEIPTS is the forged-Ed25519 one: a v2
-;; receipt whose Ed25519 signature is valid but whose ML-DSA signature is not
-;; must fail. That is what makes the second signature protect anything.
+;; ANCHOR-16: receipts are v3, ML-DSA-87 only, and nothing in the tree signs
+;; classically any more. Older receipts are still READ, so the cases below build
+;; v1 and v2 receipts BY HAND — field for field as those versions wrote them —
+;; and check that a v2 is verified on its ML-DSA half alone, that a v1 is walked
+;; but never called verified, and that a version never moves backwards.
 
 (require rackunit racket/file racket/port racket/string racket/system racket/list json
          db-kit/portable db-kit/migrate
@@ -20,10 +22,10 @@
          "../domain/authz/authz.rkt"
          "../domain/audit/anchor.rkt"
          "../domain/authz/pq-signing.rkt"
-         (only-in "../domain/authz/signing.rkt" bytes->hex hex->bytes ed25519-sign))
+         (only-in sha2-kit sha256-hex))
 
 (define SEED (hex->bytes "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
-(define KEY "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
+(define RETIRED "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
 (define PQ-KEY "7f6e5d4c3b2a19087f6e5d4c3b2a19087f6e5d4c3b2a19087f6e5d4c3b2a1908")
 (define OTHER-PQ "0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a6978")
 
@@ -32,8 +34,8 @@
   (dynamic-wind (lambda () (putenv name value))
                 thunk
                 (lambda () (putenv name (or saved "")))))
-(define (with-keys ed pq thunk)
-  (with-env "TMACH_ANCHOR_KEY" (or ed "")
+(define (with-keys retired pq thunk)
+  (with-env "TMACH_ANCHOR_KEY" (or retired "")
     (lambda () (with-env "TMACH_ANCHOR_PQ_KEY" (or pq "") thunk))))
 
 (define openssl-bin (find-executable-path "openssl"))
@@ -113,64 +115,115 @@
     (string->jsexpr l)))
 (define PQ-PUB (bytes->hex (mldsa87-public-key (hex->bytes PQ-KEY))))
 
-(test-case "with no post-quantum key a receipt is v1, exactly as before"
-  (with-keys KEY #f (lambda ()
+(test-case "the retired key alone emits nothing, and says why"
+  (with-keys RETIRED #f (lambda ()
     (define conn (fresh)) (entries! conn 2)
-    (define r (anchor-emit! conn))
-    (check-true (string-prefix? (hash-ref r 'payload) (format "[~s" ANCHOR-VERSION)))
-    (check-equal? (hash-ref r 'pq_signature) 'null)
-    (define v (anchor-verify-series (retain conn)))
-    (check-true (hash-ref v 'ok))
-    (check-equal? (hash-ref v 'post_quantum_from) 'null)
-    (check-false (hash-ref v 'pq_verified)))))
+    (define st (anchor-status conn))
+    (check-false (hash-ref st 'enabled))
+    (check-true (hash-ref st 'retired_key_set))
+    (check-exn (lambda (e) (and (regexp-match? #rx"TMACH_ANCHOR_PQ_KEY" (exn-message e))
+                                (regexp-match? #rx"retired" (exn-message e))))
+               (lambda () (anchor-emit! conn)))
+    (check-equal? (anchor-receipt-count conn) 0))))
 
-(test-case "with both keys a receipt is v2, signed twice, and verifies against both keys"
-  (with-keys KEY PQ-KEY (lambda ()
+(test-case "a receipt is v3, signed once with ML-DSA-87, and verifies against that key"
+  (with-keys #f PQ-KEY (lambda ()
     (define conn (fresh)) (entries! conn 2)
     (anchor-emit! conn) (entries! conn 1) (anchor-emit! conn)
     (define rs (retain conn))
     (check-equal? (length rs) 2)
-    (check-true (for/and ([r rs]) (string-prefix? (hash-ref r 'payload) (format "[~s" ANCHOR-VERSION-PQ))))
-    (check-equal? (hash-ref (car rs) 'pq_public_key) PQ-PUB)
-    (define v (anchor-verify-series rs #:pq-public-key PQ-PUB))
+    (check-true (for/and ([r rs]) (string-prefix? (hash-ref r 'payload) (format "[~s" ANCHOR-VERSION))))
+    (check-equal? ANCHOR-VERSION "telemachus.anchor.v3")
+    (check-equal? (hash-ref (car rs) 'public_key) PQ-PUB "the one key is the ML-DSA-87 key")
+    (check-equal? (hash-ref (car rs) 'pq_signature) 'null "no second signature on a v3 row")
+    (check-equal? (bytes-length (hex->bytes (hash-ref (car rs) 'signature))) MLDSA87-SIGNATURE-BYTES)
+    (define v (anchor-verify-series rs #:public-key PQ-PUB))
     (check-true (hash-ref v 'ok) (format "~a" (hash-ref v 'problem)))
+    (check-true (hash-ref v 'verified))
     (check-equal? (hash-ref v 'post_quantum_from) 1)
-    (check-true (hash-ref v 'pq_verified))
+    (check-equal? (hash-ref v 'legacy_unchecked) '())
+    ;; v2's flag name means the same thing
+    (check-true (hash-ref (anchor-verify-series rs #:pq-public-key PQ-PUB) 'verified))
     ;; a key supplied out of band that is not the signer's fails
-    (define w (anchor-verify-series rs #:pq-public-key (bytes->hex (mldsa87-public-key (hex->bytes OTHER-PQ)))))
+    (define w (anchor-verify-series rs #:public-key (bytes->hex (mldsa87-public-key (hex->bytes OTHER-PQ)))))
     (check-false (hash-ref w 'ok))
-    (check-true (string-contains? (hash-ref w 'problem) "expected post-quantum key")))))
+    (check-true (string-contains? (hash-ref w 'problem) "not signed by the expected key")))))
 
-(test-case "a valid Ed25519 signature does not rescue a forged ML-DSA one"
-  (with-keys KEY PQ-KEY (lambda ()
-    (define conn (fresh)) (entries! conn 2)
-    (anchor-emit! conn)
-    (define r (car (retain conn)))
-    ;; the forger's case: change the payload, re-sign with Ed25519 (which they
-    ;; can), keep the old ML-DSA signature (which they cannot make)
-    (define emitted (number->string (list-ref (string->jsexpr (hash-ref r 'payload)) 4)))
-    (define payload2 (string-replace (hash-ref r 'payload) emitted
-                                     (number->string (add1 (string->number emitted))) #:all? #f))
-    (check-false (equal? payload2 (hash-ref r 'payload)) "the forgery must change the payload")
-    (define forged (hash-set* r 'payload payload2
-                              'hash 'null
-                              'signature (bytes->hex (ed25519-sign (hex->bytes KEY)
-                                                                   (string->bytes/utf-8 payload2)))))
-    (define v (anchor-verify-series (list (hash-remove forged 'hash))))
-    (check-false (hash-ref v 'ok))
-    (check-true (string-contains? (hash-ref v 'problem) "post-quantum signature")))))
+;; ---- older receipts, built by hand ------------------------------------------------
+;; Exactly the fields each version wrote. The classical signature and key are
+;; placeholders: this build cannot make or check one, which is the point.
+(define CLASSICAL-PK (make-string 64 #\a))
+(define CLASSICAL-SIG (make-string 128 #\b))
+(define ROWS '(("audit" "o1" "1111111111111111111111111111111111111111111111111111111111111111" 3)))
+(define IID "11111111-2222-4333-8444-555555555555")
 
-(test-case "a series may move from v1 to v2, and may not move back"
-  (define conn (fresh))
-  (entries! conn 1)
-  (with-keys KEY #f (lambda () (anchor-emit! conn)))
-  (with-keys KEY PQ-KEY (lambda () (entries! conn 1) (anchor-emit! conn)))
-  (with-keys KEY #f (lambda () (entries! conn 1) (anchor-emit! conn)))
-  (define rs (retain conn))
-  (define up (anchor-verify-series (take rs 2) #:pq-public-key PQ-PUB))
-  (check-true (hash-ref up 'ok) "v1 then v2 is the transition")
-  (check-equal? (hash-ref up 'post_quantum_from) 2)
-  (define down (anchor-verify-series rs))
-  (check-false (hash-ref down 'ok))
-  (check-equal? (hash-ref down 'broken_at) 3)
-  (check-true (string-contains? (hash-ref down 'problem) "drops the post-quantum signature")))
+;; -> a receipt jsexpr. `prev` is the previous receipt (for prev_hash), or #f.
+(define (receipt version seq prev #:emitted [emitted (+ 1700000000 seq)])
+  (define prev-hash (and prev (hash-ref prev 'hash)))
+  (define payload
+    (jsexpr->string
+     (case version
+       [("telemachus.anchor.v1") (list version IID seq (or prev-hash "") emitted CLASSICAL-PK ROWS)]
+       [("telemachus.anchor.v2") (list version IID seq (or prev-hash "") emitted CLASSICAL-PK PQ-PUB ROWS)]
+       [else (list version IID seq (or prev-hash "") emitted PQ-PUB ROWS)])))
+  (define pqsig (bytes->hex (mldsa87-sign (hex->bytes PQ-KEY) (string->bytes/utf-8 payload))))
+  (define v3? (equal? version ANCHOR-VERSION))
+  (hasheq 'seq seq 'prev_hash (or prev-hash 'null)
+          'hash (sha256-hex (string->bytes/utf-8 payload))
+          'payload payload
+          'signature (if v3? pqsig CLASSICAL-SIG)
+          'public_key (if v3? PQ-PUB CLASSICAL-PK)
+          'pq_signature (if (equal? version ANCHOR-VERSION-V2) pqsig 'null)
+          'pq_public_key (if (equal? version ANCHOR-VERSION-V2) PQ-PUB 'null)))
+
+(define (series . versions)
+  (let loop ([vs versions] [prev #f] [seq 1] [out '()])
+    (if (null? vs)
+        (reverse out)
+        (let ([r (receipt (car vs) seq prev)])
+          (loop (cdr vs) r (add1 seq) (cons r out))))))
+
+(test-case "a v2 receipt is verified on its ML-DSA-87 signature alone"
+  (define rs (series ANCHOR-VERSION-V2 ANCHOR-VERSION-V2))
+  (define v (anchor-verify-series rs #:public-key PQ-PUB))
+  (check-true (hash-ref v 'ok) (format "~a" (hash-ref v 'problem)))
+  (check-true (hash-ref v 'verified) "no classical check is needed for a v2 receipt")
+  (check-equal? (hash-ref v 'signed_by) PQ-PUB))
+
+(test-case "a v2 receipt whose ML-DSA-87 signature is wrong fails, whatever its classical one says"
+  ;; the forger's case: they can make the weaker signature, not this one
+  (define r (car (series ANCHOR-VERSION-V2)))
+  (define forged (hash-set r 'pq_signature
+                           (bytes->hex (mldsa87-sign (hex->bytes OTHER-PQ)
+                                                     (string->bytes/utf-8 (hash-ref r 'payload))))))
+  (define v (anchor-verify-series (list forged) #:public-key PQ-PUB))
+  (check-false (hash-ref v 'ok))
+  (check-true (string-contains? (hash-ref v 'problem) "not signed by the expected key")))
+
+(test-case "a v1 receipt is walked but its signature is never called verified"
+  (define rs (series ANCHOR-VERSION-V1 ANCHOR-VERSION-V2 ANCHOR-VERSION))
+  (define v (anchor-verify-series rs #:public-key PQ-PUB))
+  (check-true (hash-ref v 'ok) (format "~a" (hash-ref v 'problem)))
+  (check-equal? (hash-ref v 'legacy_unchecked) '(1))
+  (check-false (hash-ref v 'verified) "a series holding a v1 receipt is never `verified`")
+  (check-true (hash-ref v 'pq_verified) "but its ML-DSA-87 receipts were checked")
+  (check-equal? (hash-ref v 'post_quantum_from) 2)
+  (check-true (regexp-match? #rx"openssl" (hash-ref v 'note)) "the note says how to check them")
+  ;; ...and the v1 receipt's place in the series still is: an edited payload
+  ;; no longer matches the hash the next receipt names
+  (define edited (cons (hash-set (car rs) 'payload
+                                 (string-replace (hash-ref (car rs) 'payload) "\"o1\"" "\"o9\""))
+                       (cdr rs)))
+  (check-false (hash-ref (anchor-verify-series edited #:public-key PQ-PUB) 'ok)))
+
+(test-case "a version never moves backwards"
+  (for ([vs (list (list ANCHOR-VERSION-V2 ANCHOR-VERSION-V1)
+                  (list ANCHOR-VERSION ANCHOR-VERSION-V2)
+                  (list ANCHOR-VERSION ANCHOR-VERSION-V1))])
+    (define v (anchor-verify-series (apply series vs) #:public-key PQ-PUB))
+    (check-false (hash-ref v 'ok) (format "~a" vs))
+    (check-equal? (hash-ref v 'broken_at) 2)
+    (check-true (string-contains? (hash-ref v 'problem) "older anchor version")))
+  ;; forward is the transition, at any step
+  (check-true (hash-ref (anchor-verify-series (series ANCHOR-VERSION-V1 ANCHOR-VERSION)
+                                              #:public-key PQ-PUB) 'ok)))

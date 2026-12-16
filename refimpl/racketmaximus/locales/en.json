@@ -3268,8 +3268,8 @@
       "hash": "bce06414177f72ab70e6387b6af9f8ceef0d6049"
     },
     "doc.route.post.api.admin.anchor.emit": {
-      "text": "Emit an anchor receipt now: seal the audit chain, read both chains' heads (the review chain per team, the audit chain per org) and sign the measurement with TMACH_ANCHOR_KEY. 400 when no anchor key is configured. Two concurrent emissions are refused by the sequence's unique index rather than retried — a forked series could not be told from a forgery.",
-      "hash": "dc5ac13298a900047e4782224f363413ae5a5f14"
+      "text": "Emit an anchor receipt now: seal the audit chain, read both chains' heads (the review chain per team, the audit chain per org) and sign the measurement with ML-DSA-87 (TMACH_ANCHOR_PQ_KEY). 400 when no anchor key is configured. Two concurrent emissions are refused by the sequence's unique index rather than retried — a forked series could not be told from a forgery.",
+      "hash": "e1f2f633c339d3b314bec2193b39c7a080635f0a"
     },
     "doc.route.patch.api.org.members.id": {
       "text": "Set or clear a person's org role — the way an existing user becomes an org_reader (TEN-2h). Never your own.",

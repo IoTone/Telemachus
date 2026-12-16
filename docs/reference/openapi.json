@@ -133,7 +133,7 @@
     },
     "/api/admin/anchor/emit": {
       "post": {
-        "description": "Emit an anchor receipt now: seal the audit chain, read both chains' heads (the review chain per team, the audit chain per org) and sign the measurement with TMACH_ANCHOR_KEY. 400 when no anchor key is configured. Two concurrent emissions are refused by the sequence's unique index rather than retried — a forked series could not be told from a forgery.",
+        "description": "Emit an anchor receipt now: seal the audit chain, read both chains' heads (the review chain per team, the audit chain per org) and sign the measurement with ML-DSA-87 (TMACH_ANCHOR_PQ_KEY). 400 when no anchor key is configured. Two concurrent emissions are refused by the sequence's unique index rather than retried — a forked series could not be told from a forgery.",
         "operationId": "post.api.admin.anchor.emit",
         "security": [
           {

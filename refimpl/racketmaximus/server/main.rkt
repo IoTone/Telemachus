@@ -70,8 +70,8 @@
          ;; RG-12: the job kind a team's re-fetch schedule fires.
          (only-in "../domain/research/refetch.rkt" REFETCH-KIND refetch-run!)
          ;; #66: the external anchor, emitted on the reaper seam
-         (only-in "../domain/audit/anchor.rkt" anchor-emit!)
-         (only-in "../domain/authz/signing.rkt" anchor-signing-enabled?)
+         (only-in "../domain/audit/anchor.rkt" anchor-emit! anchor-retired-key-set?)
+         (only-in "../domain/authz/pq-signing.rkt" anchor-pq-enabled?)
          (only-in "../domain/idem/idem.rkt" idem-reap!)
          (only-in "../domain/retention/retention.rkt" retention-sweep!)
          (only-in "body.rkt" body-problems)       ; a declared request shape (#227 slice 2b)
@@ -949,7 +949,7 @@
   (define last-ticket-sweep (box 0))
   (define TICKET-SWEEP-EVERY 60)
   ;; The anchor receipt (#66) is the EIGHTH thing on this seam, and the longest
-  ;; interval of the lot. It is OFF unless `TELEMACHUS_ANCHOR_KEY` is configured
+  ;; interval of the lot. It is OFF unless `TMACH_ANCHOR_PQ_KEY` is configured
   ;; (ANCHOR-7): a real default would start emitting a receipt series on every
   ;; instance that nobody retains, which reads as a working feature and is worse
   ;; than none. A day is the default cadence because the anchor's RESOLUTION IS
@@ -968,6 +968,15 @@
   ;; first tick: a box that restarts hourly would otherwise produce an hourly
   ;; series and the cadence would be a lie.
   (define last-anchor (box (current-seconds)))
+  ;; ANCHOR-16 retired the classical anchor key. A deployment that set only it
+  ;; was emitting receipts yesterday and emits none today; say so at boot, once,
+  ;; rather than leave a gap in the series for its retainer to find.
+  (when (and (anchor-retired-key-set?) (not (anchor-pq-enabled?)))
+    (eprintf (string-append
+              "WARNING: TMACH_ANCHOR_KEY is set but TMACH_ANCHOR_PQ_KEY is not, so NO anchor\n"
+              "  receipts will be emitted. Receipts are signed with ML-DSA-87 only now (ANCHOR-16):\n"
+              "  run `racket cli/telemachus-anchor.rkt keygen`, set TMACH_ANCHOR_PQ_KEY, and remove\n"
+              "  TMACH_ANCHOR_KEY.\n")))
   ;; #85: ONE sink for every emitter — a run settling, a job finishing, an object
   ;; arriving or going, a review decided. Installed here rather than inside
   ;; webhooks.rkt so the domain module stays something a test can drive directly.
@@ -1073,13 +1082,13 @@
                                     (eprintf "audit chain: ~a\n" (exn-message e)))])
          (void (audit-chain-seal! conn))))
      ;; #66: a signed measurement of both chains, on the longest interval here.
-     ;; `anchor-signing-enabled?` is asked every tick rather than once at boot so
+     ;; `anchor-pq-enabled?` is asked every tick rather than once at boot so
      ;; a key added to the environment takes effect on a restart only — which it
      ;; does — without this branch having to know that. It emits as the SYSTEM:
      ;; no operator pressed anything, and `anchor-emit!` records that rather than
      ;; attributing a sweep to whoever happened to start the process.
      (when (and ANCHOR-EVERY
-                (anchor-signing-enabled?)
+                (anchor-pq-enabled?)
                 (> (- (current-seconds) (unbox last-anchor)) ANCHOR-EVERY))
        (set-box! last-anchor (current-seconds))
        (with-handlers ([exn:fail? (lambda (e)
