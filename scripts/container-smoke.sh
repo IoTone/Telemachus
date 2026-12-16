@@ -142,11 +142,16 @@ APP_PORT="$PORT"
 # The posture the image is built for, asserted by RUNNING it that way: no writable
 # root filesystem, no capabilities, no new privileges, a tmpfs for /tmp and one
 # named volume. If any of these were wrong the container would not come up.
+# A fresh sealing key per run. The all-zeros key this used to pass is published
+# (compose.yaml shipped it), and the server now REFUSES it on any non-loopback
+# bind, which a container always is (Cyberscope S1, Dec 2026).
+SMOKE_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')
+[ ${#SMOKE_KEY} -eq 64 ] || { echo "  FAIL could not read 32 bytes from /dev/urandom"; exit 1; }
 docker run -d --name "$NAME" $DOCKER_NET_ARGS $EXTRA_HOSTS \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   -v "$NAME-data:/data" \
   -e DATABASE_URL="$DB_URL" \
-  -e TMACH_SECRET_KEY="$(printf '0%.0s' $(seq 1 64))" \
+  -e TMACH_SECRET_KEY="$SMOKE_KEY" \
   -e TMACH_SECRET="container-smoke-secret" \
   -e TMACH_BOOTSTRAP_SECRET="container-smoke-bootstrap" \
   -e PORT=8835 \
