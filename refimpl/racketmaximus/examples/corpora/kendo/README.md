@@ -7,8 +7,9 @@ descends from, and the people who shaped it.
 
 Unlike `../pickleball`, the documents are **not in this repository**. They are
 Wikipedia articles, gathered when you build the corpus, and Wikipedia text is
-CC BY-SA 4.0. This folder holds only the list of articles, `topics.json`: 32 in
-English and 36 in Japanese, each checked on 10 Dec 2026 to be more than a stub. The two lists are
+CC BY-SA 4.0. This folder holds the list of articles, `topics.json`: 32 in
+English and 37 in Japanese, each checked to be more than a stub (10 Dec 2026;
+打突 added 15 Dec 2026). The two lists are
 not translations of each other; each language has the articles its own
 Wikipedia covers well.
 
@@ -31,7 +32,26 @@ python3 -I scripts/load-corpus.py --credentials-file ~/tmach-stage/credentials \
   --publish kendo-ja --title "剣道"
 ```
 
+Then load the strike documents written for this corpus (below) into the same
+English folder:
+
+```sh
+python3 -I scripts/load-corpus.py --credentials-file ~/tmach-stage/credentials \
+  --dir refimpl/racketmaximus/examples/corpora/kendo/en --prefix kendo-en/
+```
+
 The gatherer exits 1 if any listed article is missing or too short, and names it.
+
+## The strike documents
+
+A point in kendo is scored with one of four strikes: men, kote, dō and tsuki.
+English Wikipedia has no article for any of them; they are paragraphs inside
+"Kendo", which a question about one strike often does not reach. So `en/` holds
+five short documents written for this corpus and covered by the repository's
+licence: one per strike and an overview of what makes a strike valid. Each
+states its rules outright, because a model answers from what a document says,
+not from what it implies. Japanese Wikipedia covers the four in one article,
+打突, which is in `topics.json`.
 
 **Each language is its own corpus**, `kendo-en/` and `kendo-ja/`, rather than one
 folder holding both. The embedding model matches across languages, so a mixed
