@@ -16,6 +16,12 @@ After=network-online.target
 [Service]
 # %i is the GPU index, and it is the ONLY thing that differs between instances.
 Environment=CUDA_VISIBLE_DEVICES=%i
+# CUDA_VISIBLE_DEVICES does nothing for a Vulkan build: an Intel Arc card, or a
+# Pascal card on ollama-vulkan. Pin a Vulkan device with a drop-in naming its
+# index as `vulkaninfo --summary` reports it (or ollama's own log, `inference compute … name=Vulkan<n>`), never %i:
+# Vulkan's order is not nvidia-smi's, an integrated GPU takes an index too, and
+# so does llvmpipe, which is the CPU.
+#   systemctl --user edit ollama-gpu@0   →   [Service]  Environment=GGML_VK_VISIBLE_DEVICES=<n>
 # Port 1143<i>, NOT 11434+<i>. The arithmetic is why — a unit file cannot do
 # any — but the choice earns its keep twice: it leaves ollama's default 11434
 # free, so a stray unpinned `ollama serve` that grabbed GPU 0 cannot be mistaken

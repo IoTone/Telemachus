@@ -119,6 +119,32 @@ One GPU needs no TMach worker: the server calls the model directly. Workers are
 for spreading work across several cards or machines, which the
 [GPU fleet runbook](ops/gpu-fleet-runbook.md) covers.
 
+## Linux with one Intel Arc GPU
+
+Verified on an Arc A770M with Ubuntu 24.10; the
+[voice engines guide](ops/voice-engines.md#on-linux-with-an-intel-arc-card)
+has the measurements.
+
+1. **Check the driver.**
+   - **Kernel:** 6.8 or later, with the card on the `i915` or `xe` driver
+     (`lspci -k`).
+   - **Resizable BAR:** on in the BIOS. Arc cards run badly without it.
+   - **Compute runtime:** install Intel's with
+     `sudo apt install intel-opencl-icd libze-intel-gpu1 libze1`.
+2. **Do not use ollama for chat on this card.** As of ollama 0.19 its Vulkan
+   build answers with garbage on an Alchemist card, while the server reports
+   healthy. Use [inferzero](https://github.com/rizagp/inferzero) for chat (and
+   speech to text), set up with
+   [`deploy/voice/inferzero.service`](../deploy/voice/inferzero.service).
+   llama.cpp's Vulkan build is a slower fallback that works. ollama's
+   embeddings are fine, so bge-m3 can stay on ollama
+   (`OLLAMA_VULKAN=1`, `GGML_VK_VISIBLE_DEVICES=<the Arc card's Vulkan index>`).
+3. **Read a real answer** before relying on any engine. A server that is up
+   can still be answering with garbage.
+4. **Install Nix** with flakes enabled, and continue with
+   [Start TMach](#start-tmach), pointing `TMACH_MODEL_URL` at inferzero's
+   `http://127.0.0.1:8971/v1/chat/completions` and `TMACH_MODEL` at `qwen`.
+
 ## Start TMach
 
 From a clone of the repository:
