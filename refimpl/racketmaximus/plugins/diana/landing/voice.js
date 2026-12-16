@@ -84,6 +84,69 @@
     s.classList.toggle('bad', !!bad);
   }
 
+  // ---- the turn clock ------------------------------------------------------
+  // How long a question has been waiting: from the moment it is sent to the
+  // first sound of its answer, or to the written answer when nothing is spoken.
+  // The bar fills against CLOCK_FULL seconds and its colour is the band the
+  // wait is in: under 5 s green, under 10 yellow, under 15 orange, red after.
+  // It ticks only while a question is in flight, so an idle page draws nothing.
+  const CLOCK_FULL = 20;
+  const CLOCK_BANDS = [[5, 'green'], [10, 'yellow'], [15, 'orange']];
+  const clock = { t0: 0, frame: 0, running: false, wrap: null, fill: null, label: null };
+  (() => {
+    const wrap = el('div', 'clock');
+    wrap.id = 'clock';
+    wrap.hidden = true;
+    const track = el('div', 'clock-track');
+    const fill = el('div', 'clock-fill');
+    track.appendChild(fill);
+    const label = el('span', 'clock-label', '');
+    wrap.append(track, label);
+    $('status').before(wrap);
+    Object.assign(clock, { wrap, fill, label });
+  })();
+
+  function clockBand(secs) {
+    for (const [limit, band] of CLOCK_BANDS) if (secs < limit) return band;
+    return 'red';
+  }
+
+  function paintClock(secs, suffix) {
+    clock.fill.style.width = Math.min(100, (secs / CLOCK_FULL) * 100) + '%';
+    clock.wrap.dataset.band = clockBand(secs);
+    clock.label.textContent = secs.toFixed(1) + ' s' + (suffix || '');
+  }
+
+  function startClock() {
+    cancelAnimationFrame(clock.frame);
+    clock.t0 = performance.now();
+    clock.running = true;
+    clock.wrap.hidden = false;
+    clock.wrap.classList.remove('done', 'failed');
+    clock.wrap.removeAttribute('aria-label');
+    const tick = () => {
+      if (!clock.running) return;
+      paintClock((performance.now() - clock.t0) / 1000);
+      clock.frame = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  // how: 'heard' (the first sound played), 'shown' (a written answer and no
+  // speech) or 'failed' (no answer at all). Only the first call counts.
+  function stopClock(how) {
+    if (!clock.running) return;
+    clock.running = false;
+    cancelAnimationFrame(clock.frame);
+    const secs = (performance.now() - clock.t0) / 1000;
+    const suffix = how === 'heard' ? ' to the first word'
+                 : how === 'shown' ? ' to the answer' : ' — no answer';
+    paintClock(secs, suffix);
+    clock.wrap.classList.add('done');
+    clock.wrap.classList.toggle('failed', how === 'failed');
+    clock.wrap.setAttribute('aria-label', 'Waited ' + secs.toFixed(1) + ' seconds' + suffix);
+  }
+
   function headers() {
     const h = { 'Content-Type': 'application/json' };
     if (AUTH === 'bearer') {
@@ -225,6 +288,7 @@
       if (playing) { try { playing.stop(); } catch (_) {} }
       node.start();
       playing = node;
+      stopClock('heard');
     });
   }
 
@@ -274,6 +338,7 @@
     busy = true;
     $('talk').disabled = true; $('send').disabled = true;
     status('Thinking…');
+    startClock();
     stopSpeaking();
     try {
       const r = await fetch(ENDPOINT, {
@@ -288,13 +353,15 @@
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
+        stopClock('failed');
         status(r.status === 401 ? 'Sign in to the console first, then open this page from it.'
                : r.status === 429 ? 'Too many questions — wait a minute and ask again.'
                : (j.error || ('The server answered ' + r.status)), true);
         return;
       }
-      if (j.heard_nothing) { status("I didn't hear anything."); return; }
+      if (j.heard_nothing) { stopClock('failed'); status("I didn't hear anything."); return; }
       show(j);
+      if (!j.audio) stopClock('shown');
       if (j.graph) moveTo(j.graph, j.command === 'back');
       // a graph command ("go back", "two hops") was not a question to the
       // documents, so it stays out of the history the model is shown
@@ -303,6 +370,7 @@
       // not awaited: the next question may be asked while this answer is spoken
       if (j.audio) speakAnswer(j).catch(() => {});
     } catch (e) {
+      stopClock('failed');
       status('Could not reach the server: ' + e.message, true);
     } finally {
       busy = false;
