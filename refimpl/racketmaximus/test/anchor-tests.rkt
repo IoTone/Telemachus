@@ -26,20 +26,21 @@
          "../domain/authz/authz.rkt"
          "../domain/audit/chain.rkt"
          "../domain/audit/anchor.rkt"
-         (only-in "../domain/authz/signing.rkt" bytes->hex hex->bytes ed25519-public-key))
+         (only-in "../domain/authz/pq-signing.rkt" bytes->hex hex->bytes mldsa87-public-key))
 
+;; ML-DSA-87 seeds (ANCHOR-16): the only anchor key there is now
 (define KEY "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb")
 (define OTHER-KEY "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7")
-(define PUB (bytes->hex (ed25519-public-key (hex->bytes KEY))))
+(define PUB (bytes->hex (mldsa87-public-key (hex->bytes KEY))))
 
 (define (with-key k thunk)
-  (define old (tmach-env "ANCHOR_KEY"))
-  (dynamic-wind (lambda () (putenv "TMACH_ANCHOR_KEY" (or k "")))
+  (define old (tmach-env "ANCHOR_PQ_KEY"))
+  (dynamic-wind (lambda () (putenv "TMACH_ANCHOR_PQ_KEY" (or k "")))
                 thunk
                 ;; restored in a dynamic-wind: a failing check raises, and a key
                 ;; leaking into a later test in this file is the trap FLEET-4's
                 ;; `set-cap-for!` case documents.
-                (lambda () (putenv "TMACH_ANCHOR_KEY" (or old "")))))
+                (lambda () (putenv "TMACH_ANCHOR_PQ_KEY" (or old "")))))
 
 (define (fresh)
   (define conn (fresh-db #:migrate? #f))
@@ -81,7 +82,7 @@
     ;; the payload is an ordered LIST, never a hash — the stability trap
     (define payload (string->jsexpr (hash-ref r 'payload)))
     (check-true (list? payload))
-    (check-equal? (list-ref payload 0) "telemachus.anchor.v1")
+    (check-equal? (list-ref payload 0) "telemachus.anchor.v3")
     (check-equal? (list-ref payload 2) 1 "the sequence is inside the signed bytes")
     ;; and a retained copy verifies against the published key
     (define v (anchor-verify-series (retain conn) #:public-key PUB))

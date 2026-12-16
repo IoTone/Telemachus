@@ -109,7 +109,10 @@
     (define ok (parameterize ([current-output-port (open-output-nowhere)]
                               [current-error-port (open-output-nowhere)])
                  (system* (find-executable-path "openssl")
-                          "req" "-x509" "-newkey" "rsa:2048" "-nodes"
+                          ;; ECDSA P-384, the CNSA 1.0 curve: a browser accepts it and
+                          ;; RSA-2048 is below what CNSA allows (Cyberscope S2, Dec 2026).
+                          ;; ML-DSA certificates are not usable by browsers yet.
+                          "req" "-x509" "-newkey" "ec" "-pkeyopt" "ec_paramgen_curve:P-384" "-nodes"
                           "-keyout" (tls-key) "-out" (tls-cert)
                           "-days" "365" "-subj" "/CN=localhost")))
     (unless ok (error 'tls "openssl certificate generation failed"))))

@@ -387,7 +387,7 @@ the [console guide](docs/ui/README.md), the
   hostname
 - An audit log of sign-ins, document reads, and admin actions, chained to
   detect tampering, exportable, and optionally signed for outside safekeeping,
-  with a post-quantum ML-DSA-87 signature beside the Ed25519 one
+  with a post-quantum ML-DSA-87 signature
 - Certificate checks on every outbound HTTPS connection
 - Tools to sign and verify releases with ML-DSA-87, and a software bill of
   materials covering every package in the build, not only the project's own

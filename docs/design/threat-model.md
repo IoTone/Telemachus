@@ -181,7 +181,7 @@ open half, and #282 item 3 closes it by making `t()` escape.
 
 | | |
 |---|---|
-| **Enforced** | entries are hash-chained per org in a sweep (never at insert, which would FORK under two writers), the digest names every column one by one so a field outside it could be edited undetected, and verify checks the hash AND the link. The external anchor is Ed25519, not an HMAC — with a shared secret the verifier could have produced the receipt — and the SERIES is itself chained, so SILENCE is detectable, which is the attack a published chain otherwise has no answer to. `verify` needs neither the server nor the database, because an anchor is worth something precisely when the instance is the suspect. |
+| **Enforced** | entries are hash-chained per org in a sweep (never at insert, which would FORK under two writers), the digest names every column one by one so a field outside it could be edited undetected, and verify checks the hash AND the link. The external anchor is an ML-DSA-87 signature (ANCHOR‑16), not an HMAC — with a shared secret the verifier could have produced the receipt — and the SERIES is itself chained, so SILENCE is detectable, which is the attack a published chain otherwise has no answer to. `verify` needs neither the server nor the database, because an anchor is worth something precisely when the instance is the suspect. |
 | **NOT enforced** | **the chain does not catch a rewrite by anybody who can WRITE the table**, who recomputes every later link — and that is the party an audit most defends against. The retained receipt is what closes it, and the platform cannot verify that somebody else kept one, so no read ever claims they did. |
 
 ## Configuration posture — what the defaults leave off (#282 item 5)

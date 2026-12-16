@@ -6871,7 +6871,7 @@ Built 22 Oct 2026. Migration `0058-anchor-receipts`; `domain/authz/signing.rkt`
 could: LAY‑11's review chain per team and AUD‑10…16's audit chain per org.
 
 ```sh
-racket cli/telemachus-anchor.rkt keygen        # then set TMACH_ANCHOR_KEY
+racket cli/telemachus-anchor.rkt keygen        # then set TMACH_ANCHOR_PQ_KEY (ANCHOR-16)
 raco test test/anchor-tests.rkt test/signing-tests.rkt   # 13 + 7 cases, ten controls
 bash test/server-smoke.sh                       # the "external anchor" block, 24 assertions
 racket cli/telemachus-anchor.rkt verify receipts.jsonl --public-key <hex>
@@ -10628,9 +10628,9 @@ raco test test/tls-tests.rkt   # 9 cases; five controls, all biting
 - Racket's default trust source on macOS is the keychain; in the container it
   is `SSL_CERT_FILE`, which the image sets.
 
-## Post-quantum signatures: receipts and releases (ANCHOR‑11…15, REL‑SIGN‑1…4)
+## Post-quantum signatures: receipts and releases (ANCHOR‑11…16, REL‑SIGN‑1…4)
 
-`domain/authz/pq-signing.rkt` (ML-DSA-87 over libcrypto), `telemachus.anchor.v2`
+`domain/authz/pq-signing.rkt` (ML-DSA-87 over libcrypto), `telemachus.anchor.v3`
 receipts, migration `0083-anchor-pq`, and `scripts/release/{sign,verify,smoke}.sh`.
 
 ```sh
@@ -10646,8 +10646,22 @@ nix shell nixpkgs#openssl nixpkgs#git --command bash scripts/release/smoke.sh
   returned by value from `OSSL_PARAM_construct_*`.
 - **The oracle is the `openssl` CLI**: same public key from the same seed, and
   `pkeyutl -verify -rawin` accepts our signature. Never a recalled vector.
-- **A v2 receipt needs BOTH keys**; with no `TMACH_ANCHOR_PQ_KEY` receipts are v1
-  exactly as before. **v2 → v1 fails verification** (a downgrade).
+- **ANCHOR‑16 (16 Dec 2026): receipts are v3, ML-DSA-87 ONLY, and
+  `domain/authz/signing.rkt` is DELETED** — the owner's rule that a Cyberscope
+  S1/S2 is fixed, never accepted, and EdDSA is not CNSA 2.0. `TMACH_ANCHOR_PQ_KEY`
+  is the only anchor key; `TMACH_ANCHOR_KEY` is read only to warn that it signs
+  nothing. v2 receipts are verified on their ML-DSA half; v1 receipts are walked
+  (sequence, links, payload hash) and listed in `legacy_unchecked`, never
+  `verified`; the openssl procedure for them is in `configuration.md`. Versions
+  only move forward (v3 → v2 or v1 fails). **Nothing in the tree can make a
+  classical signature now**, so `pq-signing-tests.rkt` builds v1/v2 receipts BY
+  HAND, field for field.
+- **Do not write "ed25519" on a code line again**: Cyberscope's CS-SRC-008
+  flagged string literals and trailing comments as well as calls. Prose in
+  `docs/` was not flagged.
+- **`TMACH_TLS=1`'s self-signed certificate is ECDSA P-384** (TLS‑9), not
+  RSA-2048; an existing `cert.pem`/`key.pem` is reused, so delete both to
+  regenerate.
 - **Inside `nix develop` on macOS, `git` is Apple's stub and fails**, so the
   release scripts run under `nix shell nixpkgs#openssl nixpkgs#git`.
 - **The owner generates the release key**; tooling here never does. Until

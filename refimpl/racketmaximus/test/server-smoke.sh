@@ -99,11 +99,11 @@ export TMACH_EGRESS_ALLOW="127.0.0.0/8"
 # believed. Nothing else in the suite sends that header on a throttled route.
 export TMACH_TRUSTED_PROXIES="127.0.0.1"
 # #66: the anchor block needs a signing key in the SERVER's environment — it is
-# read per call, but this process is the one that reads it. A fixed test seed, so
-# the public key in the assertions is stable. The OFF path (no key: `enabled`
+# read per call, but this process is the one that reads it. A fixed ML-DSA-87
+# test seed (ANCHOR-16: the only anchor key), so the public key is stable. The OFF path (no key: `enabled`
 # false, and an emit refused by name) cannot be exercised here, because the key
 # is fixed for the life of the process — it is case 7 of test/anchor-tests.rkt.
-export TMACH_ANCHOR_KEY="${TMACH_ANCHOR_KEY:-4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb}"
+export TMACH_ANCHOR_PQ_KEY="${TMACH_ANCHOR_PQ_KEY:-4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb}"
 # `never`, so the sweep does not emit a receipt in the middle of this run and
 # move the sequence the assertions below count on. The emissions here are the
 # ones this block asks for.
@@ -2073,12 +2073,15 @@ assert "a plain member reaches none of it" "$(curl -s $B/api/metrics -H "Authori
 echo "== the external anchor (#66) =="
 # The public key for the fixed seed exported at the top of this file. An auditor
 # gets this out of band; it is what makes a receipt evidence to somebody who is
-# not this instance's operator.
-ANCHPUB="3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+# not this instance's operator. It is 2,592 bytes of ML-DSA-87, so it is derived
+# by the CLI (no database needed) and handed to `verify` as @file.
+ANCHPUB=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt pubkey)
+printf '%s' "$ANCHPUB" > "$TMACH_DATA_DIR/anchor.pub"
+assert "anchor: the public key is ML-DSA-87 sized (5,184 hex)" "${#ANCHPUB}" "5184"
 AST=$(curl -s "$B/api/admin/anchor" -H "Authorization: Bearer $OP")
 assert "anchor: it is configured on this box"      "$AST" '"enabled":true'
 assert "anchor: ...and publishes its public key"   "$AST" "\"public_key\":\"$ANCHPUB\""
-assert "anchor: ...naming the anchor version"      "$AST" '"anchor_version":"telemachus.anchor.v1"'
+assert "anchor: ...naming the anchor version"      "$AST" '"anchor_version":"telemachus.anchor.v3"'
 # A receipt measures BOTH chains in one artifact (ANCHOR-2). This instance has
 # audit entries for sure; a review chain appears only if a review was decided
 # earlier in this run, so the assertion is on the audit row being present.
@@ -2113,7 +2116,7 @@ print('ok' if [r['seq'] for r in rs]==[2] else 'BAD')")" "ok"
 # THE POINT OF THE WHOLE FEATURE: the retained copy verifies OFFLINE, with no
 # server and no database — an anchor is worth something precisely when the
 # instance is the suspect.
-AVER=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/receipts.jsonl" --public-key "$ANCHPUB" 2>&1)
+AVER=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/receipts.jsonl" --public-key "@$TMACH_DATA_DIR/anchor.pub" 2>&1)
 assert "anchor: a retained series verifies offline"    "$AVER" "self-consistent: yes"
 assert "anchor: ...against the key supplied out of band" "$AVER" "VERIFIED against the key you supplied"
 # and without that key it refuses to call itself verified (ANCHOR-6): a key taken
@@ -2125,9 +2128,9 @@ python3 -c "
 import json
 p='$TMACH_DATA_DIR/receipts.jsonl'
 rs=[json.loads(l) for l in open(p) if l.strip()]
-rs[1]['payload']=rs[1]['payload'].replace('telemachus.anchor.v1','telemachus.anchor.v1 ')
+rs[1]['payload']=rs[1]['payload'].replace('telemachus.anchor.v3','telemachus.anchor.v3 ')
 open('$TMACH_DATA_DIR/tampered.jsonl','w').write(''.join(json.dumps(r)+chr(10) for r in rs))"
-ATAMP=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/tampered.jsonl" --public-key "$ANCHPUB" 2>&1; echo "exit=$?")
+ATAMP=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/tampered.jsonl" --public-key "@$TMACH_DATA_DIR/anchor.pub" 2>&1; echo "exit=$?")
 assert "anchor: an edited retained receipt is refused" "$ATAMP" "PROBLEM at receipt"
 assert "anchor: ...and the verifier exits non-zero"    "$ATAMP" "exit=1"
 # a gap is what suppression looks like from the retainer's side
@@ -2140,7 +2143,7 @@ open('$TMACH_DATA_DIR/gapped.jsonl','w').write(json.dumps(rs[1])+chr(10))"
 # retainer may have started later — so the verdict stays ok and the report says
 # it does not reach the origin. That distinction is the honest one: this file
 # cannot tell "retention began later" from "the earlier ones were suppressed".
-AGAP=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/gapped.jsonl" --public-key "$ANCHPUB" 2>&1)
+AGAP=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/gapped.jsonl" --public-key "@$TMACH_DATA_DIR/anchor.pub" 2>&1)
 assert "anchor: a series that misses its first receipt does not reach the origin" \
   "$AGAP" "reaches origin:  NO"
 assert "anchor: ...and says it cannot tell suppression from late retention" \
@@ -2151,7 +2154,7 @@ assert "anchor: ...and says it cannot tell suppression from late retention" \
 # cron job the answer has to be no — exiting 0 there is a monitor reporting
 # success for retaining nothing at all.
 : > "$TMACH_DATA_DIR/none.jsonl"
-ANONE=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/none.jsonl" --public-key "$ANCHPUB" 2>&1; echo "exit=$?")
+ANONE=$(DATABASE_URL="" racket cli/telemachus-anchor.rkt verify "$TMACH_DATA_DIR/none.jsonl" --public-key "@$TMACH_DATA_DIR/anchor.pub" 2>&1; echo "exit=$?")
 assert "anchor: an empty retained file says there is nothing to verify" \
   "$ANONE" "nothing to verify"
 assert "anchor: ...and is not reported as a pass"  "$ANONE" "exit=1"

@@ -1,20 +1,22 @@
 #lang racket/base
 
-;; domain/authz/pq-signing.rkt — ML-DSA-87 (FIPS 204) over libcrypto, for the
-;; anchor receipts' second signature (ANCHOR-11…15).
+;; domain/authz/pq-signing.rkt — ML-DSA-87 (FIPS 204) over libcrypto: the ONLY
+;; signature anchor receipts carry (ANCHOR-16, which replaced ANCHOR-11's dual
+;; signature).
 ;;
 ;; WHY. NSA's PP-26-4956 names EdDSA as not approved under CNSA 2.0 and asks
 ;; for ML-DSA-87 for signatures "in any use case". Anchor receipts are the one
 ;; place this platform signs something meant to be checked YEARS later, which
-;; is exactly the exposure a future quantum adversary has: an Ed25519 receipt
-;; could be forged after the fact. A receipt that carries both signatures stays
-;; sound while either algorithm holds.
+;; is exactly the exposure a future quantum adversary has: a classically signed
+;; receipt could be forged after the fact. ANCHOR-11 kept the classical
+;; signature beside this one for existing retainers; ANCHOR-16 removed it, so a
+;; v3 receipt is signed with ML-DSA-87 alone and nothing here signs classically.
 ;;
 ;; WHERE THE KEY COMES FROM. A 32-byte seed (ML-DSA's xi), 64 hex characters in
 ;; `TMACH_ANCHOR_PQ_KEY`, from which OpenSSL derives the key pair
-;; deterministically. Its own variable rather than derived from the Ed25519
-;; seed: deriving one key from another is a construction somebody would have to
-;; review, and two independent keys need none.
+;; deterministically. It keeps the PQ name although it is now the only anchor
+;; key, so a seed made for the retired classical key can never be read as an
+;; ML-DSA one: the two variables never hold the same kind of thing.
 ;;
 ;; THE FFI. ML-DSA has no `EVP_PKEY_*` integer id, so the key is built by name
 ;; through `EVP_PKEY_fromdata` with a `seed` parameter. Two things crashed the
@@ -31,10 +33,9 @@
 ;; derives from the same seed, and its verification of our signature.
 
 (require ffi/unsafe ffi/unsafe/define openssl/libcrypto racket/random racket/string
-         (only-in "../../config.rkt" tmach-env)
-         (only-in "signing.rkt" hex->bytes bytes->hex))
+         (only-in "../../config.rkt" tmach-env))
 
-(provide anchor-pq-seed anchor-pq-enabled?
+(provide anchor-pq-seed anchor-pq-enabled? bytes->hex hex->bytes
          mldsa87-public-key mldsa87-sign mldsa87-verify? mldsa87-generate-seed
          MLDSA87-SEED-BYTES MLDSA87-PUBLIC-KEY-BYTES MLDSA87-SIGNATURE-BYTES
          MLDSA87-NAME)
@@ -72,6 +73,20 @@
 (define (need-libcrypto!)
   (unless libcrypto
     (error 'pq-signing "libcrypto is unavailable; run under `nix develop` or the nix-built package")))
+
+;; Hex both ways. Here since the classical signing module that used to own them
+;; was removed (ANCHOR-16); the anchor code is their only other asker.
+(define (bytes->hex bs)
+  (apply string-append
+         (for/list ([b (in-bytes bs)]) (if (< b 16) (format "0~x" b) (format "~x" b)))))
+
+(define (hex->bytes s)
+  (define t (string-trim s))
+  (unless (even? (string-length t)) (error 'pq-signing "hex string has an odd length"))
+  (list->bytes
+   (for/list ([i (in-range 0 (string-length t) 2)])
+     (or (string->number (substring t i (+ i 2)) 16)
+         (error 'pq-signing "not a hex string")))))
 
 (define (check-seed! seed)
   (unless (and (bytes? seed) (= MLDSA87-SEED-BYTES (bytes-length seed)))
@@ -115,7 +130,8 @@
   (unless ctx (error 'pq-signing "EVP_MD_CTX_new failed"))
   (dynamic-wind void (lambda () (proc ctx)) (lambda () (EVP_MD_CTX_free ctx))))
 
-;; seed -> the 2,592-byte public key. Derived, never stored (signing.rkt's rule).
+;; seed -> the 2,592-byte public key. Derived, never stored: a public key kept
+;; beside the seed is a second copy that can disagree with it.
 (define (mldsa87-public-key seed)
   (with-private seed
     (lambda (pkey)
@@ -173,6 +189,7 @@
     [(regexp-match? #px"^[0-9a-fA-F]{64}$" (string-trim raw)) (hex->bytes (string-trim raw))]
     [else (raise-user-error
            (string-append "TMACH_ANCHOR_PQ_KEY must be 64 hex characters (a 32-byte ML-DSA-87 seed). "
-                          "Generate one with `racket cli/telemachus-anchor.rkt keygen-pq`."))]))
+                          "It is NOT a passphrase: generate one with "
+                          "`racket cli/telemachus-anchor.rkt keygen`."))]))
 
 (define (anchor-pq-enabled?) (and (anchor-pq-seed) #t))
