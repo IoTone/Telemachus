@@ -12,8 +12,12 @@ Any engine with those paths is usable by configuration. This page holds a
 recipe for each engine **that has been run**, with the date and the box, and
 the tool for measuring your own.
 
+Which engine to choose for a given machine, with the measurements from each
+box side by side, is in [voice-deployment-guide.md](voice-deployment-guide.md).
+
 **An engine not listed here has not been tried.** Speech in the browser is
-named in the design and has no recipe yet.
+named in the design and has no recipe yet; what is known is in the guide's
+"In the browser" section.
 
 ## The shell
 
@@ -85,7 +89,12 @@ driver 595, whisper.cpp 1.9.5 from nixpkgs.
   against 9 s on the 8-core CPU. A spoken question took 250–570 ms to transcribe.
 - **Piper and Kokoro run on the CPU there.** nixpkgs' torch has no CUDA.
   Kokoro took 0.6–2.1 s for a one-sentence answer, which is acceptable for a
-  spoken reply.
+  spoken reply. Piper took 0.15–0.31 s for the same first piece (20 Dec), which
+  brought a public kendo answer from 3.4–4.0 s to 1.9–2.8 s;
+  `STAGE_SPEECH=piper` selects it.
+- **Nothing else may hold the card.** With another service holding 6.9 GB,
+  ollama put 8 of qwen2.5:7b's 29 layers on the GPU and answers took 15–18 s
+  instead of 3.5 s, with every check green.
 - **The chat model is ollama's**, on the GPU through ollama's own CUDA. With
   `qwen2.5:7b` and bge-m3 on the same card, a spoken Pickleball question took
   1.7–3.8 s end to end.
@@ -266,6 +275,12 @@ that uses them, from the checkout it is run in:
 | State | `~/tmach-stage/`: pidfiles, logs, `credentials`, `token`, both files mode 600 |
 
 `status` reports what is up and `stop` stops what the script started.
+
+**TMach speaks with Kokoro unless `STAGE_SPEECH=piper`.** Both engines start
+either way, so switching is a restart of TMach. `STAGE_SPEECH_VOICE` and
+`STAGE_SPEECH_VOICE_JA` change the voices; the defaults follow the engine
+(`af_heart` and `jf_alpha` for Kokoro, `en_US-lessac-medium` and
+`ja_JP-hi_fi_captain-medium` for Piper).
 
 **Transcription can come from an engine the script does not start.** Set
 `STAGE_TRANSCRIBE_URL` to its `/v1/audio/transcriptions` and

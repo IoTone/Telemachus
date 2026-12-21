@@ -1,0 +1,307 @@
+# Choosing hardware and engines for voice
+
+This guide is for deciding how to lay out a voice deployment: which machine
+runs which engine, and what that costs in speed and in sound. It is built
+from three machines we have measured, not from vendor figures. How to install
+each engine is in [voice-engines.md](voice-engines.md); this page says which
+one to pick.
+
+Every figure here is one machine's measurement on one day. Use them to compare
+choices, not as a promise for your hardware.
+
+## The short answer
+
+| You have | Chat model | Speech to text | Speech out | A spoken answer starts in |
+|---|---|---|---|---|
+| An Apple Silicon Mac | ollama (or the Ollama app), MLX build of the voice model | MLX Whisper or whisper.cpp | Piper for speed, Kokoro for sound | 1.1–1.8 s (loop on loopback) |
+| An NVIDIA card, 12 GB or more | ollama, CUDA | whisper.cpp, Vulkan | Piper for speed, Kokoro for sound | 1.9–2.8 s with Piper, 3.4–4.0 s with Kokoro (through an SSH tunnel) |
+| An Intel Arc card | **inferzero**, not ollama | Qwen3-ASR inside inferzero | Piper or Kokoro on the CPU | 2.1–2.3 s median (Kokoro) |
+
+The two choices that matter most:
+
+1. **The chat model must fit on the GPU, every layer of it.** A model that
+   spills to the CPU is several times slower and still answers correctly, so
+   nothing reports it. See [Things that cost speed silently](#things-that-cost-speed-silently).
+2. **Piper or Kokoro.** On a machine whose speech runs on the CPU (every Linux
+   box we have), Kokoro takes 1–2 s to speak a first sentence and Piper
+   0.15–0.3 s. Kokoro sounds noticeably more natural. This is a choice about
+   your audience, and the stage lets you switch with one setting.
+
+## The three machines
+
+| | Mac | red5buntu | whatthenuc |
+|---|---|---|---|
+| Hardware | Apple M5 Pro, 48 GB unified memory | RTX 3080 Ti 12 GB, 8 cores, 31 GB RAM | Intel NUC 12, Arc A770M 16 GB (Resizable BAR on) plus Iris Xe, 30 GB RAM |
+| OS | macOS | Ubuntu 22.04, driver 595 | Ubuntu 24.10, kernel 6.11, `i915`, Mesa 24.2.8 |
+| Chat engine | ollama | ollama 0.30.7, CUDA | inferzero `186e904da621` |
+| Chat model | qwen2.5:7b-instruct; qwen3.5:4b-mlx for Diana's device | qwen2.5:7b (4.4 GiB) | Qwen3.5 9B `UD-Q4_K_XL` (6.1 GB) |
+| Embeddings | bge-m3 on ollama | bge-m3 on ollama (0.6 GiB) | bge-m3 on ollama, Vulkan |
+| Speech to text | whisper.cpp or MLX Whisper, large-v3-turbo | whisper.cpp, Vulkan (1.8 GB of the card) | Qwen3-ASR 1.7B in inferzero (3.7 GB) |
+| Speech out | Piper or Kokoro, CPU | Piper or Kokoro, CPU | Kokoro, CPU (Piper not measured there) |
+
+## Speech out: Piper or Kokoro
+
+Both run on the CPU on every machine we have. nixpkgs' torch has no CUDA
+build, and on the Mac Kokoro on the GPU (`KOKORO_DEVICE=mps`) was about twice
+as slow as on the CPU.
+
+| | Piper | Kokoro |
+|---|---|---|
+| Speed | about 1/30–1/40 of real time | about 1/10 of real time |
+| First sentence, Mac | 0.14–0.24 s | 0.62–1.02 s |
+| First piece, red5buntu | 0.15–0.31 s | 1.0–2.0 s, 6 s cold |
+| First sentence, Arc box | not measured | 1.26–1.33 s |
+| Sound | plainer, more mechanical | more natural |
+| Sample rate | 22.05 kHz | 24 kHz |
+| Default voices | `en_US-lessac-medium`, `ja_JP-hi_fi_captain-medium` | `af_heart`, `jf_alpha` |
+| Japanese readings | | not always right: 四号棟 read *yon gō mune* |
+
+**Pick Piper** when the delay matters more than the voice: a demo where
+people are waiting, a slow CPU, or many people asking at once. **Pick Kokoro**
+when the voice is the product and a second more is acceptable. Listen to both
+in your own languages before choosing: `calibrate-voice.rkt --keep <dir>`
+saves what each one said.
+
+On the stage the choice is one setting, and both engines run whichever you
+pick, so switching is a restart of TMach only:
+
+```sh
+STAGE_SPEECH=piper scripts/stage-voice.sh start    # or kokoro, the default
+```
+
+`STAGE_SPEECH_VOICE` and `STAGE_SPEECH_VOICE_JA` change the voices. Outside
+the stage, set `TMACH_SPEECH_URL`, `TMACH_SPEECH_MODEL`, `TMACH_SPEECH_VOICE`
+and `TMACH_SPEECH_VOICE_JA` to the engine you chose.
+
+## Chat: what decides the wait
+
+A spoken answer cannot start until the model has read the whole prompt, so
+**prompt speed** sets the delay more than generation speed does. Diana's
+prompt is about 1,930 tokens; a corpus question with its passages is of the
+same order.
+
+| Machine and engine | Generation | Prompt | Reading Diana's prompt |
+|---|---|---|---|
+| Arc A770M, inferzero, Qwen3.5 9B | 46 tok/s | 1,379 tok/s | ~1.4 s |
+| Arc A770M, llama.cpp SYCL | 29 tok/s | 989 tok/s | ~2.0 s |
+| Arc A770M, llama.cpp Vulkan | 30 tok/s | 384 tok/s | ~5 s |
+| Arc A770M, ollama 0.19 Vulkan | 8 tok/s, **wrong answers** | 59 tok/s | ~33 s |
+| Mac, ollama, qwen3.5:4b-mlx | 71 tok/s | | first word 0.04 s (text), 0.43 s (tool call) |
+| Mac, ollama, qwen3.5:9b | 49 tok/s | | first word 0.9 s (text), 1.18 s (tool call) |
+| red5buntu, ollama CUDA, qwen2.5:7b, all layers on the GPU | | | a corpus answer written in 0.7–1.1 s |
+
+A cold model costs about 2 s more: 2.9 s for a model call with Diana's prompt
+cold against 0.6 s warm (0.9 s loading, 1.5 s reading the prompt). ollama
+unloads a model after five idle minutes. Its OpenAI endpoint ignores
+`keep_alive`, so only `OLLAMA_KEEP_ALIVE` on the ollama server keeps it loaded;
+on a Linux service that is `sudo systemctl edit ollama`.
+
+Which model answers best is a separate question from which is fastest
+(VAG‑25): qwen2.5:7b sometimes answers an English question in another
+language, and 14b is right in English at about 1 s more per warm turn. On the
+Mac, qwen3.5:9b-mlx narrated instead of calling tools and was dropped.
+
+## Speech to text
+
+| Machine and engine | Transcribe a spoken question | Error rate on synthetic speech |
+|---|---|---|
+| Mac, MLX Whisper large-v3-turbo | 0.50–0.56 s | 1.1% of words (EN), 1.6–2.1% of characters (JA) |
+| Mac, whisper.cpp large-v3-turbo | 0.48–0.84 s | 2.3% (EN), 1.6–2.1% (JA) |
+| red5buntu, whisper.cpp Vulkan | 0.25–0.57 s; a 5 s clip in 0.85 s, against 9 s on the CPU | not measured |
+| Arc A770M, Qwen3-ASR in inferzero | 0.28–0.35 s | 0.0% (EN), 1.0% (JA) |
+
+All error rates are on speech a synthesiser made, so they are a floor; nobody
+has measured a person speaking into a microphone yet.
+
+On the Arc box Whisper takes about 9.8 GB of card memory and does not fit
+beside the chat model and bge-m3; Qwen3-ASR takes about 3.7 GB.
+
+## Measurements, whole answer
+
+### Mac (Apple M5 Pro, 5 and 7 Dec 2026)
+
+From the end of speech to the first audible word, eight utterances per
+language, everything on loopback (`calibrate-voice.rkt`):
+
+| Recogniser | Speech out | English, mean / worst | Japanese, mean / worst |
+|---|---|---|---|
+| MLX Whisper | Piper | 1.17 / 1.36 s | 1.38 / 2.08 s |
+| whisper.cpp | Piper | 1.09–1.48 / 1.36–2.17 s | 1.32–1.78 / 1.99–2.65 s |
+| MLX Whisper | Kokoro | 1.65 / 2.29 s | 1.94 / 3.03 s |
+| whisper.cpp | Kokoro | 1.58 / 1.89 s | 2.26 / 3.94 s |
+
+A whole device turn for Diana was 3.9 s cold and 1.9 s after `/warm`.
+
+### red5buntu (RTX 3080 Ti, 9 and 20 Dec 2026)
+
+A Pickleball question spoken end to end took 1.7–3.8 s (9 Dec).
+
+On 20 Dec, a typed question to the public kendo page (`/ask` with
+`speak_first`), timed from a Mac through an SSH tunnel, so every figure
+includes the round trip to the box:
+
+| | Before the GPU fix | After, Kokoro | After, Piper |
+|---|---|---|---|
+| Find the passages | 2–5 s | ~0.22 s | 0.21–0.26 s (one cold 1.9 s) |
+| Write the answer | ~10 s | 0.7–1.0 s | 0.73–1.1 s |
+| Speak the first piece | 1.4–1.9 s | 1.0–2.0 s | 0.15–0.31 s |
+| Total | 15–18 s | 3.4–4.0 s | 1.9–2.8 s (first question 4.0 s) |
+
+With Piper, three English answers took 3.97, 1.93 and 2.07 s and three
+Japanese answers 2.20, 2.48 and 2.77 s. "Before the GPU fix" is the box with a
+3D-generation service holding 6.9 GB of the card, so only 8 of qwen2.5:7b's
+29 layers fitted on the GPU; stopping that service is the whole difference.
+
+### whatthenuc (Arc A770M, 15 Dec 2026)
+
+`calibrate-voice.rkt`, Qwen3-ASR and Qwen3.5 9B in inferzero, Kokoro:
+
+| Language | Transcribe | First sentence | Speak it | Loop, mean | Loop, worst |
+|---|---|---|---|---|---|
+| English | 0.28 s | 0.56 s | 1.33 s | 2.17 s | 4.91 s |
+| Japanese | 0.35 s | 0.59 s | 1.26 s | 2.21 s | 3.33 s |
+
+Ten Japanese kendo questions through `/ask` on the box: 10 of 10 answered in
+Japanese with the expected fact and a citation, twice, median 2.1–2.3 s. A
+15-minute soak of chat, streamed Japanese, transcription and embeddings
+finished 1,571 requests with no failure.
+
+Speaking took more than half of that loop. Piper on the same box would
+probably bring it under 1.5 s; that has not been measured.
+
+### Comparing them fairly
+
+- The red5buntu figures include an SSH tunnel and the Arc and Mac figures do
+  not.
+- The Arc box runs a 9B model and red5buntu a 7B one.
+- Kokoro is the slowest step on both Linux boxes. Compare like with like:
+  Kokoro on red5buntu (3.4–4.0 s) against Kokoro on the Arc box (2.1–2.3 s).
+
+The Arc box is faster mainly because inferzero reads a prompt about three
+times faster than llama.cpp's best build on the same card, and because one
+engine holds chat and speech to text with nothing else on the card.
+
+## Things that cost speed silently
+
+Each of these left a box answering correctly and several times slower, with
+every health check green.
+
+- **Something else on the GPU.** red5buntu went from 3.5 s to 15–18 s because
+  another service held 6.9 GB of the card. ollama then loads only some layers
+  on the GPU and runs the rest on the CPU. Check that every layer is on the
+  GPU: ollama's log says `offloaded 29/29 layers to GPU` for qwen2.5:7b, and
+  `nvidia-smi --query-compute-apps=pid,used_memory --format=csv` shows what
+  else holds memory.
+- **A model unloaded after five idle minutes.** The first question after a
+  pause costs 2–3 s more. Set `OLLAMA_KEEP_ALIVE` on the ollama service.
+- **whisper.cpp falling back to the CPU.** About ten times slower.
+  `stage-voice.sh status` prints the device whisper.cpp chose.
+- **ollama on an Intel Arc card.** Its Vulkan build answers garbage there, and
+  slowly. A server-is-up check passes; read an answer.
+- **The iGPU instead of the discrete card.** With an Iris Xe beside the Arc,
+  pin the card (`GGML_VK_VISIBLE_DEVICES`, `ONEAPI_DEVICE_SELECTOR`).
+
+## Higher-quality speech engines (not yet measured)
+
+Kokoro is the best of the small CPU voices. The step up is a GPU speech model
+of 0.5 to 3 billion parameters. None of these has been run on our machines;
+this is the list to trial, not a result.
+
+| Model | Licence | Languages | Notes |
+|---|---|---|---|
+| Chatterbox (Resemble AI) | MIT | English; a newer multilingual release | Natural prosody, an emotion control, voice cloning. The cleanest licence for an MIT product. |
+| CosyVoice 2 (Alibaba) | Apache-2.0 | Many, Japanese included | Built for streaming. The one candidate that covers our `ja` voice as well. |
+| Orpheus (Canopy Labs) | Llama licence (built on Llama 3.2 3B) | English mainly | Very expressive. Needs a good GPU to keep pace with real time. |
+| Dia (Nari Labs) | Apache-2.0 | English | Strong at dialogue, less steady as a single assistant voice. |
+| Style-Bert-VITS2 | AGPL-3.0 code; weights vary by voice | Japanese mainly | Known for good Japanese voices. Check each voice's licence. |
+| XTTS-v2, Fish Speech / OpenAudio, F5-TTS | Non-commercial weights | Several | Ruled out by licence. |
+
+What changes if we move up:
+
+- **They need the GPU.** On a 12 GB card a speech model competes with the chat
+  model for memory, which is the modly lesson again. The Mac (48 GB) and the
+  A770M (16 GB) have room; on red5buntu, speech belongs on another card or box.
+- **They are slower than Kokoro.** Sending the answer a sentence at a time
+  (VAG‑37) hides most of it, so the figure to measure is time to the first
+  spoken word, as everywhere else in this guide.
+- **TMach needs OpenAI's `/v1/audio/speech` returning WAV.** Community
+  servers with that API exist for Chatterbox and Orpheus; their upkeep has not
+  been checked. A passing engine becomes a third `STAGE_SPEECH` option.
+
+The first trial is Chatterbox (English) and CosyVoice 2 (both languages) on
+the Mac, timed with `calibrate-voice.rkt` and scored as in "Accuracy" below.
+
+## In the browser (not yet measured)
+
+Speech and chat can run in the page, on WebGPU with a WebAssembly fallback.
+Audio then never leaves the device and costs the server nothing.
+
+**What exists.** TMach has the design (placements B and C, VAG‑16 and VAG‑17)
+and no code: nothing in TMach runs a model in the browser yet. The working
+example is **langpop-server**, which runs, through transformers.js:
+
+| Part | Model | WebGPU download | WASM download |
+|---|---|---|---|
+| Speech to text | Whisper base (`whisper-base.en` for English) | about 206 MB (fp32 encoder, q4 decoder) | about 77 MB (q8) |
+| Speech out | Kokoro-82M | | |
+
+Its workers are in `priv/static/workers/` and its pinned revisions in
+`LangpopWeb.VoicePack`. No timings were recorded there either.
+
+**Chat in the browser** means a small model: Qwen2.5 or Qwen3 at 0.5 to 3B,
+Llama 3.2 1B or 3B, through WebLLM or transformers.js. Quality falls with
+size, so a browser answer has to be scored, not only timed.
+
+**Devices to measure**, which are the ones our users carry:
+
+| Device | Browser | Notes |
+|---|---|---|
+| iPhone (recent model) | Safari, and Chrome (both are WebKit on iOS) | WebGPU is new in Safari; a tab's memory limit is the likely ceiling on model size. |
+| Samsung Galaxy (recent model) | Chrome | WebGPU on Android depends on the GPU driver. |
+| MacBook (Apple Silicon) | Chrome | The upper bound for a browser; compare it with the native figures for the same Mac above. |
+
+For each device record: the model and its download size, first-load time,
+whether WebGPU or WASM ran, speech-to-text time per second of audio, chat
+time to first token and tokens per second, speech-out time to first audio,
+and the accuracy figures below. The page must be served over https (or
+`localhost`): browsers allow the microphone, WebGPU and the model cache only
+there.
+
+## Accuracy (not measured yet)
+
+Every figure above is a time. The only quality check so far is reading the
+ten kendo-ja answers by eye. These are the scores to add, the same set on
+every box and every browser:
+
+- **Speech to text: word error rate** (character error rate for Japanese)
+  over a fixed set of recorded questions with reference transcripts, in both
+  languages, including the corpus's own terms.
+- **Chat: answer score.** A fixed question set where each answer has the
+  facts it must contain and the language it must be in; scored as the share
+  answered correctly. For corpus questions, also whether the citations name a
+  passage that holds the answer.
+- **Speech out: intelligibility by round trip.** Synthesise each answer,
+  transcribe it with Whisper large-v3 on a server, and take the word error
+  rate against the text. This catches mispronounced names and dropped words.
+- **Speech out: naturalness.** No automatic score stands in for listeners. A
+  short blind listening test (each voice rated 1 to 5 by a few people) is the
+  honest measure, and is what separates Kokoro from Piper.
+
+A result row is then: box or device, engines, time to first spoken word,
+word error rate, answer score, round-trip error rate, and listening score.
+
+## Deciding for a new machine
+
+1. **Count the card's memory.** Chat model + bge-m3 (0.6–1.2 GB) + speech to
+   text (whisper.cpp large-v3-turbo about 1.6–1.8 GB on the card, Qwen3-ASR
+   about 3.7 GB) must all fit, with nothing else on the card. 12 GB holds a 7B
+   model with all three; 16 GB holds a 9B or a 4-bit 14B.
+2. **Choose the chat engine by vendor.** NVIDIA: ollama with CUDA. Apple: ollama
+   or MLX. Intel Arc: inferzero, with llama.cpp SYCL as the fallback; never
+   ollama for chat.
+3. **Measure prompt speed**, not only generation. Below about 1,000 tok/s a
+   spoken answer waits more than two seconds for the model alone.
+4. **Choose Piper or Kokoro** by how the voice must sound, then confirm the
+   figure with `calibrate-voice.rkt` on that box.
+5. **Run the corpus check** in each language you will serve (for example the
+   ten kendo-ja questions) and read the answers.
