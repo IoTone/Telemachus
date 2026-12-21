@@ -17,7 +17,7 @@ choices, not as a promise for your hardware.
 | An NVIDIA card, 12 GB or more | ollama, CUDA | whisper.cpp, Vulkan | Piper for speed, Kokoro for sound | 1.9–2.8 s with Piper, 3.4–4.0 s with Kokoro (through an SSH tunnel) |
 | An Intel Arc card | **inferzero**, not ollama | Qwen3-ASR inside inferzero | Piper or Kokoro on the CPU | 2.1–2.3 s median (Kokoro) |
 | A browser with WebGPU (the visitor's own device) | Qwen 3.5 through WebLLM; 4B for accuracy | Whisper base | Kokoro on WebGPU (not on WebAssembly: slower than real time) | not measured end to end yet; on a Mac, first token 0.17 s with 4B, a sentence synthesised at 0.09× real time |
-| A low-end phone (4 GB, Mali-class GPU) | none in the browser: 0.86 tok/s with 0.8B | the server's | the server's (WebGPU speech ran out of memory; WebAssembly is 7.7× real time) | use it as a thin client |
+| A phone (Galaxy A25 and iPhone 14 Pro, measured) | none in the browser: 0.86 tok/s with 0.8B | the server's | the server's (WebGPU speech ran out of memory on both; WebAssembly too slow or hung) | use it as a thin client |
 
 The two choices that matter most:
 
@@ -382,6 +382,34 @@ resolved it (a reload in a fresh tab cleared it), and a failed model load
 used to leave its worker running, so retries piled up workers holding GPU
 memory; the page now ends the worker when a load fails.
 
+### Measured: an iPhone (21 Dec 2026)
+
+iPhone 14 Pro (A16, 6 GB), iOS 26.7, Safari 26.6. WebGPU is present, with
+half precision and a **1 GB** buffer limit. Driven from the Mac with
+`safaridriver` (Web Inspector and Remote Automation on, Auto-Lock off) over a
+Cloudflare quick tunnel, because iOS has no `adb reverse`.
+
+| Test | Result |
+|---|---|
+| Chat, Qwen 3.5 0.8B, WebGPU | the model loads; the run then ends at the first answer, three times out of three. The phone wrote no memory kill for these, so the cause is not established. |
+| Speech, WebGPU (Kokoro fp32 + Whisper base) | **iOS killed the tab for memory** ("highwater") at 116,386 pages, about **1.8 GB**, while loading both |
+| Speech, WebAssembly (q8) | both models load, then the first sentence did not finish in 13 minutes; stopped as hung. The page is not cross-origin isolated, so the runtime has one thread. |
+
+The ceiling that matters on an iPhone is **Safari's memory limit per tab**,
+about 1.8 GB on this phone, and on Apple hardware the GPU's buffers count
+against it. A page that loads a speech engine and a recogniser together goes
+over it, as the 4 GB Galaxy did.
+
+What the two phones say together: **today a phone is a thin client.** Chat and
+speech in the browser work on a laptop-class GPU (the Mac above) and not on
+either phone. Making a phone work would mean loading one model at a time and
+using smaller weights (q4/q8 on WebGPU, which these runtimes support), then
+measuring again; that is a follow-up, not a setting.
+
+The first iPhone failure was different and is worth knowing: with Auto-Lock on,
+Safari was suspended when the screen locked, and the remote session ended.
+The phone's jetsam log showed the page `suspended`, not killed.
+
 ### Measured: this Mac's server models on the same set
 
 `test/calibrate-accuracy.py`, ollama on the M5 Pro, Qwen 3.5 with thinking
@@ -403,9 +431,8 @@ same 4B model scores 16/16 on the server and in the browser.
 
 ### Still to measure
 
-- iPhone (Safari): reached through `safaridriver` with Web Inspector and Remote
-  Automation on; the session ended twice after the model loaded, so the phone
-  must stay unlocked and untouched for a run. Not measured yet.
+- Both phones again once the page loads one model at a time with smaller
+  weights; and a cross-origin-isolated page, so WebAssembly gets threads.
 - red5buntu and whatthenuc: `calibrate-accuracy.py` against their chat and
   speech endpoints.
 - The listening test with a real voice, on every device: so far only the
