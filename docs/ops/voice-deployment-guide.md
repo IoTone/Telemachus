@@ -17,6 +17,7 @@ choices, not as a promise for your hardware.
 | An NVIDIA card, 12 GB or more | ollama, CUDA | whisper.cpp, Vulkan | Piper for speed, Kokoro for sound | 1.9–2.8 s with Piper, 3.4–4.0 s with Kokoro (through an SSH tunnel) |
 | An Intel Arc card | **inferzero**, not ollama | Qwen3-ASR inside inferzero | Piper or Kokoro on the CPU | 2.1–2.3 s median (Kokoro) |
 | A browser with WebGPU (the visitor's own device) | Qwen 3.5 through WebLLM; 4B for accuracy | Whisper base | Kokoro on WebGPU (not on WebAssembly: slower than real time) | not measured end to end yet; on a Mac, first token 0.17 s with 4B, a sentence synthesised at 0.09× real time |
+| A low-end phone (4 GB, Mali-class GPU) | none in the browser: 0.86 tok/s with 0.8B | the server's | the server's (WebGPU speech ran out of memory; WebAssembly is 7.7× real time) | use it as a thin client |
 
 The two choices that matter most:
 
@@ -356,6 +357,31 @@ What these say:
 left the executor `paused`. With the 0.8B model the same check answered
 "Aniko" for "Aiko": a wiring check needs the 2B model or larger.
 
+### Measured: a low-end Android phone (21 Dec 2026)
+
+Samsung Galaxy A25 5G (SM-A253Z): MediaTek Dimensity 6100+, Mali-G57 (Arm
+Valhall), about 4 GB of memory, Android 15, Chrome 159. WebGPU is present,
+with half precision and a 2 GB buffer limit. Reached over USB with
+`adb reverse`, so `localhost` made the page a secure context with no tunnel.
+
+| Test | Result |
+|---|---|
+| Chat, Qwen 3.5 0.8B, WebGPU | 11/16 correct; first token 5.8 s; prompt 12 tok/s; reply **0.86 tok/s**; load 27 s from cache |
+| Speech, WebGPU (Kokoro fp32 + Whisper base) | **the tab was killed for memory** while loading both, twice |
+| Speech, WebAssembly (q8) | Kokoro **7.7×** real time, 31 s for the first sentence; Whisper 3.3× real time; round-trip error 2.1% |
+
+So on a phone of this class nothing runs in the browser at a usable speed:
+a one-sentence answer takes over ten seconds to write, and a sentence takes
+eight times its own length to speak. **Such a phone should be a thin client**
+(placement A, the server's speech and chat). The models are as accurate here
+as on the Mac; only the speed differs.
+
+Two operational findings from getting there: Chrome on the phone cached a
+failed lookup of `huggingface.co` for several minutes while the phone itself
+resolved it (a reload in a fresh tab cleared it), and a failed model load
+used to leave its worker running, so retries piled up workers holding GPU
+memory; the page now ends the worker when a load fails.
+
 ### Measured: this Mac's server models on the same set
 
 `test/calibrate-accuracy.py`, ollama on the M5 Pro, Qwen 3.5 with thinking
@@ -377,9 +403,9 @@ same 4B model scores 16/16 on the server and in the browser.
 
 ### Still to measure
 
-- iPhone (Safari) and a Samsung Galaxy (Chrome): open
-  `/beta/bundle/browser-worker/` over https (the stage tunnel), run both
-  automatic tests and the listening test, and paste the results record here.
+- iPhone (Safari): reached through `safaridriver` with Web Inspector and Remote
+  Automation on; the session ended twice after the model loaded, so the phone
+  must stay unlocked and untouched for a run. Not measured yet.
 - red5buntu and whatthenuc: `calibrate-accuracy.py` against their chat and
   speech endpoints.
 - The listening test with a real voice, on every device: so far only the

@@ -92,7 +92,13 @@ async function loadChat() {
   const t0 = performance.now();
   const onProgress = (p) => showLoad(`chat model ${id}`, p.progress);
   if (engine) await engine.reload(id);
-  else engine = await CreateWebWorkerMLCEngine(new Worker(new URL("./workers/brain.worker.js", import.meta.url), { type: "module" }), id, { initProgressCallback: onProgress });
+  else {
+    // a load that fails (a dropped download, a refused fetch) must take its worker with it,
+    // or every retry starts another one and the old ones keep their GPU memory
+    const w = new Worker(new URL("./workers/brain.worker.js", import.meta.url), { type: "module" });
+    try { engine = await CreateWebWorkerMLCEngine(w, id, { initProgressCallback: onProgress }); }
+    catch (e) { w.terminate(); showLoad("", 1); throw e; }
+  }
   engineModel = id; showLoad("", 1);
   return { model: id, load_s: r3(secs(t0)) };
 }
