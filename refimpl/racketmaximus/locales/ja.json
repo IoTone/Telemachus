@@ -5332,6 +5332,10 @@
       "text": "SDK の init! フックで登録された、カスタマイズ済みのベータ申込フロー（founders プログラム）。",
       "hash": "42373b624500e7a17676cf53acc366340197d2dc"
     },
+    "doc.plugin.browser-worker": {
+      "text": "訪問者自身の GPU で WebGPU を使ってモデルを動かすページ。Bench タブはデバイス上でチャット、聞き取り、音声合成の速さと正確さを測り、Worker タブは通常のワーカー通信で fleet から infer.chat ジョブを引き受けます（VAG-17）。ブラウザ内のランタイムが読み込むホストを加えた「models」ページポリシーで配信されます。",
+      "hash": "82ba2dbc2dc8fdc1f832e4bc1ba38b405e187220"
+    },
     "doc.plugin.diana": {
       "text": "携帯型音声アシスタント（DianaCardputer）がホスト型モデルの代わりに使うルート。録音またはテキストからの 1 ターンを、デバイス自身のツールを渡したまま処理し、返答を音声にする。",
       "hash": "4267e4d399f9e592a96fe693ed2c909e06f4afe6"

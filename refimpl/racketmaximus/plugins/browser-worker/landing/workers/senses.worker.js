@@ -1,0 +1,39 @@
+// Speech to text: Whisper base (English), through transformers.js (from Diana-ai-core).
+// WebGPU when the browser offers an adapter, WebAssembly when it does not.
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+
+const WHISPER_MODEL = "onnx-community/whisper-base.en";
+let whisper = null, device = null;
+
+function progress() {
+  const files = new Map();
+  return (p) => {
+    if (p.status !== "progress" || !p.total) return;
+    files.set(p.file, [p.loaded, p.total]);
+    let loaded = 0, total = 0;
+    for (const [l, t] of files.values()) { loaded += l; total += t; }
+    self.postMessage({ type: "progress", what: "whisper", progress: loaded / total, bytes: total });
+  };
+}
+
+const jobs = {
+  async load({ forceWasm }) {
+    let gpu = false;
+    if (!forceWasm) { try { gpu = !!(await navigator.gpu?.requestAdapter()); } catch {} }
+    device = gpu ? "webgpu" : "wasm";
+    whisper ??= await pipeline("automatic-speech-recognition", WHISPER_MODEL, gpu
+      ? { device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, progress_callback: progress() }
+      : { device: "wasm", dtype: "q8", progress_callback: progress() });
+    return { device, model: WHISPER_MODEL };
+  },
+  async transcribe({ pcm }) {            // Float32Array, mono, 16 kHz
+    const out = await whisper(pcm);
+    return { text: (out.text || "").trim() };
+  },
+};
+
+self.onmessage = async ({ data }) => {
+  const { id, type } = data;
+  try { self.postMessage({ id, ok: true, ...(await jobs[type](data)) }); }
+  catch (e) { self.postMessage({ id, ok: false, error: String(e?.message || e) }); }
+};

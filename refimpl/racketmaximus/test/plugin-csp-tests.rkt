@@ -94,7 +94,24 @@
   (check-exn exn:fail? (lambda () (bundle-csp 'nonexistent)))
   ;; the default is strict, and a shipped plugin that says nothing gets it
   (check-eq? PLUGIN-CSP-DEFAULT 'strict)
-  (check-equal? PLUGIN-CSP-MODES '(strict relaxed) "exactly two, and no third without a policy"))
+  (check-equal? PLUGIN-CSP-MODES '(strict relaxed models) "exactly three, and no fourth without a policy"))
+
+;; the models policy is the strict one plus named hosts, and never inline script
+(test-case "the models policy adds the model hosts and WebAssembly, and nothing inline"
+  (define p MODELS-BUNDLE-CSP)
+  (check-equal? (bundle-csp 'models) p)
+  (for ([d (in-list '("script-src" "connect-src" "worker-src"))])
+    (check-false (member "'unsafe-inline'" (directive p d)) d)
+    (check-false (member "'unsafe-eval'" (directive p d)) d))
+  (check-equal? (directive p "script-src") '("'self'" "'wasm-unsafe-eval'" "blob:" "https://cdn.jsdelivr.net"))
+  (check-equal? (directive p "connect-src") (cons "'self'" MODEL-HOSTS))
+  ;; a module worker's imports are judged by worker-src, so the CDN must be there too
+  (check-equal? (directive p "worker-src") '("'self'" "blob:" "https://cdn.jsdelivr.net"))
+  (check-false (member "*" (directive p "connect-src")) "no wildcard origin")
+  (for ([d (in-list '("object-src" "base-uri" "frame-ancestors" "default-src"))]
+        [want (in-list '(("'none'") ("'self'") ("'self'") ("'self'")))])
+    (check-equal? (directive p d) want d))
+  (check-eq? (check-csp! "p" (hasheq 'csp "models")) 'models))
 
 ;; ---------------------------------------------------------------------------
 ;; 3. the manifest field, judged like every other one
@@ -139,11 +156,13 @@
   (load-plugins! (list relaxed-dir))
   (check-eq? (plugin-csp-mode "zz-csp") 'strict)
   (delete-directory/files relaxed-dir)
-  ;; the shipped set is strict, every one of them
+  ;; the shipped set is strict, every one of them, except the one page that runs a
+  ;; model in the browser — named, so a second plugin asking for it is a decision
   (load-plugins! (list plugins-dir))
   (for ([p (in-list (loaded-plugins))])
-    (check-equal? (hash-ref p 'csp "?") "strict"
-                  (format "~a ships strict" (hash-ref p 'id)))))
+    (check-equal? (hash-ref p 'csp "?")
+                  (if (string=? (hash-ref p 'id) "browser-worker") "models" "strict")
+                  (format "~a's policy" (hash-ref p 'id)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. the pages the platform ships can live under the policy it sends them

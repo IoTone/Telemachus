@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TMach browser worker</title>
+<link rel="stylesheet" href="style.css">
+<!-- No inline script: this page is served under the "models" policy (surface/csp.rkt),
+     which is the strict bundle policy plus the hosts the runtimes load from. -->
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>TMach browser worker</h1>
+  <p class="fine">Models run on this device's GPU through WebGPU. Nothing you say leaves the page on the Bench tab.</p>
+  <nav>
+    <button type="button" class="tab on" id="tab-bench" data-tab="bench">Bench</button>
+    <button type="button" class="tab" id="tab-worker" data-tab="worker">Worker</button>
+  </nav>
+</header>
+
+<main>
+  <section id="device" class="card">
+    <h2>This device</h2>
+    <div id="device-info" class="fine">Checking…</div>
+  </section>
+
+  <section class="card">
+    <h2>Models</h2>
+    <label>Chat model
+      <select id="model">
+        <option value="Qwen3.5-0.8B">Small: Qwen 3.5 0.8B (about 1.6 GB of GPU memory)</option>
+        <option value="Qwen3.5-2B" selected>Medium: Qwen 3.5 2B (about 2.2 GB)</option>
+        <option value="Qwen3.5-4B">Large: Qwen 3.5 4B (about 3.9 GB)</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="force-wasm"> Run speech on WebAssembly instead of WebGPU (chat needs WebGPU)</label>
+    <div class="bar" id="load" hidden><div id="load-fill"></div><span id="load-text"></span></div>
+  </section>
+
+  <section id="pane-bench">
+    <section class="card">
+      <h2>Automatic tests</h2>
+      <p class="fine">Chat: sixteen short questions with a passage each (eight easy, eight harder), scored for the facts and the language. Speech out: ten sentences synthesised with Kokoro, then transcribed with Whisper base and scored against the sentence.</p>
+      <div class="row">
+        <button type="button" id="run-chat" class="primary">Run chat test</button>
+        <button type="button" id="run-speech" class="primary">Run speech-out test</button>
+        <button type="button" id="play">Hear the voice</button>
+      </div>
+      <div id="auto-status" class="status"></div>
+    </section>
+
+    <section class="card">
+      <h2>Listening test</h2>
+      <p class="fine">Read each sentence aloud. It is transcribed on this device and scored; the recording is not kept.</p>
+      <p id="read-line" class="read"></p>
+      <div class="row">
+        <button type="button" id="rec" class="primary">Start the listening test</button>
+        <button type="button" id="skip" hidden>Skip</button>
+      </div>
+      <div id="listen-status" class="status"></div>
+    </section>
+
+    <section class="card">
+      <h2>Results</h2>
+      <table id="summary"><tbody></tbody></table>
+      <div class="row">
+        <button type="button" id="copy">Copy results</button>
+        <button type="button" id="download">Download JSON</button>
+      </div>
+      <pre id="json"></pre>
+    </section>
+  </section>
+
+  <section id="pane-worker" hidden>
+    <section class="card">
+      <h2>Take chat jobs from the fleet</h2>
+      <p class="fine">Create an executor with <code>POST /api/executors</code> (or on the Workers card) and paste its worker token. The token is held in this tab only and is gone when it closes. Retire the executor when you are done.</p>
+      <label>Worker token <input type="password" id="token" autocomplete="off" spellcheck="false"></label>
+      <div class="row">
+        <button type="button" id="start" class="primary">Start taking jobs</button>
+        <button type="button" id="stop" hidden>Stop</button>
+      </div>
+      <div id="worker-status" class="status"></div>
+      <table id="jobs"><thead><tr><th>job</th><th>first token</th><th>total</th><th>tokens</th><th>result</th></tr></thead><tbody></tbody></table>
+    </section>
+  </section>
+</main>
+</body>
+</html>
