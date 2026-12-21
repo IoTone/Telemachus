@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "about": "The fixed set every box and every browser is scored on (docs/ops/voice-deployment-guide.md, Accuracy). Change it only by bumping the version: a score is comparable only with a score on the same set. Eight items are easy and eight harder (two steps, a time sum, ordering, a conversion, negation, and a question the passage does not answer), so the small models are separated.",
+  "rules": {
+    "normalize": "Unicode NFKC, lower case, every character that is not a letter, a digit or a space removed, runs of spaces collapsed.",
+    "wer": "Word error rate: word-level edit distance between the normalized hypothesis and reference, over the reference's word count. For a text with no spaces (Japanese) the same is computed over characters, and called the character error rate.",
+    "answer": "An answer is correct when, after normalizing both, every group in `must` has at least one alternative as a substring, and the answer is in the item's language (a `ja` answer contains Japanese characters; an `en` answer is mostly not Japanese).",
+    "speech_out": "Each `read` sentence is synthesised, transcribed, and scored with `wer` against the sentence. The judge model is recorded with the score, because a weak judge raises the error rate on its own."
+  },
+  "system": "Answer the question using only the passage. Reply with one short sentence, in the language of the question.",
+  "read": [
+    "The levee inspection is scheduled for Tuesday morning.",
+    "Please translate the safety notice into Japanese before Friday.",
+    "Kokoro and Piper are two speech engines that run on a processor.",
+    "Our team uploaded several documents to the repository yesterday.",
+    "Turn off the air conditioner in the meeting room.",
+    "What is the difference between a model role and an executor?",
+    "Diana answered the question about pickleball very quickly.",
+    "The graphics card has plenty of memory for the larger model.",
+    "Remind me to call the supplier about the invoice next week.",
+    "A worker that stops is not a job that failed."
+  ],
+  "chat": [
+    {"id": "en-date", "lang": "en", "passage": "The Kanda bridge was closed on 3 March for repairs to its east pier. It reopened to traffic on 28 April.", "question": "When did the Kanda bridge reopen?", "must": [["28 april", "april 28", "28th april", "april 28th", "28th of april"]]},
+    {"id": "en-choice", "lang": "en", "passage": "Piper starts speaking in about a fifth of a second. Kokoro takes about half a second but sounds more natural.", "question": "Which engine sounds more natural?", "must": [["kokoro"]]},
+    {"id": "en-sum", "lang": "en", "passage": "The red team has 6 members and the blue team has 9 members.", "question": "How many members do the two teams have together?", "must": [["15", "fifteen"]]},
+    {"id": "en-who", "lang": "en", "passage": "Mariko leads the survey team. Kenji handles the budget. Aiko writes the final report.", "question": "Who writes the final report?", "must": [["aiko"]]},
+    {"id": "en-why", "lang": "en", "passage": "The meeting moved from Room 4 to Room 7 because the projector in Room 4 is broken.", "question": "Why did the meeting move?", "must": [["projector"], ["broken", "not working", "doesn't work", "does not work", "faulty"]]},
+    {"id": "en-unit", "lang": "en", "passage": "Store the samples at 4 degrees Celsius and never freeze them.", "question": "At what temperature should the samples be stored?", "must": [["4 degrees", "four degrees", "4 c", "4c"]]},
+    {"id": "ja-day", "lang": "ja", "passage": "東京支店の会議は毎週木曜日の午後三時に始まります。", "question": "東京支店の会議は何曜日ですか？", "must": [["木曜"]]},
+    {"id": "ja-why", "lang": "ja", "passage": "検査は雨のため金曜日に延期されました。", "question": "検査はなぜ延期されましたか？", "must": [["雨"]]},
+    {"id": "en-twostep", "lang": "en", "passage": "Each crate holds 12 bottles. The truck carries 5 crates and 7 loose bottles.", "question": "How many bottles does the truck carry in total?", "must": [["67", "sixty-seven", "sixty seven"]]},
+    {"id": "en-time", "lang": "en", "passage": "The train leaves Osaka at 14:40 and the journey takes 85 minutes.", "question": "At what time does the train arrive?", "must": [["16:05", "4:05", "five past four"]]},
+    {"id": "en-order", "lang": "en", "passage": "Aiko finished before Kenji. Mariko finished after Kenji.", "question": "Who finished last?", "must": [["mariko"]]},
+    {"id": "en-convert", "lang": "en", "passage": "The tank holds 2.5 litres of coolant.", "question": "How many millilitres of coolant does the tank hold?", "must": [["2500", "2,500", "two thousand five hundred"]]},
+    {"id": "en-absent", "lang": "en", "passage": "The Kanda bridge reopened to traffic on 28 April after repairs to its east pier.", "question": "Which company carried out the repairs?", "must": [["does not say", "doesn't say", "does not state", "doesn't state", "does not specify", "doesn't specify", "does not provide", "doesn't provide", "does not mention", "doesn't mention", "not mentioned", "not stated", "not specified", "not given", "not provided", "no information", "no mention", "unknown", "cannot be determined", "not known"]]},
+    {"id": "en-negation", "lang": "en", "passage": "Kenji was going to give the safety briefing, but he is ill, so Mariko will give it instead.", "question": "Who will give the safety briefing?", "must": [["mariko"]]},
+    {"id": "ja-order", "lang": "ja", "passage": "山田さんは田中さんより年上で、田中さんは佐藤さんより年上です。", "question": "三人の中で一番若いのは誰ですか？", "must": [["佐藤"]]},
+    {"id": "ja-calc", "lang": "ja", "passage": "りんごは1個120円です。", "question": "りんごを3個買うといくらですか？", "must": [["360"]]}
+  ]
+}

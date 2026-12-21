@@ -4,11 +4,12 @@ A plugin is a directory under `plugins/` with a `plugin.json` manifest (`id`, `n
 
 ## Loaded plugins
 
-**CSP** is the Content-Security-Policy its bundle pages are served under: `strict` is the default and the console's own posture (no inline script, this origin only), and `relaxed` is the escape hatch a manifest asks for with `"csp": "relaxed"` — the baseline policy every other response carries, which permits an inline `<script>`. An operator reads it here because a relaxed page is a deliberate narrowing of what this instance enforces on code it links to.
+**CSP** is the Content-Security-Policy its bundle pages are served under: `strict` is the default and the console's own posture (no inline script, this origin only), and `relaxed` is the escape hatch a manifest asks for with `"csp": "relaxed"` — the baseline policy every other response carries, which permits an inline `<script>`. `models` is the strict policy plus WebAssembly and the hosts an in-browser model runtime loads from (jsDelivr, Hugging Face, GitHub raw), named by the platform, never by the manifest. An operator reads it here because a page off the default is a deliberate narrowing of what this instance enforces on code it links to.
 
 | Plugin | Version | CSP | Tools | Workflows | Routes | Public routes | Job kinds | Formats | Description |
 |---|---|---|---|---|---|---|---|---|---|
 | Founders beta onboarding (`beta-onboarding`) | 0.1.0 | strict | — | — | — | — | — | — | SDK の init! フックで登録された、カスタマイズ済みのベータ申込フロー（founders プログラム）。 |
+| Browser worker (`browser-worker`) | 0.1.0 | `models` | — | — | — | — | — | — | 訪問者自身の GPU で WebGPU を使ってモデルを動かすページ。Bench タブはデバイス上でチャット、聞き取り、音声合成の速さと正確さを測り、Worker タブは通常のワーカー通信で fleet から infer.chat ジョブを引き受けます（VAG-17）。ブラウザ内のランタイムが読み込むホストを加えた「models」ページポリシーで配信されます。 |
 | Diana voice client (`diana`) | 0.1.0 | strict | — | — | `GET /corpora`, `POST /ask`, `POST /gemini/generate`, `POST /gemini/speak`, `POST /gemini/transcribe`, `POST /speak`, `POST /transcribe`, `POST /turn`, `POST /warm` | — | — | — | 携帯型音声アシスタント（DianaCardputer）がホスト型モデルの代わりに使うルート。録音またはテキストからの 1 ターンを、デバイス自身のツールを渡したまま処理し、返答を音声にする。 |
 | Document Indexer (`doc-indexer`) | 0.1.0 | strict | — | `embed-documents`, `index-documents`, `transcribe-documents` | — | — | — | — | リポジトリの文書からテキストを抽出して検索インデックスに入れるワークフロー：未インデックスのものを見つけ、分散して、それぞれ抽出します。いつでも再実行でき、変更のあったものにしか触れません。 |
 | Document Pipeline (`doc-pipeline`) | 0.1.0 | strict | — | `classify-and-extract`, `classify-backfill`, `classify-eval`, `classify-review-extract`, `process-upload`, `redact-document` | — | — | — | — | アップロードされた文書を処理：テキストを抽出し、JSONスキーマに従って構造化フィールドを取得（適合しない場合は拒否）、フォームテンプレートに埋め込み、結果をチームの言語に翻訳します。すべての出力はソースと共にレポジトリ文書で、元情報が示されます。 |

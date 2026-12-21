@@ -5331,6 +5331,10 @@
       "text": "A customized beta funnel (founders program) registered via the SDK's init! hook.",
       "hash": "42373b624500e7a17676cf53acc366340197d2dc"
     },
+    "doc.plugin.browser-worker": {
+      "text": "A page that runs models on the visitor's own GPU through WebGPU. Its Bench tab times and scores chat, listening and speech on the device; its Worker tab claims infer.chat jobs from the fleet over the ordinary worker wire (VAG-17). Served under the \"models\" page policy, which adds the hosts the in-browser runtimes load from.",
+      "hash": "82ba2dbc2dc8fdc1f832e4bc1ba38b405e187220"
+    },
     "doc.plugin.diana": {
       "text": "The routes a pocket voice assistant (DianaCardputer) uses in place of a hosted model: a turn from a recording or text, with the device's own tools passed through, and the reply spoken.",
       "hash": "4267e4d399f9e592a96fe693ed2c909e06f4afe6"

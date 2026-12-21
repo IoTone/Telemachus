@@ -16,6 +16,7 @@ choices, not as a promise for your hardware.
 | An Apple Silicon Mac | ollama (or the Ollama app), MLX build of the voice model | MLX Whisper or whisper.cpp | Piper for speed, Kokoro for sound | 1.1–1.8 s (loop on loopback) |
 | An NVIDIA card, 12 GB or more | ollama, CUDA | whisper.cpp, Vulkan | Piper for speed, Kokoro for sound | 1.9–2.8 s with Piper, 3.4–4.0 s with Kokoro (through an SSH tunnel) |
 | An Intel Arc card | **inferzero**, not ollama | Qwen3-ASR inside inferzero | Piper or Kokoro on the CPU | 2.1–2.3 s median (Kokoro) |
+| A browser with WebGPU (the visitor's own device) | Qwen 3.5 through WebLLM; 4B for accuracy | Whisper base | Kokoro on WebGPU (not on WebAssembly: slower than real time) | not measured end to end yet; on a Mac, first token 0.17 s with 4B, a sentence synthesised at 0.09× real time |
 
 The two choices that matter most:
 
@@ -231,14 +232,38 @@ What changes if we move up:
 The first trial is Chatterbox (English) and CosyVoice 2 (both languages) on
 the Mac, timed with `calibrate-voice.rkt` and scored as in "Accuracy" below.
 
-## In the browser (not yet measured)
+## In the browser
 
 Speech and chat can run in the page, on WebGPU with a WebAssembly fallback.
 Audio then never leaves the device and costs the server nothing.
 
-**What exists.** TMach has the design (placements B and C, VAG‑16 and VAG‑17)
-and no code: nothing in TMach runs a model in the browser yet. The working
-example is **langpop-server**, which runs, through transformers.js:
+**What exists.** TMach's **browser worker** plugin (VAG‑17) is a public page
+at `/beta/bundle/browser-worker/`. It runs Diana-ai-core's three WebGPU workers
+(WebLLM for chat, Whisper base through transformers.js, Kokoro-82M through
+kokoro-js) and has two tabs:
+
+- **Bench** runs the fixed set in `plugins/browser-worker/landing/bench-set.json`
+  on the device: chat, speech out (scored by round trip through Whisper), and a
+  listening test where a person reads ten sentences aloud. It ends with one
+  results record (JSON) to copy into this guide.
+- **Worker** takes `infer.chat` jobs from the fleet over the ordinary worker
+  wire, with a worker token pasted into the tab and held in memory only. It
+  declares its WebLLM model id, reports `paused` when the tab is hidden, and
+  hands a held job back when the tab closes. Speech jobs (`speech.transcribe`,
+  `speech.speak`) are not remote kinds yet, so a browser worker serves chat only.
+
+The page is served under the `models` policy (`surface/csp.rkt`): the strict
+plugin policy plus WebAssembly and five named hosts (jsDelivr for the
+libraries, Hugging Face for the weights, GitHub raw for WebLLM's compiled
+model libraries). A manifest names the mode and never a host.
+
+The same set scores a server too: `test/calibrate-accuracy.py` sends the chat
+items and the speech-out sentences to any OpenAI-compatible endpoints, with the
+same four rules, so a box and a phone are compared on the same items.
+
+The two other browser pages are **Diana-ai-core** (`site/`, a standalone
+static site: the same three models, answering from a library) and
+**langpop-server**, which runs, through transformers.js:
 
 | Part | Model | WebGPU download | WASM download |
 |---|---|---|---|
@@ -246,7 +271,7 @@ example is **langpop-server**, which runs, through transformers.js:
 | Speech out | Kokoro-82M | | |
 
 Its workers are in `priv/static/workers/` and its pinned revisions in
-`LangpopWeb.VoicePack`. No timings were recorded there either.
+`LangpopWeb.VoicePack`. No timings were recorded for either.
 
 **Chat in the browser** means a small model: Qwen2.5 or Qwen3 at 0.5 to 3B,
 Llama 3.2 1B or 3B, through WebLLM or transformers.js. Quality falls with
@@ -267,7 +292,7 @@ and the accuracy figures below. The page must be served over https (or
 `localhost`): browsers allow the microphone, WebGPU and the model cache only
 there.
 
-## Accuracy (not measured yet)
+## Accuracy
 
 Every figure above is a time. The only quality check so far is reading the
 ten kendo-ja answers by eye. These are the scores to add, the same set on
@@ -289,6 +314,76 @@ every box and every browser:
 
 A result row is then: box or device, engines, time to first spoken word,
 word error rate, answer score, round-trip error rate, and listening score.
+
+### Measured: desktop Chrome on the Mac (21 Dec 2026)
+
+Chrome 159 (headless) on the M5 Pro, WebGPU on Metal with half precision,
+bench set version 1, models already in the browser's cache unless stated.
+
+**Chat** (16 items; first token and speeds are medians):
+
+| Model in the browser | Correct | First token | Prompt | Reply | Load, cached / first download |
+|---|---|---|---|---|---|
+| Qwen 3.5 0.8B | 10/16 | 0.058 s | 1,235 tok/s | 86 tok/s | 0.8 s / 16 s |
+| Qwen 3.5 2B | 12/16 | 0.085 s | 843 tok/s | 68 tok/s | 1.2 s / 33 s |
+| Qwen 3.5 4B | **16/16** | 0.168 s | 423 tok/s | 39 tok/s | 2.0 s / 79 s |
+
+**Speech** (Kokoro af_heart; round trip judged as noted):
+
+| Where | Synthesis, × real time | First sentence | Round-trip error | Whisper base, × real time |
+|---|---|---|---|---|
+| Chrome, WebGPU | 0.09× | 3.0 s | 2.1% (judged by Whisper base) | 0.05× |
+| Chrome, WebAssembly | 1.16× | 4.4 s | 2.1% (Whisper base) | 0.53× |
+| The same Mac, server (kokoro-openai, MLX Whisper) | 0.085× | 0.53 s | 1.3% (judged by large-v3-turbo) | |
+
+What these say:
+
+- **On WebGPU a browser keeps pace with this Mac's server for speech**, apart
+  from the first sentence: 3.0 s is the GPU compiling its shaders on Kokoro's
+  first call. A page that speaks should synthesise a short phrase when it loads,
+  so a person never waits for that.
+- **On WebAssembly, Kokoro is slower than real time** (1.16×), so speech would
+  stall between sentences. A device without WebGPU should use the server's
+  speech (placement A), or its own built-in voice.
+- **The 4B model is the one that gets everything right**, at 39 tok/s, which is
+  still faster than speech. The 0.8B and 2B miss the two-step, time and
+  ordering questions.
+- The one error in every round trip is *levee* heard as *levy*.
+
+**The Worker tab**, checked end to end on the same Mac: a `/api/ai/chat` with
+`"executor": "@fleet"` was claimed by the tab, answered by Qwen 3.5 2B in
+1.3 s, reported as `@fleet`, and the job's executor was the browser's. Stop
+left the executor `paused`. With the 0.8B model the same check answered
+"Aniko" for "Aiko": a wiring check needs the 2B model or larger.
+
+### Measured: this Mac's server models on the same set
+
+`test/calibrate-accuracy.py`, ollama on the M5 Pro, Qwen 3.5 with thinking
+off (`--no-think`). Time is the median for the whole answer.
+
+| Model (server) | Correct | Median answer |
+|---|---|---|
+| qwen2.5 1.5B | 11/16 | 0.07 s |
+| qwen2.5 3B | 12/16 | 0.15 s |
+| qwen2.5 7B instruct | 11/16 | 0.19 s |
+| qwen3.5 4B | 16/16 | 0.24 s |
+| qwen3.5 9B | 16/16 | 0.40 s |
+| qwen2.5 14B | 16/16 | 0.55 s |
+
+**qwen2.5 7B, the stage's default chat model, scores below qwen3.5 4B**: it
+answered one English question in Arabic and another in Chinese (VAG‑25's
+wrong-language fault), and missed three of the harder items. On this set the
+same 4B model scores 16/16 on the server and in the browser.
+
+### Still to measure
+
+- iPhone (Safari) and a Samsung Galaxy (Chrome): open
+  `/beta/bundle/browser-worker/` over https (the stage tunnel), run both
+  automatic tests and the listening test, and paste the results record here.
+- red5buntu and whatthenuc: `calibrate-accuracy.py` against their chat and
+  speech endpoints.
+- The listening test with a real voice, on every device: so far only the
+  round trip, a synthetic voice, has been scored.
 
 ## Deciding for a new machine
 

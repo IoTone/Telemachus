@@ -82,7 +82,7 @@
     [else
      (define mode (string->symbol v))
      (unless (plugin-csp-mode? mode)
-       (error 'plugins "~a: \"csp\" must be one of ~a, not \"~a\" — \"relaxed\" is the escape hatch for a page that needs an inline script"
+       (error 'plugins "~a: \"csp\" must be one of ~a, not \"~a\" — \"relaxed\" is the escape hatch for a page that needs an inline script, \"models\" for one that runs a model in the browser"
               id PLUGIN-CSP-MODES v))
      mode]))
 

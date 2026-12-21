@@ -174,6 +174,11 @@
                     ;; Projected explicitly for the same reason job_kinds is —
                     ;; a key dropped here renders as "—" for a plugin that has one.
                     'extractors (sort (hash-ref p 'extractors '()) string<?)
+                    ;; the page policy (0.13.0). This projection dropped it, so the CSP
+                    ;; column read "strict" for every plugin whatever its manifest said —
+                    ;; the job_kinds shape a third time, found when a plugin first asked
+                    ;; for a mode other than the default.
+                    'csp (hash-ref p 'csp "strict")
                     'routes (sort (hash-ref p 'routes '()) string<?)
                     ;; G13: which of those need no credential. Its own column in
                     ;; plugins.md, so an operator sees a public route as its own
@@ -867,16 +872,18 @@
    "**CSP** is the Content-Security-Policy its bundle pages are served under: `strict` is "
    "the default and the console's own posture (no inline script, this origin only), and "
    "`relaxed` is the escape hatch a manifest asks for with `\"csp\": \"relaxed\"` — the "
-   "baseline policy every other response carries, which permits an inline `<script>`. An "
-   "operator reads it here because a relaxed page is a deliberate narrowing of what this "
-   "instance enforces on code it links to.\n\n"
+   "baseline policy every other response carries, which permits an inline `<script>`. "
+   "`models` is the strict policy plus WebAssembly and the hosts an in-browser model runtime "
+   "loads from (jsDelivr, Hugging Face, GitHub raw), named by the platform, never by the "
+   "manifest. An operator reads it here because a page off the default is a deliberate "
+   "narrowing of what this instance enforces on code it links to.\n\n"
    (table '("Plugin" "Version" "CSP" "Tools" "Workflows" "Routes" "Public routes" "Job kinds" "Formats" "Description")
           (for/list ([p (in-list plugins)])
             (list (string-append (hash-ref p 'name) " (" (code (hash-ref p 'id)) ")") (hash-ref p 'version)
                   ;; 0.13.0: which policy its pages are served under. Its own column
                   ;; rather than a marker, for the reason `public routes` has one —
                   ;; "relaxed" is a fact an operator should meet, not infer.
-                  (let ([c (hash-ref p 'csp "strict")]) (if (equal? c "relaxed") (code c) c))
+                  (let ([c (hash-ref p 'csp "strict")]) (if (equal? c "strict") c (code c)))
                   (let ([t (hash-ref p 'tools)]) (if (null? t) "—" (string-join (map code t) ", ")))
                   (let ([w (hash-ref p 'workflows)]) (if (null? w) "—" (string-join (map code w) ", ")))
                   (let ([r (hash-ref p 'routes '())]) (if (null? r) "—" (string-join (map code r) ", ")))
