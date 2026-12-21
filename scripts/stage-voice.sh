@@ -38,9 +38,13 @@
 #                       token crosses the network in the clear.
 #   STAGE_WHISPER_GPU   auto | off — on Linux, give whisper.cpp the NVIDIA driver
 #                       through Vulkan (default auto; see prepare_gpu below)
-#   STAGE_SPEECH_VOICE  the Kokoro voice TMach speaks with (default af_heart;
-#                       jf_alpha for Japanese). Kokoro answers at 24 kHz.
-#   STAGE_SPEECH_VOICE_JA  the voice for an answer in Japanese (default jf_alpha)
+#   STAGE_SPEECH        kokoro | piper — the engine TMach speaks with (default
+#                       kokoro). Piper is several times faster on a CPU and
+#                       sounds plainer; both engines run either way.
+#   STAGE_SPEECH_VOICE  the voice TMach speaks with (Kokoro: default af_heart,
+#                       24 kHz; Piper: default en_US-lessac-medium, 22.05 kHz)
+#   STAGE_SPEECH_VOICE_JA  the voice for an answer in Japanese (Kokoro: default
+#                       jf_alpha; Piper: default ja_JP-hi_fi_captain-medium)
 #
 # The operator's password is generated and written to $STAGE_DIR/credentials
 # and the session token to $STAGE_DIR/token, both mode 600. Neither is printed.
@@ -68,6 +72,15 @@ if [ -n "$TRANSCRIBE_URL" ]; then RECOGNISER=${STAGE_RECOGNISER:-url}
 elif apple_silicon; then RECOGNISER=${STAGE_RECOGNISER:-mlx}; else RECOGNISER=${STAGE_RECOGNISER:-whispercpp}; fi
 
 log() { printf '%s\n' "$*" >&2; }
+
+# Which engine TMach and the warm-up speak with: the one place this is decided.
+SPEECH=${STAGE_SPEECH:-kokoro}
+case $SPEECH in
+  kokoro) P_SPEECH=$P_KOKORO; SPEECH_VOICE_DEF=af_heart; SPEECH_VOICE_JA_DEF=jf_alpha ;;
+  piper) P_SPEECH=$P_PIPER; SPEECH_VOICE_DEF=en_US-lessac-medium; SPEECH_VOICE_JA_DEF=ja_JP-hi_fi_captain-medium ;;
+  *) log "stage-voice: STAGE_SPEECH must be kokoro or piper, not '$SPEECH'"; exit 2 ;;
+esac
+SPEECH_URL="http://127.0.0.1:$P_SPEECH/v1/audio/speech"
 
 # Where TMach and the warm-up send audio: the one place this is decided.
 transcribe_url() {
@@ -146,9 +159,9 @@ app_inside() {
     TMACH_MODEL_URL="$MODEL_URL" TMACH_MODEL="$MODEL" \
     TMACH_EMBED_URL="$EMBED_URL" TMACH_EMBED_MODEL="$EMBED_MODEL" \
     TMACH_TRANSCRIBE_URL="$turl" TMACH_TRANSCRIBE_MODEL="$TRANSCRIBE_MODEL" \
-    TMACH_SPEECH_URL="http://127.0.0.1:$P_KOKORO/v1/audio/speech" TMACH_SPEECH_MODEL=kokoro \
-    TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-af_heart}" \
-    TMACH_SPEECH_VOICE_JA="${STAGE_SPEECH_VOICE_JA:-jf_alpha}" \
+    TMACH_SPEECH_URL="$SPEECH_URL" TMACH_SPEECH_MODEL="$SPEECH" \
+    TMACH_SPEECH_VOICE="${STAGE_SPEECH_VOICE:-$SPEECH_VOICE_DEF}" \
+    TMACH_SPEECH_VOICE_JA="${STAGE_SPEECH_VOICE_JA:-$SPEECH_VOICE_JA_DEF}" \
     racket server/main.rkt
 }
 
@@ -296,10 +309,10 @@ warm_engines() {
     warmed="transcriber"
   else log "  note: the transcriber did not answer a warm-up request"; fi
   if curl -s -o /dev/null -f -m 120 -H 'Content-Type: application/json' \
-       -d '{"model":"tts-1","input":"Ready.","voice":"af_heart","response_format":"wav"}' \
-       "http://127.0.0.1:$P_KOKORO/v1/audio/speech"; then
+       -d "{\"model\":\"$SPEECH\",\"input\":\"Ready.\",\"voice\":\"${STAGE_SPEECH_VOICE:-$SPEECH_VOICE_DEF}\",\"response_format\":\"wav\"}" \
+       "$SPEECH_URL"; then
     warmed="$warmed speech"
-  else log "  note: Kokoro did not answer a warm-up request"; fi
+  else log "  note: $SPEECH did not answer a warm-up request"; fi
   # Loading the chat model is ollama's native API; another server is left alone.
   ollama="${MODEL_URL%/v1/*}"
   if tags=$(curl -s -f -m 3 "$ollama/api/tags"); then
