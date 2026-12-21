@@ -201,6 +201,95 @@ every health check green.
 - **The iGPU instead of the discrete card.** With an Iris Xe beside the Arc,
   pin the card (`GGML_VK_VISIBLE_DEVICES`, `ONEAPI_DEVICE_SELECTOR`).
 
+## Higher-quality speech engines (not yet measured)
+
+Kokoro is the best of the small CPU voices. The step up is a GPU speech model
+of 0.5 to 3 billion parameters. None of these has been run on our machines;
+this is the list to trial, not a result.
+
+| Model | Licence | Languages | Notes |
+|---|---|---|---|
+| Chatterbox (Resemble AI) | MIT | English; a newer multilingual release | Natural prosody, an emotion control, voice cloning. The cleanest licence for an MIT product. |
+| CosyVoice 2 (Alibaba) | Apache-2.0 | Many, Japanese included | Built for streaming. The one candidate that covers our `ja` voice as well. |
+| Orpheus (Canopy Labs) | Llama licence (built on Llama 3.2 3B) | English mainly | Very expressive. Needs a good GPU to keep pace with real time. |
+| Dia (Nari Labs) | Apache-2.0 | English | Strong at dialogue, less steady as a single assistant voice. |
+| Style-Bert-VITS2 | AGPL-3.0 code; weights vary by voice | Japanese mainly | Known for good Japanese voices. Check each voice's licence. |
+| XTTS-v2, Fish Speech / OpenAudio, F5-TTS | Non-commercial weights | Several | Ruled out by licence. |
+
+What changes if we move up:
+
+- **They need the GPU.** On a 12 GB card a speech model competes with the chat
+  model for memory, which is the modly lesson again. The Mac (48 GB) and the
+  A770M (16 GB) have room; on red5buntu, speech belongs on another card or box.
+- **They are slower than Kokoro.** Sending the answer a sentence at a time
+  (VAG‑37) hides most of it, so the figure to measure is time to the first
+  spoken word, as everywhere else in this guide.
+- **TMach needs OpenAI's `/v1/audio/speech` returning WAV.** Community
+  servers with that API exist for Chatterbox and Orpheus; their upkeep has not
+  been checked. A passing engine becomes a third `STAGE_SPEECH` option.
+
+The first trial is Chatterbox (English) and CosyVoice 2 (both languages) on
+the Mac, timed with `calibrate-voice.rkt` and scored as in "Accuracy" below.
+
+## In the browser (not yet measured)
+
+Speech and chat can run in the page, on WebGPU with a WebAssembly fallback.
+Audio then never leaves the device and costs the server nothing.
+
+**What exists.** TMach has the design (placements B and C, VAG‑16 and VAG‑17)
+and no code: nothing in TMach runs a model in the browser yet. The working
+example is **langpop-server**, which runs, through transformers.js:
+
+| Part | Model | WebGPU download | WASM download |
+|---|---|---|---|
+| Speech to text | Whisper base (`whisper-base.en` for English) | about 206 MB (fp32 encoder, q4 decoder) | about 77 MB (q8) |
+| Speech out | Kokoro-82M | | |
+
+Its workers are in `priv/static/workers/` and its pinned revisions in
+`LangpopWeb.VoicePack`. No timings were recorded there either.
+
+**Chat in the browser** means a small model: Qwen2.5 or Qwen3 at 0.5 to 3B,
+Llama 3.2 1B or 3B, through WebLLM or transformers.js. Quality falls with
+size, so a browser answer has to be scored, not only timed.
+
+**Devices to measure**, which are the ones our users carry:
+
+| Device | Browser | Notes |
+|---|---|---|
+| iPhone (recent model) | Safari, and Chrome (both are WebKit on iOS) | WebGPU is new in Safari; a tab's memory limit is the likely ceiling on model size. |
+| Samsung Galaxy (recent model) | Chrome | WebGPU on Android depends on the GPU driver. |
+| MacBook (Apple Silicon) | Chrome | The upper bound for a browser; compare it with the native figures for the same Mac above. |
+
+For each device record: the model and its download size, first-load time,
+whether WebGPU or WASM ran, speech-to-text time per second of audio, chat
+time to first token and tokens per second, speech-out time to first audio,
+and the accuracy figures below. The page must be served over https (or
+`localhost`): browsers allow the microphone, WebGPU and the model cache only
+there.
+
+## Accuracy (not measured yet)
+
+Every figure above is a time. The only quality check so far is reading the
+ten kendo-ja answers by eye. These are the scores to add, the same set on
+every box and every browser:
+
+- **Speech to text: word error rate** (character error rate for Japanese)
+  over a fixed set of recorded questions with reference transcripts, in both
+  languages, including the corpus's own terms.
+- **Chat: answer score.** A fixed question set where each answer has the
+  facts it must contain and the language it must be in; scored as the share
+  answered correctly. For corpus questions, also whether the citations name a
+  passage that holds the answer.
+- **Speech out: intelligibility by round trip.** Synthesise each answer,
+  transcribe it with Whisper large-v3 on a server, and take the word error
+  rate against the text. This catches mispronounced names and dropped words.
+- **Speech out: naturalness.** No automatic score stands in for listeners. A
+  short blind listening test (each voice rated 1 to 5 by a few people) is the
+  honest measure, and is what separates Kokoro from Piper.
+
+A result row is then: box or device, engines, time to first spoken word,
+word error rate, answer score, round-trip error rate, and listening score.
+
 ## Deciding for a new machine
 
 1. **Count the card's memory.** Chat model + bge-m3 (0.6–1.2 GB) + speech to

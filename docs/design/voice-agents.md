@@ -147,7 +147,7 @@ platform serves (same origin, so no CORS) that loads a model, long-polls
 `POST /api/workers/claim` and posts results. It can serve any remote kind it
 has a model for: speech, and `infer.chat` through an in-browser LLM runtime.
 
-It is built, as the deployer's option, with its limits written down (VAG‑17):
+It is decided as the deployer's option and **not yet built** (VAG‑17). Its limits, written down before the code:
 
 - **A worker receives job payloads.** A browser worker moves a team's content
   onto whatever device opened the tab. The sensitivity policy (RED‑24) treats

@@ -16,7 +16,8 @@ Which engine to choose for a given machine, with the measurements from each
 box side by side, is in [voice-deployment-guide.md](voice-deployment-guide.md).
 
 **An engine not listed here has not been tried.** Speech in the browser is
-named in the design and has no recipe yet.
+named in the design and has no recipe yet; what is known is in the guide's
+"In the browser" section.
 
 ## The shell
 
