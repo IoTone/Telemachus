@@ -1,0 +1,27 @@
+:root { --bg:#0b0f1a; --panel:#141a29; --ink:#e7ecf5; --muted:#93a0b8; --accent:#38d6ff; --bad:#ff7a7a; --good:#7ee2a8; --line:#25304a; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header, main { max-width: 860px; margin: 0 auto; padding: 16px; }
+h1 { margin: 0 0 4px; font-size: 22px; }
+h2 { margin: 0 0 8px; font-size: 16px; }
+.fine { color: var(--muted); font-size: 13px; margin: 4px 0; }
+nav { display:flex; gap:8px; margin-top: 12px; }
+.card { background: var(--panel); border:1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+.row { display:flex; flex-wrap:wrap; gap: 8px; margin-top: 8px; }
+label { display:block; margin: 6px 0; }
+label.check { display:flex; gap:8px; align-items:center; color: var(--muted); font-size: 13px; }
+select, input[type=password] { width: 100%; margin-top: 4px; padding: 8px; background: var(--bg); color: var(--ink); border:1px solid var(--line); border-radius: 6px; font: inherit; }
+button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font: inherit; cursor: pointer; }
+button.primary, button.tab.on { background: var(--accent); color: #04121a; border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+[hidden] { display: none !important; }
+.bar { position: relative; height: 22px; background: var(--bg); border:1px solid var(--line); border-radius: 6px; margin-top: 8px; overflow: hidden; }
+#load-fill { height: 100%; width: 0; background: #1f6f87; }
+#load-text { position:absolute; inset:0; padding: 0 8px; font-size: 12px; line-height: 22px; white-space: nowrap; overflow: hidden; }
+.status { margin-top: 8px; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+.read { font-size: 20px; min-height: 1.5em; margin: 8px 0; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ok { color: var(--good); } .no { color: var(--bad); }
+pre { background: var(--bg); border:1px solid var(--line); border-radius: 6px; padding: 8px; font-size: 11px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+code { font-size: 12px; }

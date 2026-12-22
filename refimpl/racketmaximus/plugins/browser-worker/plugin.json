@@ -1,0 +1,8 @@
+{
+  "id": "browser-worker",
+  "name": "Browser worker",
+  "version": "0.2.0",
+  "description": "A page that runs models on the visitor's own GPU through WebGPU. Its Bench tab times and scores chat, listening and speech on the device; its Worker tab claims infer.chat jobs from the fleet over the ordinary worker wire (VAG-17). Served under the \"models\" page policy, which adds the hosts the in-browser runtimes load from.",
+  "entry": "main.rkt",
+  "csp": "models"
+}

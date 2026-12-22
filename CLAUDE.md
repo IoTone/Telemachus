@@ -4166,6 +4166,42 @@ python3 -I refimpl/racketmaximus/test/diana-smoke.py ~/tmach-stage   # every rou
   help. Which model answers Diana is open (VAG‑25): 7b is fast and often answers
   in the wrong language; 14b is right in English and about 1 s slower.
 
+## A browser tab as a worker, and the bench (VAG‑17, Dec 2026)
+
+`plugins/browser-worker/`: a PUBLIC page at `/beta/bundle/browser-worker/` and
+nothing on the server side. **No migration, no route, no permission.**
+
+```sh
+raco test test/plugin-csp-tests.rkt        # the models policy, and which plugin may use it
+python3 -I test/calibrate-accuracy.py --chat-url … --chat-model …   # the same set, on a server
+```
+
+- **The page runs Diana-ai-core's three workers** (WebLLM, Whisper base through
+  transformers.js, Kokoro through kokoro-js), loaded from jsDelivr, weights from
+  Hugging Face. Bench scores the device on `landing/bench-set.json`; Worker
+  claims `infer.chat` over the ordinary wire with a pasted token held in memory.
+- **`"csp": "models"` is the third page policy** (`surface/csp.rkt`): strict,
+  plus `'wasm-unsafe-eval'`, `worker-src blob:`, and the hosts in `MODEL-HOSTS`.
+  A manifest names the MODE, never a host; `plugin-csp-tests.rkt` pins which
+  shipped plugin uses it.
+- **One model is in memory at a time** (0.2.0): `loadSpeech`/`loadChat` END the
+  other workers, because a worker gives its GPU memory back only then. The
+  speech test speaks every sentence before it loads the judge.
+- **Kokoro's fp16 and q4f16 weights load on WebGPU and speak nonsense** (256%
+  and 357% round-trip error, no exception). Score a weight before offering it.
+- **A `models` page is cross-origin isolated** (`bundle-headers`), which is what
+  gives WebAssembly threads. The headers go on every bundle file, because an
+  isolated page refuses a worker script without them.
+- **`waitForFunction` is refused here too** (no `'unsafe-eval'`): poll with
+  `evaluate`.
+- **The scoring rules are written twice**, in `score.js` and in
+  `test/calibrate-accuracy.py`; the set's `rules` block is what both follow, and
+  a change to either bumps the set's version.
+- **The docs CLI's plugin projection dropped `csp`**, so `plugins.md` said
+  `strict` for every plugin until a plugin asked for something else. Carry a new
+  plugin field through that projection, or its column renders the default.
+- **Speech jobs are not remote kinds yet**, so a browser worker serves chat only.
+
 ## Asking Diana about a corpus, signed in or in public (VAG‑26…30)
 
 `POST /api/x/diana/ask` answers a spoken or typed question from one corpus of

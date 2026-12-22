@@ -16,6 +16,8 @@ choices, not as a promise for your hardware.
 | An Apple Silicon Mac | ollama (or the Ollama app), MLX build of the voice model | MLX Whisper or whisper.cpp | Piper for speed, Kokoro for sound | 1.1–1.8 s (loop on loopback) |
 | An NVIDIA card, 12 GB or more | ollama, CUDA | whisper.cpp, Vulkan | Piper for speed, Kokoro for sound | 1.9–2.8 s with Piper, 3.4–4.0 s with Kokoro (through an SSH tunnel) |
 | An Intel Arc card | **inferzero**, not ollama | Qwen3-ASR inside inferzero | Piper or Kokoro on the CPU | 2.1–2.3 s median (Kokoro) |
+| A browser with WebGPU (the visitor's own device) | Qwen 3.5 through WebLLM; 4B for accuracy | Whisper base | Kokoro on WebGPU (not on WebAssembly: slower than real time) | not measured end to end yet; on a Mac, first token 0.17 s with 4B, a sentence synthesised at 0.09× real time |
+| A phone (Galaxy A25 and iPhone 14 Pro, measured) | none in the browser: 0.86 tok/s with 0.8B | the server's | the server's (WebGPU speech ran out of memory on both; WebAssembly too slow or hung) | use it as a thin client |
 
 The two choices that matter most:
 
@@ -231,14 +233,38 @@ What changes if we move up:
 The first trial is Chatterbox (English) and CosyVoice 2 (both languages) on
 the Mac, timed with `calibrate-voice.rkt` and scored as in "Accuracy" below.
 
-## In the browser (not yet measured)
+## In the browser
 
 Speech and chat can run in the page, on WebGPU with a WebAssembly fallback.
 Audio then never leaves the device and costs the server nothing.
 
-**What exists.** TMach has the design (placements B and C, VAG‑16 and VAG‑17)
-and no code: nothing in TMach runs a model in the browser yet. The working
-example is **langpop-server**, which runs, through transformers.js:
+**What exists.** TMach's **browser worker** plugin (VAG‑17) is a public page
+at `/beta/bundle/browser-worker/`. It runs Diana-ai-core's three WebGPU workers
+(WebLLM for chat, Whisper base through transformers.js, Kokoro-82M through
+kokoro-js) and has two tabs:
+
+- **Bench** runs the fixed set in `plugins/browser-worker/landing/bench-set.json`
+  on the device: chat, speech out (scored by round trip through Whisper), and a
+  listening test where a person reads ten sentences aloud. It ends with one
+  results record (JSON) to copy into this guide.
+- **Worker** takes `infer.chat` jobs from the fleet over the ordinary worker
+  wire, with a worker token pasted into the tab and held in memory only. It
+  declares its WebLLM model id, reports `paused` when the tab is hidden, and
+  hands a held job back when the tab closes. Speech jobs (`speech.transcribe`,
+  `speech.speak`) are not remote kinds yet, so a browser worker serves chat only.
+
+The page is served under the `models` policy (`surface/csp.rkt`): the strict
+plugin policy plus WebAssembly and five named hosts (jsDelivr for the
+libraries, Hugging Face for the weights, GitHub raw for WebLLM's compiled
+model libraries). A manifest names the mode and never a host.
+
+The same set scores a server too: `test/calibrate-accuracy.py` sends the chat
+items and the speech-out sentences to any OpenAI-compatible endpoints, with the
+same four rules, so a box and a phone are compared on the same items.
+
+The two other browser pages are **Diana-ai-core** (`site/`, a standalone
+static site: the same three models, answering from a library) and
+**langpop-server**, which runs, through transformers.js:
 
 | Part | Model | WebGPU download | WASM download |
 |---|---|---|---|
@@ -246,7 +272,7 @@ example is **langpop-server**, which runs, through transformers.js:
 | Speech out | Kokoro-82M | | |
 
 Its workers are in `priv/static/workers/` and its pinned revisions in
-`LangpopWeb.VoicePack`. No timings were recorded there either.
+`LangpopWeb.VoicePack`. No timings were recorded for either.
 
 **Chat in the browser** means a small model: Qwen2.5 or Qwen3 at 0.5 to 3B,
 Llama 3.2 1B or 3B, through WebLLM or transformers.js. Quality falls with
@@ -267,7 +293,7 @@ and the accuracy figures below. The page must be served over https (or
 `localhost`): browsers allow the microphone, WebGPU and the model cache only
 there.
 
-## Accuracy (not measured yet)
+## Accuracy
 
 Every figure above is a time. The only quality check so far is reading the
 ten kendo-ja answers by eye. These are the scores to add, the same set on
@@ -289,6 +315,164 @@ every box and every browser:
 
 A result row is then: box or device, engines, time to first spoken word,
 word error rate, answer score, round-trip error rate, and listening score.
+
+### Measured: desktop Chrome on the Mac (21 Dec 2026)
+
+Chrome 159 (headless) on the M5 Pro, WebGPU on Metal with half precision,
+bench set version 1, models already in the browser's cache unless stated.
+
+**Chat** (16 items; first token and speeds are medians):
+
+| Model in the browser | Correct | First token | Prompt | Reply | Load, cached / first download |
+|---|---|---|---|---|---|
+| Qwen 3.5 0.8B | 10/16 | 0.058 s | 1,235 tok/s | 86 tok/s | 0.8 s / 16 s |
+| Qwen 3.5 2B | 12/16 | 0.085 s | 843 tok/s | 68 tok/s | 1.2 s / 33 s |
+| Qwen 3.5 4B | **16/16** | 0.168 s | 423 tok/s | 39 tok/s | 2.0 s / 79 s |
+
+**Speech** (Kokoro af_heart; round trip judged as noted):
+
+| Where | Synthesis, × real time | First sentence | Round-trip error | Whisper base, × real time |
+|---|---|---|---|---|
+| Chrome, WebGPU | 0.09× | 3.0 s | 2.1% (judged by Whisper base) | 0.05× |
+| Chrome, WebAssembly | 1.16× | 4.4 s | 2.1% (Whisper base) | 0.53× |
+| The same Mac, server (kokoro-openai, MLX Whisper) | 0.085× | 0.53 s | 1.3% (judged by large-v3-turbo) | |
+
+What these say:
+
+- **On WebGPU a browser keeps pace with this Mac's server for speech**, apart
+  from the first sentence: 3.0 s is the GPU compiling its shaders on Kokoro's
+  first call. A page that speaks should synthesise a short phrase when it loads,
+  so a person never waits for that.
+- **On WebAssembly, Kokoro is slower than real time** (1.16×), so speech would
+  stall between sentences. A device without WebGPU should use the server's
+  speech (placement A), or its own built-in voice.
+- **The 4B model is the one that gets everything right**, at 39 tok/s, which is
+  still faster than speech. The 0.8B and 2B miss the two-step, time and
+  ordering questions.
+- The one error in every round trip is *levee* heard as *levy*.
+
+**The Worker tab**, checked end to end on the same Mac: a `/api/ai/chat` with
+`"executor": "@fleet"` was claimed by the tab, answered by Qwen 3.5 2B in
+1.3 s, reported as `@fleet`, and the job's executor was the browser's. Stop
+left the executor `paused`. With the 0.8B model the same check answered
+"Aniko" for "Aiko": a wiring check needs the 2B model or larger.
+
+### Measured: a low-end Android phone (21 Dec 2026)
+
+Samsung Galaxy A25 5G (SM-A253Z): MediaTek Dimensity 6100+, Mali-G57 (Arm
+Valhall), about 4 GB of memory, Android 15, Chrome 159. WebGPU is present,
+with half precision and a 2 GB buffer limit. Reached over USB with
+`adb reverse`, so `localhost` made the page a secure context with no tunnel.
+
+| Test | Result |
+|---|---|
+| Chat, Qwen 3.5 0.8B, WebGPU | 11/16 correct; first token 5.8 s; prompt 12 tok/s; reply **0.86 tok/s**; load 27 s from cache |
+| Speech, WebGPU (Kokoro fp32 + Whisper base) | **the tab was killed for memory** while loading both, twice |
+| Speech, WebAssembly (q8) | Kokoro **7.7×** real time, 31 s for the first sentence; Whisper 3.3× real time; round-trip error 2.1% |
+
+So on a phone of this class nothing runs in the browser at a usable speed:
+a one-sentence answer takes over ten seconds to write, and a sentence takes
+eight times its own length to speak. **Such a phone should be a thin client**
+(placement A, the server's speech and chat). The models are as accurate here
+as on the Mac; only the speed differs.
+
+Two operational findings from getting there: Chrome on the phone cached a
+failed lookup of `huggingface.co` for several minutes while the phone itself
+resolved it (a reload in a fresh tab cleared it), and a failed model load
+used to leave its worker running, so retries piled up workers holding GPU
+memory; the page now ends the worker when a load fails.
+
+#### The Galaxy again, one model at a time (22 Dec 2026)
+
+Page 0.2.0 speaks every sentence with Kokoro, unloads it, and only then loads
+Whisper to judge them. The page is also cross-origin isolated now, so
+WebAssembly gets threads. Same phone, same Chrome.
+
+| Speech | Before (0.1.0) | Now (0.2.0) |
+|---|---|---|
+| WebGPU, Kokoro fp32 | tab killed for memory while loading both models | **loads (40 s) and speaks, at about 25× real time**: 95 s and 115 s for the first two sentences; stopped there, so the audio was not scored |
+| WebAssembly, q8: Kokoro | 7.7× real time, first sentence 31 s | **5.5×**, first sentence 21 s |
+| WebAssembly, q8: Whisper base | 3.3× real time | 1.8× |
+| Round-trip error, WebAssembly | 2.1% | 2.1% |
+
+Loading one model at a time fixed the memory failure and not the speed. This
+phone's GPU is slower than its CPU at speech, so on a phone like this
+WebAssembly is the better of the two, and neither is usable. **It is still a
+thin client.** While Kokoro was on the GPU, Android closed other apps to find
+memory, including one running a foreground service.
+
+**Which weights can be made smaller**, scored on the Mac in Chrome:
+
+| Weights on WebGPU | Download | Round-trip error |
+|---|---|---|
+| Kokoro fp32 | 326 MB | 2.1% |
+| Kokoro q4 | 305 MB | 1.3% |
+| Kokoro fp16, q4f16 | 163, 155 MB | **256%, 357%: the speech is garbage** |
+| Kokoro q8f16 | 86 MB | refused by the library |
+| Whisper fp32 encoder, q4 decoder | 206 MB | 2.1% |
+| Whisper q4 | 143 MB | 2.1% |
+| Whisper fp16 | 146 MB | the published file does not load |
+
+So on WebGPU we found no small Kokoro that works: the half-precision files load
+without an error and speak nonsense. The page offers only the weights that
+scored. Threads took WebAssembly speech on the Mac from 1.16× to 0.70× real
+time, which is faster than the audio plays.
+
+### Measured: an iPhone (21 Dec 2026)
+
+iPhone 14 Pro (A16, 6 GB), iOS 26.7, Safari 26.6. WebGPU is present, with
+half precision and a **1 GB** buffer limit. Driven from the Mac with
+`safaridriver` (Web Inspector and Remote Automation on, Auto-Lock off) over a
+Cloudflare quick tunnel, because iOS has no `adb reverse`.
+
+| Test | Result |
+|---|---|
+| Chat, Qwen 3.5 0.8B, WebGPU | the model loads; the run then ends at the first answer, three times out of three. The phone wrote no memory kill for these, so the cause is not established. |
+| Speech, WebGPU (Kokoro fp32 + Whisper base) | **iOS killed the tab for memory** ("highwater") at 116,386 pages, about **1.8 GB**, while loading both |
+| Speech, WebAssembly (q8) | both models load, then the first sentence did not finish in 13 minutes; stopped as hung. The page is not cross-origin isolated, so the runtime has one thread. |
+
+The ceiling that matters on an iPhone is **Safari's memory limit per tab**,
+about 1.8 GB on this phone, and on Apple hardware the GPU's buffers count
+against it. A page that loads a speech engine and a recogniser together goes
+over it, as the 4 GB Galaxy did.
+
+What the two phones say together: **today a phone is a thin client.** Chat and
+speech in the browser work on a laptop-class GPU (the Mac above) and not on
+either phone. Loading one model at a time has since been built and measured on
+the Galaxy (above): it fits, and is far too slow. The iPhone has not been
+measured with it.
+
+The first iPhone failure was different and is worth knowing: with Auto-Lock on,
+Safari was suspended when the screen locked, and the remote session ended.
+The phone's jetsam log showed the page `suspended`, not killed.
+
+### Measured: this Mac's server models on the same set
+
+`test/calibrate-accuracy.py`, ollama on the M5 Pro, Qwen 3.5 with thinking
+off (`--no-think`). Time is the median for the whole answer.
+
+| Model (server) | Correct | Median answer |
+|---|---|---|
+| qwen2.5 1.5B | 11/16 | 0.07 s |
+| qwen2.5 3B | 12/16 | 0.15 s |
+| qwen2.5 7B instruct | 11/16 | 0.19 s |
+| qwen3.5 4B | 16/16 | 0.24 s |
+| qwen3.5 9B | 16/16 | 0.40 s |
+| qwen2.5 14B | 16/16 | 0.55 s |
+
+**qwen2.5 7B, the stage's default chat model, scores below qwen3.5 4B**: it
+answered one English question in Arabic and another in Chinese (VAG‑25's
+wrong-language fault), and missed three of the harder items. On this set the
+same 4B model scores 16/16 on the server and in the browser.
+
+### Still to measure
+
+- The iPhone with page 0.2.0 (one model at a time, WebAssembly threads).
+- A recent high-end Android phone: the Galaxy measured here is a low-end one.
+- red5buntu and whatthenuc: `calibrate-accuracy.py` against their chat and
+  speech endpoints.
+- The listening test with a real voice, on every device: so far only the
+  round trip, a synthetic voice, has been scored.
 
 ## Deciding for a new machine
 

@@ -60,6 +60,7 @@
   "doc.perm.workflows:run": "Start and cancel runs. An S3 key needs this scope for its uploads to fire triggers.",
   "doc.perm.workflows:write": "Publish workflows and manage triggers.",
   "doc.plugin.beta-onboarding": "A customized beta funnel (founders program) registered via the SDK's init! hook.",
+  "doc.plugin.browser-worker": "A page that runs models on the visitor's own GPU through WebGPU. Its Bench tab times and scores chat, listening and speech on the device; its Worker tab claims infer.chat jobs from the fleet over the ordinary worker wire (VAG-17). Served under the \"models\" page policy, which adds the hosts the in-browser runtimes load from.",
   "doc.plugin.diana": "The routes a pocket voice assistant (DianaCardputer) uses in place of a hosted model: a turn from a recording or text, with the device's own tools passed through, and the reply spoken.",
   "doc.plugin.doc-indexer": "A workflow that extracts text from repository documents into the search index: find what is unindexed, fan out, extract. Re-run it any time; it only touches what changed.",
   "doc.plugin.doc-pipeline": "Process an uploaded document: extract its text, pull structured fields against a JSON schema (refused if they do not conform), fill a form template, and translate the result into the team's languages. Every output is a repository document beside the source, with provenance.",

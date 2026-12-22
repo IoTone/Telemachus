@@ -45,11 +45,11 @@
 ;; that variable is the empty string (#123's rule). errors.rkt, peer.rkt and
 ;; startup.rkt are the modules that set this precedent.
 
-(require web-server/http)
+(require racket/string web-server/http)
 
 (provide PLUGIN-CSP-MODES plugin-csp-mode? PLUGIN-CSP-DEFAULT
-         console-csp CONSOLE-CSP STRICT-BUNDLE-CSP bundle-csp
-         csp-header bundle-csp-header)
+         console-csp CONSOLE-CSP STRICT-BUNDLE-CSP MODELS-BUNDLE-CSP MODEL-HOSTS bundle-csp
+         csp-header bundle-csp-header bundle-headers)
 
 ;; A CLOSED VOCABULARY, checked in both directions by `test/plugin-csp-tests.rkt`:
 ;; `bundle-csp` refuses a mode it has no policy for, so a third mode invented in a
@@ -58,7 +58,10 @@
 ;;
 ;; `"strict"` is not spelled in a manifest: absence means strict, so the ordinary
 ;; plugin declares nothing. `"relaxed"` is the one value worth writing down.
-(define PLUGIN-CSP-MODES '(strict relaxed))
+;; `"models"` (VAG-17, Dec 2026) is the third: a page that runs a model IN THE
+;; BROWSER has to load the runtime and the weights from somewhere, and shipping
+;; several hundred megabytes of weights in a plugin directory is not an answer.
+(define PLUGIN-CSP-MODES '(strict relaxed models))
 (define PLUGIN-CSP-DEFAULT 'strict)
 
 (define (plugin-csp-mode? v)
@@ -108,10 +111,49 @@
 ;; mode -> policy. An unknown mode RAISES rather than falling back: the fallback
 ;; would be the strict policy for a plugin that asked for something else, and the
 ;; failure would appear as a page that does not work with nothing naming why.
+;; A page that runs a model in the visitor's browser (VAG-17): the strict policy,
+;; plus the four hosts the in-browser runtimes load from, and WebAssembly.
+;;
+;; THE HOSTS ARE THE PLATFORM'S, NOT THE PLUGIN'S. A manifest names the MODE and
+;; never an origin, so the vocabulary stays closed: a plugin cannot widen this to
+;; a host of its choosing, and an operator reading `GET /api/plugins` sees
+;; `models` and knows exactly which four hosts that means.
+;;   - cdn.jsdelivr.net          the libraries (WebLLM, transformers.js, kokoro-js) and the
+;;                               ONNX runtime's .wasm, which they fetch from the same CDN
+;;   - huggingface.co, *.hf.co   the weights, and the CDN a download is redirected to
+;;   - raw.githubusercontent.com WebLLM's compiled model libraries (binary-mlc-llm-libs)
+;; Still no `'unsafe-inline'` and no `'unsafe-eval'` for script: `'wasm-unsafe-eval'`
+;; permits compiling WebAssembly and nothing else. `script-src` names `blob:` because the
+;; ONNX runtime in transformers.js loads its WebGPU backend with a dynamic `import()` of a
+;; blob URL, and a dynamic import is judged by `script-src` even inside a worker. A blob
+;; URL can only be minted by script already running on this origin, so it admits no
+;; outside code. `worker-src` names `blob:` because
+;; the ONNX runtime starts its threads from blob URLs, and jsDelivr because EVERY module
+;; a module worker imports is fetched with destination "worker" (HTML's module worker
+;; graph), so a worker's `import … from "https://cdn.jsdelivr.net/…"` is judged by
+;; `worker-src`, not `script-src`. Found by the browser refusing it, with `csp` as the
+;; only reason given. `media-src blob:` is the page
+;; playing audio it synthesised.
+(define MODEL-HOSTS
+  '("https://cdn.jsdelivr.net" "https://huggingface.co" "https://*.huggingface.co"
+    "https://*.hf.co" "https://raw.githubusercontent.com"))
+(define MODELS-BUNDLE-CSP
+  (let ([hosts (string-join MODEL-HOSTS " ")])
+    (string-append "default-src 'self'; "
+                   "script-src 'self' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net; "
+                   "worker-src 'self' blob: https://cdn.jsdelivr.net; "
+                   "style-src 'self' 'unsafe-inline'; "
+                   "img-src 'self' data: blob:; "
+                   "media-src 'self' blob:; "
+                   "connect-src 'self' " hosts "; "
+                   "frame-ancestors 'self'; "
+                   "base-uri 'self'; object-src 'none'")))
+
 (define (bundle-csp mode)
   (case mode
     [(strict) STRICT-BUNDLE-CSP]
     [(relaxed) CONSOLE-CSP]
+    [(models) MODELS-BUNDLE-CSP]
     [else (error 'bundle-csp "no Content-Security-Policy for mode ~s (one of ~a)"
                  mode PLUGIN-CSP-MODES)]))
 
@@ -120,3 +162,18 @@
 
 (define (bundle-csp-header mode)
   (csp-header (bundle-csp mode)))
+
+;; Every policy header a bundle response carries. A `models` page is also
+;; CROSS-ORIGIN ISOLATED, because that is what gives it SharedArrayBuffer, and
+;; without it the ONNX runtime runs WebAssembly on one thread. The headers go on
+;; every file, not only the page: a worker whose own script lacks the embedder
+;; policy is refused by an isolated page. `require-corp` and not
+;; `credentialless`, which Safari does not implement; the model hosts are read
+;; with CORS, which satisfies it. No other mode gets these: isolation cuts a page
+;; off from its opener and from plain cross-origin images.
+(define (bundle-headers mode)
+  (cons (bundle-csp-header mode)
+        (if (eq? mode 'models)
+            (list (make-header #"Cross-Origin-Opener-Policy" #"same-origin")
+                  (make-header #"Cross-Origin-Embedder-Policy" #"require-corp"))
+            '())))
