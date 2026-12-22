@@ -217,7 +217,7 @@
    ;; meets first, which is the last place to leave inline script permitted.
    'bundle-file (lambda (req plugin path)
                   (define f (bundle-file-path (request-path req)))
-                  (if f (serve-file f #:headers (list (bundle-csp-header (plugin-csp-mode plugin))))
+                  (if f (serve-file f #:headers (bundle-headers (plugin-csp-mode plugin)))
                       (err "not found" 404)))
    ;; issue #20: authenticated, and never publicly cached. `Vary: Authorization`
    ;; so no intermediary can hand one principal's request to another.
@@ -249,13 +249,13 @@
                       (if f
                           (serve-file f #:cache #"private, no-store"
                                       #:headers (append
-                                                 (list (make-header #"Vary" #"Authorization, Cookie")
+                                                 (list (make-header #"Vary" #"Authorization, Cookie"))
                                                        ;; 0.13.0: the STRICT bundle policy
                                                        ;; unless this plugin's manifest asks
                                                        ;; for the escape hatch. Set here rather
                                                        ;; than left to the baseline, which
                                                        ;; permits inline script.
-                                                       (bundle-csp-header (plugin-csp-mode plugin)))
+                                                       (bundle-headers (plugin-csp-mode plugin))
                                                  (if set-cookie?
                                                      (list (bundle-cookie-header plugin ticket))
                                                      '())))

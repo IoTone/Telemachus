@@ -28,7 +28,7 @@ const mean = (xs) => { const v = xs.filter((x) => x != null && isFinite(x)); ret
 const stripThinking = (s) => String(s || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 
 let SET = null;
-const results = { set_version: null, when: null, page: "browser-worker 0.1.0", device: null, chat: null, speech_out: null, listening: null };
+const results = { set_version: null, when: null, page: "browser-worker 0.2.0", device: null, chat: null, speech_out: null, listening: null };
 
 // ---------------------------------------------------------------------------
 // a worker as a promise per call
@@ -51,6 +51,11 @@ function rpc(url) {
   return {
     call(type, args = {}) { const id = ++n; return new Promise((resolve, reject) => { pending.set(id, { resolve, reject }); w.postMessage({ id, type, ...args }); }); },
     on(f) { listeners.push(f); },
+    close() {
+      w.terminate();
+      for (const { reject } of pending.values()) reject(new Error(`${url} was unloaded`));
+      pending.clear();
+    },
   };
 }
 
@@ -64,7 +69,7 @@ function showLoad(what, p) {
 // this device
 async function deviceInfo() {
   const info = { user_agent: navigator.userAgent, cores: navigator.hardwareConcurrency ?? null,
-                 memory_gb: navigator.deviceMemory ?? null, webgpu: false };
+                 memory_gb: navigator.deviceMemory ?? null, isolated: self.crossOriginIsolated === true, webgpu: false };
   try {
     const a = await navigator.gpu?.requestAdapter();
     if (a) {
@@ -80,7 +85,18 @@ async function deviceInfo() {
 
 // ---------------------------------------------------------------------------
 // the three models, loaded on first use and timed
-let engine = null, engineModel = null;
+//
+// ONE AT A TIME. A phone runs out of memory holding a voice and a recogniser together
+// (measured: a 4 GB Galaxy and an iPhone 14 Pro), and a worker gives its GPU buffers
+// back only when it ends, so making room means ending the other workers.
+let engine = null, engineModel = null, brain = null;
+function unloadChat() {
+  // terminated rather than engine.unload()ed: that call waits on the worker it is ending
+  brain?.terminate(); brain = engine = engineModel = null;
+}
+function unloadSpeech(which) {
+  speech[which]?.close(); speech[which] = null; speech.loaded[which] = null;
+}
 function modelId() {
   const base = $("model").value;
   return `${base}-${results.device?.shader_f16 ? "q4f16_1" : "q4f32_1"}-MLC`;
@@ -88,6 +104,7 @@ function modelId() {
 async function loadChat() {
   const id = modelId();
   if (engine && engineModel === id) return null;
+  unloadSpeech("voice"); unloadSpeech("senses");
   if (!results.device?.webgpu) throw new Error("the chat model needs WebGPU, and this browser offers none");
   const t0 = performance.now();
   const onProgress = (p) => showLoad(`chat model ${id}`, p.progress);
@@ -96,7 +113,7 @@ async function loadChat() {
     // a load that fails (a dropped download, a refused fetch) must take its worker with it,
     // or every retry starts another one and the old ones keep their GPU memory
     const w = new Worker(new URL("./workers/brain.worker.js", import.meta.url), { type: "module" });
-    try { engine = await CreateWebWorkerMLCEngine(w, id, { initProgressCallback: onProgress }); }
+    try { engine = await CreateWebWorkerMLCEngine(w, id, { initProgressCallback: onProgress }); brain = w; }
     catch (e) { w.terminate(); showLoad("", 1); throw e; }
   }
   engineModel = id; showLoad("", 1);
@@ -106,16 +123,20 @@ async function loadChat() {
 const speech = { senses: null, voice: null, loaded: {} };
 async function loadSpeech(which) {
   const forceWasm = $("force-wasm").checked;
-  const key = `${which}:${forceWasm}`;
-  if (speech.loaded[key]) return speech.loaded[key];
-  if (!speech[which]) {
-    speech[which] = rpc(which === "senses" ? "./workers/senses.worker.js" : "./workers/voice.worker.js");
-    speech[which].on((d) => d.type === "progress" && showLoad(d.what, d.progress));
-  }
+  const dtype = $(`${which}-dtype`).value;
+  const key = `${forceWasm}:${dtype}`;
+  if (speech.loaded[which]?.key === key) return speech.loaded[which];
+  if (W.running) throw new Error("the Worker tab is using the chat model; stop it first");
+  // the other two, and this one too if it holds different weights
+  unloadChat(); unloadSpeech("voice"); unloadSpeech("senses");
+  speech[which] = rpc(which === "senses" ? "./workers/senses.worker.js" : "./workers/voice.worker.js");
+  speech[which].on((d) => d.type === "progress" && showLoad(d.what, d.progress));
   const t0 = performance.now();
-  const r = await speech[which].call("load", { forceWasm });
-  showLoad("", 1);
-  return (speech.loaded[key] = { model: r.model, device: r.device, load_s: r3(secs(t0)) });
+  let r;
+  try { r = await speech[which].call("load", { forceWasm, dtype }); }
+  catch (e) { unloadSpeech(which); throw e; }
+  finally { showLoad("", 1); }
+  return (speech.loaded[which] = { key, model: r.model, device: r.device, dtype: r.dtype, load_s: r3(secs(t0)) });
 }
 
 // 24 kHz (Kokoro) or a recording's rate down to Whisper's 16 kHz, linear
@@ -177,23 +198,32 @@ async function runChat() {
 // speech out, scored by round trip through Whisper
 async function runSpeechOut() {
   const st = $("auto-status");
-  st.textContent = "Loading Kokoro and Whisper…";
-  const v = await loadSpeech("voice"), e = await loadSpeech("senses");
-  const items = [];
+  // every sentence is spoken before the first is judged, so the two models are never
+  // both loaded; the audio kept in between is a few megabytes
+  st.textContent = "Loading Kokoro…";
+  const v = await loadSpeech("voice");
+  const spoken = [];
   for (const [i, sentence] of SET.read.entries()) {
-    st.textContent = `Speech out ${i + 1} of ${SET.read.length}`;
+    st.textContent = `Speaking ${i + 1} of ${SET.read.length}`;
     const t0 = performance.now();
     const s = await speech.voice.call("say", { text: sentence });
-    const gen_s = secs(t0), audio_s = s.pcm.length / s.rate;
+    spoken.push({ sentence, gen_s: secs(t0), audio_s: s.pcm.length / s.rate, pcm: to16k(s.pcm, s.rate) });
+  }
+  st.textContent = "Loading Whisper…";
+  const e = await loadSpeech("senses");
+  const items = [];
+  for (const [i, { sentence, gen_s, audio_s, pcm }] of spoken.entries()) {
+    st.textContent = `Judging ${i + 1} of ${spoken.length}`;
     const t1 = performance.now();
-    const h = await speech.senses.call("transcribe", { pcm: to16k(s.pcm, s.rate) });
+    const h = await speech.senses.call("transcribe", { pcm });
+    const heard_s = secs(t1);
     const err = errorRate(h.text, sentence);
     items.push({ sentence, heard: h.text, error_rate: r3(err.rate), unit: err.unit,
                  synth_s: r3(gen_s), audio_s: r3(audio_s), synth_rtf: r3(gen_s / audio_s),
-                 transcribe_s: r3(secs(t1)), transcribe_rtf: r3(secs(t1) / audio_s) });
+                 transcribe_s: r3(heard_s), transcribe_rtf: r3(heard_s / audio_s) });
   }
-  results.speech_out = { voice: v.model, voice_device: v.device, voice_load_s: v.load_s,
-                         judge: e.model, judge_device: e.device, judge_load_s: e.load_s,
+  results.speech_out = { voice: v.model, voice_device: v.device, voice_dtype: v.dtype, voice_load_s: v.load_s,
+                         judge: e.model, judge_device: e.device, judge_dtype: e.dtype, judge_load_s: e.load_s,
                          error_rate_mean: r3(mean(items.map((x) => x.error_rate))),
                          synth_rtf_median: r3(median(items.map((x) => x.synth_rtf))),
                          first_sentence_synth_s: items[0]?.synth_s ?? null,
@@ -260,8 +290,8 @@ async function recToggle() {
 }
 
 function listenFinish() {
-  const e = speech.loaded[`senses:${$("force-wasm").checked}`];
-  results.listening = { model: e?.model, device: e?.device, load_s: e?.load_s,
+  const e = speech.loaded.senses;
+  results.listening = { model: e?.model, device: e?.device, dtype: e?.dtype, load_s: e?.load_s,
                         error_rate_mean: r3(mean(listen.items.map((x) => x.error_rate))),
                         transcribe_rtf_median: r3(median(listen.items.map((x) => x.transcribe_rtf))),
                         read: listen.items.length, of: SET.read.length, items: listen.items };
@@ -274,13 +304,13 @@ function render() {
   results.when = new Date().toISOString();
   const rows = [];
   const d = results.device;
-  if (d) rows.push(["Device", `${d.gpu?.vendor || "?"} ${d.gpu?.architecture || ""} · WebGPU ${d.webgpu ? "yes" : "no"}${d.shader_f16 ? " (f16)" : ""} · ${d.cores ?? "?"} cores${d.memory_gb ? ` · ${d.memory_gb} GB` : ""}`]);
+  if (d) rows.push(["Device", `${d.gpu?.vendor || "?"} ${d.gpu?.architecture || ""} · WebGPU ${d.webgpu ? "yes" : "no"}${d.shader_f16 ? " (f16)" : ""} · ${d.cores ?? "?"} cores${d.memory_gb ? ` · ${d.memory_gb} GB` : ""}${d.isolated ? " · isolated (WebAssembly threads)" : ""}`]);
   const c = results.chat;
   if (c) rows.push(["Chat", `${c.model}: ${c.correct}/${c.of} correct · first token ${c.ttft_s_median} s · prompt ${c.prefill_tps_median} tok/s · reply ${c.decode_tps_median} tok/s · load ${c.load_s} s`]);
   const s = results.speech_out;
-  if (s) rows.push(["Speech out", `Kokoro on ${s.voice_device}: first sentence ${s.first_sentence_synth_s} s · ${s.synth_rtf_median}× real time · round-trip error ${s.error_rate_mean}`]);
+  if (s) rows.push(["Speech out", `Kokoro ${s.voice_dtype} on ${s.voice_device}: first sentence ${s.first_sentence_synth_s} s · ${s.synth_rtf_median}× real time · round-trip error ${s.error_rate_mean}`]);
   const l = results.listening;
-  if (l && l.read) rows.push(["Listening", `Whisper base on ${l.device}: error rate ${l.error_rate_mean} over ${l.read}/${l.of} · ${l.transcribe_rtf_median}× real time`]);
+  if (l && l.read) rows.push(["Listening", `Whisper base ${l.dtype} on ${l.device}: error rate ${l.error_rate_mean} over ${l.read}/${l.of} · ${l.transcribe_rtf_median}× real time`]);
   const tb = $("summary").tBodies[0]; tb.replaceChildren();
   for (const [k, v] of rows) { const tr = tb.insertRow(); tr.insertCell().textContent = k; tr.insertCell().textContent = v; }
   $("json").textContent = JSON.stringify(results, null, 2);

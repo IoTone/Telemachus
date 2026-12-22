@@ -382,6 +382,42 @@ resolved it (a reload in a fresh tab cleared it), and a failed model load
 used to leave its worker running, so retries piled up workers holding GPU
 memory; the page now ends the worker when a load fails.
 
+#### The Galaxy again, one model at a time (22 Dec 2026)
+
+Page 0.2.0 speaks every sentence with Kokoro, unloads it, and only then loads
+Whisper to judge them. The page is also cross-origin isolated now, so
+WebAssembly gets threads. Same phone, same Chrome.
+
+| Speech | Before (0.1.0) | Now (0.2.0) |
+|---|---|---|
+| WebGPU, Kokoro fp32 | tab killed for memory while loading both models | **loads (40 s) and speaks, at about 25× real time**: 95 s and 115 s for the first two sentences; stopped there, so the audio was not scored |
+| WebAssembly, q8: Kokoro | 7.7× real time, first sentence 31 s | **5.5×**, first sentence 21 s |
+| WebAssembly, q8: Whisper base | 3.3× real time | 1.8× |
+| Round-trip error, WebAssembly | 2.1% | 2.1% |
+
+Loading one model at a time fixed the memory failure and not the speed. This
+phone's GPU is slower than its CPU at speech, so on a phone like this
+WebAssembly is the better of the two, and neither is usable. **It is still a
+thin client.** While Kokoro was on the GPU, Android closed other apps to find
+memory, including one running a foreground service.
+
+**Which weights can be made smaller**, scored on the Mac in Chrome:
+
+| Weights on WebGPU | Download | Round-trip error |
+|---|---|---|
+| Kokoro fp32 | 326 MB | 2.1% |
+| Kokoro q4 | 305 MB | 1.3% |
+| Kokoro fp16, q4f16 | 163, 155 MB | **256%, 357%: the speech is garbage** |
+| Kokoro q8f16 | 86 MB | refused by the library |
+| Whisper fp32 encoder, q4 decoder | 206 MB | 2.1% |
+| Whisper q4 | 143 MB | 2.1% |
+| Whisper fp16 | 146 MB | the published file does not load |
+
+So on WebGPU we found no small Kokoro that works: the half-precision files load
+without an error and speak nonsense. The page offers only the weights that
+scored. Threads took WebAssembly speech on the Mac from 1.16× to 0.70× real
+time, which is faster than the audio plays.
+
 ### Measured: an iPhone (21 Dec 2026)
 
 iPhone 14 Pro (A16, 6 GB), iOS 26.7, Safari 26.6. WebGPU is present, with
@@ -402,9 +438,9 @@ over it, as the 4 GB Galaxy did.
 
 What the two phones say together: **today a phone is a thin client.** Chat and
 speech in the browser work on a laptop-class GPU (the Mac above) and not on
-either phone. Making a phone work would mean loading one model at a time and
-using smaller weights (q4/q8 on WebGPU, which these runtimes support), then
-measuring again; that is a follow-up, not a setting.
+either phone. Loading one model at a time has since been built and measured on
+the Galaxy (above): it fits, and is far too slow. The iPhone has not been
+measured with it.
 
 The first iPhone failure was different and is worth knowing: with Auto-Lock on,
 Safari was suspended when the screen locked, and the remote session ended.
@@ -431,8 +467,8 @@ same 4B model scores 16/16 on the server and in the browser.
 
 ### Still to measure
 
-- Both phones again once the page loads one model at a time with smaller
-  weights; and a cross-origin-isolated page, so WebAssembly gets threads.
+- The iPhone with page 0.2.0 (one model at a time, WebAssembly threads).
+- A recent high-end Android phone: the Galaxy measured here is a low-end one.
 - red5buntu and whatthenuc: `calibrate-accuracy.py` against their chat and
   speech endpoints.
 - The listening test with a real voice, on every device: so far only the

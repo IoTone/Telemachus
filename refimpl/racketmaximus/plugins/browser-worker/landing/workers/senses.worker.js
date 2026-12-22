@@ -17,14 +17,17 @@ function progress() {
 }
 
 const jobs = {
-  async load({ forceWasm }) {
+  async load({ forceWasm, dtype }) {
     let gpu = false;
     if (!forceWasm) { try { gpu = !!(await navigator.gpu?.requestAdapter()); } catch {} }
     device = gpu ? "webgpu" : "wasm";
+    // "encoder+decoder"; WebAssembly always takes the 8-bit pair
+    dtype = gpu ? dtype || "fp32+q4" : "q8+q8";
+    const [encoder_model, decoder_model_merged] = dtype.split("+");
     whisper ??= await pipeline("automatic-speech-recognition", WHISPER_MODEL, gpu
-      ? { device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, progress_callback: progress() }
+      ? { device: "webgpu", dtype: { encoder_model, decoder_model_merged }, progress_callback: progress() }
       : { device: "wasm", dtype: "q8", progress_callback: progress() });
-    return { device, model: WHISPER_MODEL };
+    return { device, dtype, model: WHISPER_MODEL };
   },
   async transcribe({ pcm }) {            // Float32Array, mono, 16 kHz
     const out = await whisper(pcm);

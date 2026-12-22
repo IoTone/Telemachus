@@ -6,13 +6,13 @@ const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
 let tts = null, device = null;
 
 const jobs = {
-  async load({ forceWasm }) {
+  async load({ forceWasm, dtype }) {
     let gpu = false;
     if (!forceWasm) { try { gpu = !!(await navigator.gpu?.requestAdapter()); } catch {} }
     device = gpu ? "webgpu" : "wasm";
     const files = new Map();
     tts ??= await KokoroTTS.from_pretrained(KOKORO_MODEL, {
-      dtype: gpu ? "fp32" : "q8", device,
+      dtype: (dtype = gpu ? dtype || "fp32" : "q8"), device,
       progress_callback: (p) => {
         if (p.status !== "progress" || !p.total) return;
         files.set(p.file, [p.loaded, p.total]);
@@ -21,7 +21,7 @@ const jobs = {
         self.postMessage({ type: "progress", what: "kokoro", progress: loaded / total, bytes: total });
       },
     });
-    return { device, model: KOKORO_MODEL };
+    return { device, dtype, model: KOKORO_MODEL };
   },
   async say({ text, voice }) {
     const out = await tts.generate(text, { voice: voice || "af_heart" });

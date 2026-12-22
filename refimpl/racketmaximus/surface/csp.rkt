@@ -49,7 +49,7 @@
 
 (provide PLUGIN-CSP-MODES plugin-csp-mode? PLUGIN-CSP-DEFAULT
          console-csp CONSOLE-CSP STRICT-BUNDLE-CSP MODELS-BUNDLE-CSP MODEL-HOSTS bundle-csp
-         csp-header bundle-csp-header)
+         csp-header bundle-csp-header bundle-headers)
 
 ;; A CLOSED VOCABULARY, checked in both directions by `test/plugin-csp-tests.rkt`:
 ;; `bundle-csp` refuses a mode it has no policy for, so a third mode invented in a
@@ -162,3 +162,18 @@
 
 (define (bundle-csp-header mode)
   (csp-header (bundle-csp mode)))
+
+;; Every policy header a bundle response carries. A `models` page is also
+;; CROSS-ORIGIN ISOLATED, because that is what gives it SharedArrayBuffer, and
+;; without it the ONNX runtime runs WebAssembly on one thread. The headers go on
+;; every file, not only the page: a worker whose own script lacks the embedder
+;; policy is refused by an isolated page. `require-corp` and not
+;; `credentialless`, which Safari does not implement; the model hosts are read
+;; with CORS, which satisfies it. No other mode gets these: isolation cuts a page
+;; off from its opener and from plain cross-origin images.
+(define (bundle-headers mode)
+  (cons (bundle-csp-header mode)
+        (if (eq? mode 'models)
+            (list (make-header #"Cross-Origin-Opener-Policy" #"same-origin")
+                  (make-header #"Cross-Origin-Embedder-Policy" #"require-corp"))
+            '())))

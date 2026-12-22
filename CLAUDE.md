@@ -4184,6 +4184,14 @@ python3 -I test/calibrate-accuracy.py --chat-url … --chat-model …   # the sa
   plus `'wasm-unsafe-eval'`, `worker-src blob:`, and the hosts in `MODEL-HOSTS`.
   A manifest names the MODE, never a host; `plugin-csp-tests.rkt` pins which
   shipped plugin uses it.
+- **One model is in memory at a time** (0.2.0): `loadSpeech`/`loadChat` END the
+  other workers, because a worker gives its GPU memory back only then. The
+  speech test speaks every sentence before it loads the judge.
+- **Kokoro's fp16 and q4f16 weights load on WebGPU and speak nonsense** (256%
+  and 357% round-trip error, no exception). Score a weight before offering it.
+- **A `models` page is cross-origin isolated** (`bundle-headers`), which is what
+  gives WebAssembly threads. The headers go on every bundle file, because an
+  isolated page refuses a worker script without them.
 - **`waitForFunction` is refused here too** (no `'unsafe-eval'`): poll with
   `evaluate`.
 - **The scoring rules are written twice**, in `score.js` and in

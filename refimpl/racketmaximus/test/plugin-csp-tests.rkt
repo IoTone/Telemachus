@@ -32,6 +32,7 @@
          racket/runtime-path
          racket/set
          racket/string
+         (only-in web-server/http header-field header-value)
          "../domain/agent/plugins.rkt"
          "../surface/csp.rkt")
 
@@ -112,6 +113,13 @@
         [want (in-list '(("'none'") ("'self'") ("'self'") ("'self'")))])
     (check-equal? (directive p d) want d))
   (check-eq? (check-csp! "p" (hasheq 'csp "models")) 'models))
+
+(test-case "a models page is cross-origin isolated, and no other bundle is"
+  (define (names mode) (map header-field (bundle-headers mode)))
+  (check-equal? (names 'models) '(#"Content-Security-Policy" #"Cross-Origin-Opener-Policy" #"Cross-Origin-Embedder-Policy"))
+  (check-equal? (map header-value (cdr (bundle-headers 'models))) '(#"same-origin" #"require-corp"))
+  (for ([m (in-list '(strict relaxed))])
+    (check-equal? (names m) '(#"Content-Security-Policy") (format "~a" m))))
 
 ;; ---------------------------------------------------------------------------
 ;; 3. the manifest field, judged like every other one

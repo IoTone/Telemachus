@@ -34,6 +34,19 @@
         <option value="Qwen3.5-4B">Large: Qwen 3.5 4B (about 3.9 GB)</option>
       </select>
     </label>
+    <label>Voice weights on WebGPU
+      <select id="voice-dtype">
+        <option value="fp32" selected>Full precision (326 MB)</option>
+        <option value="q4">4-bit (305 MB)</option>
+      </select>
+    </label>
+    <label>Listening weights on WebGPU
+      <select id="senses-dtype">
+        <option value="fp32+q4" selected>Full precision encoder, 4-bit decoder (206 MB)</option>
+        <option value="q4+q4">4-bit (143 MB)</option>
+      </select>
+    </label>
+    <p class="fine">One model is in memory at a time: starting a test unloads the others.</p>
     <label class="check"><input type="checkbox" id="force-wasm"> Run speech on WebAssembly instead of WebGPU (chat needs WebGPU)</label>
     <div class="bar" id="load" hidden><div id="load-fill"></div><span id="load-text"></span></div>
   </section>
