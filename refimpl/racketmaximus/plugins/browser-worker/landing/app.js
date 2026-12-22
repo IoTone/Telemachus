@@ -28,7 +28,7 @@ const mean = (xs) => { const v = xs.filter((x) => x != null && isFinite(x)); ret
 const stripThinking = (s) => String(s || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 
 let SET = null;
-const results = { set_version: null, when: null, page: "browser-worker 0.2.0", device: null, chat: null, speech_out: null, listening: null };
+const results = { set_version: null, when: null, page: "browser-worker 0.2.1", device: null, chat: null, speech_out: null, listening: null };
 
 // ---------------------------------------------------------------------------
 // a worker as a promise per call

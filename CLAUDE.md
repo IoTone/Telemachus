@@ -4192,6 +4192,10 @@ python3 -I test/calibrate-accuracy.py --chat-url … --chat-model …   # the sa
 - **A `models` page is cross-origin isolated** (`bundle-headers`), which is what
   gives WebAssembly threads. The headers go on every bundle file, because an
   isolated page refuses a worker script without them.
+- **A speech worker takes its library through `import()`, never a static import**:
+  in an isolated page Safari refuses these two libraries as static imports of a
+  worker, with an `error` event and no message. Chrome loads either, so test a
+  header change in Safari too. `plugin-csp-tests.rkt` pins it.
 - **`waitForFunction` is refused here too** (no `'unsafe-eval'`): poll with
   `evaluate`.
 - **The scoring rules are written twice**, in `score.js` and in

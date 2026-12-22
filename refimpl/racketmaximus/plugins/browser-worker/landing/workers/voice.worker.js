@@ -1,6 +1,9 @@
 // Speech out: Kokoro-82M through kokoro-js (from Diana-ai-core). Its own worker because
 // kokoro-js bundles its own ONNX runtime, which must not share a scope with Whisper's.
-import { KokoroTTS } from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
+// Imported when it is first loaded, not at the top: in a cross-origin isolated page Safari
+// refuses this library as a static import of a worker (an `error` event with no message),
+// and loads the same file through import(). A failure here also reaches the page as text.
+const KOKORO_JS = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
 
 const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
 let tts = null, device = null;
@@ -10,6 +13,7 @@ const jobs = {
     let gpu = false;
     if (!forceWasm) { try { gpu = !!(await navigator.gpu?.requestAdapter()); } catch {} }
     device = gpu ? "webgpu" : "wasm";
+    const { KokoroTTS } = await import(KOKORO_JS);
     const files = new Map();
     tts ??= await KokoroTTS.from_pretrained(KOKORO_MODEL, {
       dtype: (dtype = gpu ? dtype || "fp32" : "q8"), device,

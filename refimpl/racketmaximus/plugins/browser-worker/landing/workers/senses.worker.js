@@ -1,6 +1,9 @@
 // Speech to text: Whisper base (English), through transformers.js (from Diana-ai-core).
 // WebGPU when the browser offers an adapter, WebAssembly when it does not.
-import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
+// Imported when it is first loaded, not at the top: in a cross-origin isolated page Safari
+// refuses this library as a static import of a worker (an `error` event with no message),
+// and loads the same file through import(). A failure here also reaches the page as text.
+const TRANSFORMERS_JS = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
 
 const WHISPER_MODEL = "onnx-community/whisper-base.en";
 let whisper = null, device = null;
@@ -21,6 +24,7 @@ const jobs = {
     let gpu = false;
     if (!forceWasm) { try { gpu = !!(await navigator.gpu?.requestAdapter()); } catch {} }
     device = gpu ? "webgpu" : "wasm";
+    const { pipeline } = await import(TRANSFORMERS_JS);
     // "encoder+decoder"; WebAssembly always takes the 8-bit pair
     dtype = gpu ? dtype || "fp32+q4" : "q8+q8";
     const [encoder_model, decoder_model_merged] = dtype.split("+");
