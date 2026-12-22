@@ -439,12 +439,34 @@ over it, as the 4 GB Galaxy did.
 What the two phones say together: **today a phone is a thin client.** Chat and
 speech in the browser work on a laptop-class GPU (the Mac above) and not on
 either phone. Loading one model at a time has since been built and measured on
-the Galaxy (above): it fits, and is far too slow. The iPhone has not been
-measured with it.
+the Galaxy (above), where it fits and is far too slow, and on the iPhone (below),
+where Kokoro does not load even alone.
 
 The first iPhone failure was different and is worth knowing: with Auto-Lock on,
 Safari was suspended when the screen locked, and the remote session ended.
 The phone's jetsam log showed the page `suspended`, not killed.
+
+#### The iPhone again, one model at a time (22 Dec 2026)
+
+The same phone on iOS 26.7.3, Safari 26.6.3, over a Cloudflare quick tunnel that
+passed the bench page's files and nothing else.
+
+| Test | Result |
+|---|---|
+| Speech, WebGPU, Kokoro fp32 | the tab died 29 s in, while Kokoro was still loading and before Whisper was |
+| Speech, WebGPU, Kokoro q4 | the tab died 47 s in, at the same point |
+| Speech, WebAssembly (q8), with threads | loads in 10 s; the first sentence had not finished about two minutes later; stopped |
+| Chat, Qwen 3.5 0.8B, WebGPU | loads in 37 s; the tab died at the first answer, as on 21 Dec |
+
+So one model at a time is not enough on this phone: Kokoro does not fit by
+itself, where the 4 GB Galaxy holds it. We did not establish why the tab died:
+the WebAssembly session outlived all three, so it was not the remote session
+timing out. **It is a thin client**, more firmly than the Galaxy.
+
+It also found a fault in page 0.2.0: once the page was cross-origin isolated,
+Safari refused the two speech libraries as static imports of a worker, with an
+error event that carries no message, so no speech ran in Safari at all. The same
+files load through `import()`, which 0.2.1 uses.
 
 ### Measured: this Mac's server models on the same set
 
@@ -467,7 +489,6 @@ same 4B model scores 16/16 on the server and in the browser.
 
 ### Still to measure
 
-- The iPhone with page 0.2.0 (one model at a time, WebAssembly threads).
 - A recent high-end Android phone: the Galaxy measured here is a low-end one.
 - red5buntu and whatthenuc: `calibrate-accuracy.py` against their chat and
   speech endpoints.

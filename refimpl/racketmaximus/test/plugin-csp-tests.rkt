@@ -114,6 +114,14 @@
     (check-equal? (directive p d) want d))
   (check-eq? (check-csp! "p" (hasheq 'csp "models")) 'models))
 
+;; Safari, in an isolated page, refuses these libraries as STATIC imports of a worker
+;; (measured on an iPhone; Chrome loads both ways), so no speech ran there at all.
+(test-case "the speech workers import their library dynamically"
+  (for ([f (in-list '("voice.worker.js" "senses.worker.js"))])
+    (define src (file->string (build-path plugins-dir "browser-worker" "landing" "workers" f)))
+    (check-false (regexp-match? #px"(?m:^\\s*import\\s[^(])" src) f)
+    (check-true (regexp-match? #rx"await import[(]" src) f)))
+
 (test-case "a models page is cross-origin isolated, and no other bundle is"
   (define (names mode) (map header-field (bundle-headers mode)))
   (check-equal? (names 'models) '(#"Content-Security-Policy" #"Cross-Origin-Opener-Policy" #"Cross-Origin-Embedder-Policy"))
