@@ -43,7 +43,7 @@ row says so; where it does not, it says that instead.
 | **Assets** | the sign-in path, the instance's own identity and branding, the beta funnel and its prospect data, the bootstrap, and three endpoints that redeem a mailed token |
 | **Enforced** | `POST /api/login` is throttled per account AND per address, with the two 429s deliberately identical so the throttle is not the oracle the body refuses to be (#116–#118); the username/unknown-account timing oracle is closed by running the live KDF against a dummy hash on BOTH cheap paths, and the test is a RATIO rather than a millisecond bound (#117). `POST /api/beta/signup` has the funnel's own velocity caps, disposable check and dedup. `POST /api/bootstrap` is loopback-or-secret and first-run-only (#40/#41). Every response carries the baseline CSP, `nosniff`, `Referrer-Policy` and `X-Frame-Options`; HSTS only under `TMACH_TLS`. A 500 body is `{error, request_id}` with the message on stderr (#123) — including inside an SSE stream, which kept the leak for a year after #123 (SEC‑1). |
 | **Also enforced (SEC‑13)** | **`POST /api/activate` and `POST /api/password-reset/confirm` are throttled**, by ONE limiter keyed on the address, because the resource is one — the cost of a redemption attempt — and two budgets would double what an attacker can spend. The honest reason is NOT guessing (24 bytes of `crypto-random-bytes` was never guessable): it is that an unauthenticated caller could make this instance do unbounded peppered-HMAC and indexed-SELECT work. Generous at 30 in fifteen minutes with the shared-NAT cost stated, and the window self-clears, so unlike #116's account lock there is no state only an operator can clear. |
-| **NOT enforced** | **`GET /api/i18n/catalog` is an unauthenticated amplification**: a tiny request for a whole catalog, uncapped. It must stay public, because the sign-in screen picks its language before anyone holds a token, so capping a public read is a decision rather than an oversight — and it is the one open item on this surface. |
+| **NOT enforced** | **`GET /api/i18n/catalog` has no rate limit**, on purpose. It must stay public, because the sign-in screen picks its language before anyone holds a token, and a 429 there would strip the labels from that screen. The repeated work is answered by a memoised body with an ETag instead (#282 item 6). **A wrong password for an account still on the old `pbkdf2_sha1` hash is refused more slowly than for an unknown account** (about 250 ms against 40 ms when measured in Nov 2026), so that difference hints that the account exists. Accepted by the owner on 28 Dec 2026 as transitional: it ends for each account at its next sign-in, when the hash is replaced (#282 item 4). |
 | **Re-run when** | a route gains `#:auth 'public`. The gate fails until this section and the pinned list are both edited. |
 
 ## Surface 2 — the worker token
@@ -232,9 +232,8 @@ the boot log is where it says whether it has.
 
 Ranked by what the columns above actually say, not by novelty:
 
-1. **The `/api/i18n/catalog` cap** — the one open item on surface 1 that is a
-   decision rather than a measurement, and **it is the owner's**: capping a
-   public read that the sign-in screen depends on before anyone holds a token.
+1. ~~**The `/api/i18n/catalog` cap**~~ — **settled, #282 item 6**: memoised and
+   revalidated, with no rate limit, because a 429 would break the sign-in screen.
 2. ~~**`provider-detail`'s fourth asker**~~ — **done, SEC‑12**, and it was not
    the cosmetic refactor it was ranked as: the one home turned up a fifth
    spelling and a disagreement, and the subsystem outside the comparison had the
