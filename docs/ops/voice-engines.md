@@ -276,6 +276,10 @@ that uses them, from the checkout it is run in:
 
 `status` reports what is up and `stop` stops what the script started.
 
+**Scratch files go in `~/tmach-stage/tmp`.** An engine started by an earlier version of the script still
+uses a folder under `/tmp`, which macOS empties every few days; transcription then
+fails with `FileNotFoundError`. Run `stop` and then `start` once to move it.
+
 **TMach speaks with Kokoro unless `STAGE_SPEECH=piper`.** Both engines start
 either way, so switching is a restart of TMach. `STAGE_SPEECH_VOICE` and
 `STAGE_SPEECH_VOICE_JA` change the voices; the defaults follow the engine

@@ -169,6 +169,18 @@
     (check-true (regexp-match? (pregexp (string-append "id=\"" id "\"[^>]*data-h-keydown")) html)
                 (format "#~a sends on a key" id))))
 
+(test-case "Enter works in every field of the sign-in screen"
+  ;; The screen has no <form>, so a field with no handler ignores Enter.
+  (for ([row '(("lu" "doLogin") ("lp" "doLogin") ("lc" "doLogin")
+               ("bu" "doBootstrap") ("bp" "doBootstrap")
+               ("prp" "doResetConfirm") ("prp2" "doResetConfirm") ("pra" "doResetRequest"))])
+    (check-true (regexp-match? (pregexp (string-append "<input id=\"" (car row) "\"[^>]*data-h-keydown=\"[$][{]H[(][(]el,ev[)]=>sendKey[(]ev," (cadr row) "[)]"))
+                               html)
+                (format "#~a sends ~a on Enter" (car row) (cadr row))))
+  ;; Enter repeats while it is held, so first-run setup needs a guard as well
+  (check-true (string-contains? (fn-body "doBootstrap") "if(S.bootstrapping) return;")
+              "one first-run request at a time"))
+
 ;; ---- the search control, and the fleet's figures (issues #176, #178) --------
 ;; Both were reported from outside, with a screenshot each, and both are layout
 ;; — which this file cannot judge. What it CAN pin is the half of each fix that

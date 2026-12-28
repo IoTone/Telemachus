@@ -21,6 +21,8 @@ function paintAuth(app){
 // Restart the animation on a node that may already carry the class — without the
 // reflow the browser keeps the finished animation and nothing fades.
 function fadeIn(el){ el.classList.remove('tmx-enter'); void el.offsetWidth; el.classList.add('tmx-enter'); }
+// There is no <form> here, so Enter does nothing unless a field asks for it: every
+// field sends its own card through `sendKey`.
 function authView(){
   return `<div class="auth">
     <h1 class="brand">${brandLockup(38)}</h1>
@@ -29,17 +31,17 @@ function authView(){
     <div class="card">
       <h2>${t('signin')}</h2>
       ${S.authNote ? `<p class="muted">${esc(tRaw(S.authNote))}</p>` : ''}
-      <label>${t('user')}</label><input id="lu" autofocus>
-      <label>${t('pass')}</label><input id="lp" type="password">
-      <label>${t('code')}</label><input id="lc">
+      <label>${t('user')}</label><input id="lu" autofocus data-h-keydown="${H((el,ev)=>sendKey(ev,doLogin))}">
+      <label>${t('pass')}</label><input id="lp" type="password" data-h-keydown="${H((el,ev)=>sendKey(ev,doLogin))}">
+      <label>${t('code')}</label><input id="lc" data-h-keydown="${H((el,ev)=>sendKey(ev,doLogin))}">
       <button class="btn" style="width:100%" id="lbtn" data-h-click="${H((el,ev)=>doLogin())}">${t('signin')}</button>
     </div>
     ${resetCard()}
     <details class="card" style="margin-top:14px">
       <summary style="cursor:pointer" class="muted">${t('firstrun')}</summary>
       <div style="margin-top:12px">
-        <label>${t('user')}</label><input id="bu" autocomplete="username">
-        <label>${t('pass')}</label><input id="bp" type="password" autocomplete="new-password">
+        <label>${t('user')}</label><input id="bu" autocomplete="username" data-h-keydown="${H((el,ev)=>sendKey(ev,doBootstrap))}">
+        <label>${t('pass')}</label><input id="bp" type="password" autocomplete="new-password" data-h-keydown="${H((el,ev)=>sendKey(ev,doBootstrap))}">
         <button class="btn ghost" data-h-click="${H((el,ev)=>doBootstrap())}">${t('createop')}</button>
       </div>
     </details>
@@ -59,15 +61,15 @@ function resetCard(){
   if(S.resetToken) return `<div class="card" style="margin-top:14px">
       <h2>${t('prnew')}</h2>
       <p class="muted">${t('prnewhint')}</p>
-      <label>${t('prpass')}</label><input id="prp" type="password" autofocus>
-      <label>${t('prpass2')}</label><input id="prp2" type="password">
+      <label>${t('prpass')}</label><input id="prp" type="password" autofocus data-h-keydown="${H((el,ev)=>sendKey(ev,doResetConfirm))}">
+      <label>${t('prpass2')}</label><input id="prp2" type="password" data-h-keydown="${H((el,ev)=>sendKey(ev,doResetConfirm))}">
       <button class="btn" style="width:100%" id="prbtn" data-h-click="${H((el,ev)=>doResetConfirm())}">${t('prset')}</button>
     </div>`;
   return `<details class="card" style="margin-top:14px">
       <summary style="cursor:pointer" class="muted">${t('prforgot')}</summary>
       <div style="margin-top:12px">
         <p class="muted">${t('prhint')}</p>
-        <label>${t('praddr')}</label><input id="pra" type="email">
+        <label>${t('praddr')}</label><input id="pra" type="email" data-h-keydown="${H((el,ev)=>sendKey(ev,doResetRequest))}">
         <button class="btn ghost" id="prask" data-h-click="${H((el,ev)=>doResetRequest())}">${t('prsend')}</button>
       </div>
     </details>`;
@@ -165,8 +167,12 @@ async function doLogin(){
   }
 }
 async function doBootstrap(){
-  const r=await api('/api/bootstrap',{method:'POST',body:{username:val('bu'),password:val('bp')}});
-  if(r.ok){ setTok(r.json.token); toast(r.json.message||'created',true); render(); } else toast(r.json.error||'failed');
+  if(S.bootstrapping) return;
+  S.bootstrapping=true;
+  try{
+    const r=await api('/api/bootstrap',{method:'POST',body:{username:val('bu'),password:val('bp')}});
+    if(r.ok){ setTok(r.json.token); toast(r.json.message||'created',true); render(); } else toast(r.json.error||'failed');
+  } finally { S.bootstrapping=false; }
 }
 
 // ---------- shell ----------
