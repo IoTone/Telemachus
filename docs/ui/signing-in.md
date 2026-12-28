@@ -12,7 +12,8 @@ language switcher, and three boxes.
   sign-in exactly as a wrong password does — the message does not say which was
   wrong, on purpose.
 
-The button says `Signing in…` while it works, and will not submit twice.
+Press Enter in any of the boxes, or the button. The button says `Signing in…`
+while it works, and will not submit twice.
 
 **The language switcher is above the form for a reason**: the instance answers
 in a language before anybody has an account, so you can read the screen in your

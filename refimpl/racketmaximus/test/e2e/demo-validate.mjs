@@ -190,7 +190,7 @@ try {
     await page.click('summary:has-text("First run")');
     await page.fill('#bu', USER);
     await page.fill('#bp', PASS);
-    await page.evaluate(() => window.doBootstrap());
+    await page.press('#bp', 'Enter');          // a real key: the screen has no <form>
   }
   const shell = await until(page, () => !!document.querySelector('nav.tabs'), { timeout: 25000 });
   ok('console shell rendered', shell);
@@ -2777,8 +2777,8 @@ try {
     await until(page, () => !!document.querySelector('#lu')));
   await page.fill('#lu', USER);
   await page.fill('#lp', PASS);
-  await page.evaluate(() => window.doLogin());
-  ok('signed back in', await until(page, () => !!document.querySelector('nav.tabs'), { timeout: 20000 }));
+  await page.press('#lp', 'Enter');
+  ok('signed back in with the Enter key', await until(page, () => !!document.querySelector('nav.tabs'), { timeout: 20000 }));
 
   // ── 10. nothing blew up along the way ───────────────────────────────────────
   step('no errors anywhere in the run');

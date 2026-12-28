@@ -119,9 +119,13 @@ wait_healthy() {  # name port seconds
   die "$1 did not answer /health on :$2 within $3 s — see $STAGE/$1.log"
 }
 
+# The nix shell's own temporary folder is under /tmp, which macOS empties every few
+# days. A server that outlives it then fails on every request that needs a scratch
+# file, so each one gets a folder that stays.
 launch() {  # name cmd... ; runs inside a nix shell
-  local name=$1; shift
-  nohup "$@" >"$STAGE/$name.log" 2>&1 &
+  local name=$1 tmp="$STAGE/tmp"; shift
+  mkdir -p "$tmp"; chmod 700 "$tmp"
+  nohup env TMPDIR="$tmp" TMP="$tmp" TEMP="$tmp" TEMPDIR="$tmp" "$@" >"$STAGE/$name.log" 2>&1 &
   echo $! >"$STAGE/$name.pid"
 }
 
