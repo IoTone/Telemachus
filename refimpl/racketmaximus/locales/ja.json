@@ -4084,6 +4084,26 @@
       "text": "設定済みのMCPサーバーと、その状態、有効なツール。`instance:read` があれば、各サーバーが提供するすべてのツール、モデルのコンテキストに占める量、接続に失敗した理由も返す。",
       "hash": "193e2924a6f2d0b58786d2a6df990319c6a4c4de"
     },
+    "doc.route.post.api.mcp": {
+      "text": "URLで接続するMCPサーバーを追加し、すぐに接続する。トークンは暗号化して保存され、返されることはない。ローカルプログラムはここでは追加できず、設定ファイルでのみ追加できる。ツールは最初は無効。",
+      "hash": "b1a367519e31ca2c5d76e7b90103fc7b324db102"
+    },
+    "doc.route.post.api.mcp.test": {
+      "text": "MCPサーバーのアドレスとトークンを、保存せずに試す。`ok` は接続できたかどうかを示し、提供されるツールまたは失敗の理由も返す。",
+      "hash": "edc7a5cdad56c407e2c8a02c7b387cbf3721985b"
+    },
+    "doc.route.patch.api.mcp.server": {
+      "text": "ここで追加したMCPサーバーを変更し、再接続する。トークンを省略すると維持され、nullで削除される。別のホストに変更する場合は、トークンを再入力する必要がある。",
+      "hash": "e12a7c3560dc33a27e7a2396815fa638b87e837c"
+    },
+    "doc.route.delete.api.mcp.server": {
+      "text": "ここで追加したMCPサーバーを削除する。そのツールはすぐに使えなくなる。",
+      "hash": "000af38fb50e634af20b7e8b63ea7f60de6c3fd5"
+    },
+    "doc.route.post.api.mcp.server.reconnect": {
+      "text": "MCPサーバーに再接続し、ツール一覧を読み直す。設定ファイルのサーバーにも使える。起動時に利用できなかったサーバーでも、再起動は不要。",
+      "hash": "75ad2f4960146652c3afec8763c6bf3a20d474d2"
+    },
     "doc.route.put.api.mcp.server.tools": {
       "text": "MCPサーバーのツールのうち、インスタンス全体で有効にするものを選ぶ。ツール名のリスト、または \"all\" を指定する。すぐに適用され、設定ファイルより優先される。",
       "hash": "b5cef5b78e1085ab4dd87e424d1efb17fe003a75"

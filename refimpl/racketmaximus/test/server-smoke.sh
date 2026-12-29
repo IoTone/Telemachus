@@ -469,6 +469,34 @@ assert "mcp: only strings"                  "$(mput mock '{"tools":[1]}')" 'expe
 assert "mcp: the full name works too"       "$(mput mock '{"tools":["mcp__mock__add"]}')" '"tools":["mcp__mock__add"]'
 assert "mcp: forgetting the choice goes back to the config" "$(curl -s -X DELETE $B/api/mcp/mock/tools -H "Authorization: Bearer $OP")" '"chosen_by":"config"'
 assert "mcp: the change is audited"         "$(curl -s $B/api/audit -H "Authorization: Bearer $OP")" 'mcp.tools'
+# -- servers added while running (#358) --
+MCP_PORT=8959; racket test/mock-mcp-http.rkt $MCP_PORT >/dev/null 2>&1 & MCP_PID=$!
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$MCP_PORT) 2>/dev/null && break; sleep 0.1; done
+mreq(){ curl -s -X "$1" "$B/api/mcp$2" -H "Authorization: Bearer ${4:-$OP}" -H 'Content-Type: application/json' -d "$3"; }
+MU="http://127.0.0.1:$MCP_PORT/mcp"
+assert "mcp add: a member may not"          "$(mreq POST '' "{\"name\":\"live\",\"url\":\"$MU\"}" "$BOB")" '"permission":"instance:manage"'
+assert "mcp test: lists the tools"          "$(mreq POST /test "{\"url\":\"$MU\"}")" '"ok":true'
+assert "mcp test: says why it failed"       "$(mreq POST /test '{"url":"http://127.0.0.1:1/"}')" 'cannot reach the server'
+assert "mcp add: connects now"              "$(mreq POST '' "{\"name\":\"live\",\"url\":\"$MU?key=hush\",\"token\":\"tok-s3cret\"}")" '"status":"connected"'
+assert "mcp add: a taken name is refused"   "$(mreq POST '' "{\"name\":\"live\",\"url\":\"$MU\"}")" 'already exists'
+assert "mcp add: the config's name too"     "$(mreq POST '' "{\"name\":\"mock\",\"url\":\"$MU\"}")" 'already exists'
+assert "mcp add: a command is not an address" "$(mreq POST '' '{"name":"cmd","url":"npx -y x","command":"id"}')" 'must be a web address'
+MCPL=$(mreq GET '' '')
+assert "mcp list: says there is a token"    "$MCPL" '"has_token":true'
+refute "mcp list: …and never the token"     "$MCPL" 'tok-s3cret'
+assert "mcp: its tool is chosen"            "$(mput live '{"tools":["add"]}')" '"tools":["mcp__live__add"]'
+assert "mcp edit: another host needs the token again" "$(mreq PATCH /live '{"url":"http://127.0.0.2:1/"}')" 'enter it again'
+assert "mcp edit: switched off"             "$(mreq PATCH /live '{"enabled":false}')" '"status":"off"'
+refute "mcp edit: …and its tool is gone"    "$(curl -s $B/api/tools -H "Authorization: Bearer $OP")" 'mcp__live__add'
+assert "mcp edit: on again, choice kept"    "$(mreq PATCH /live '{"enabled":true}')" '"tools":["mcp__live__add"]'
+assert "mcp edit: the config's is not editable" "$(mreq PATCH /mock '{"enabled":false}')" 'set in the config file'
+assert "mcp reconnect: the config's may be" "$(mreq POST /mock/reconnect '{}')" '"status":"connected"'
+assert "mcp remove"                         "$(mreq DELETE /live '')" '"removed":"live"'
+assert "mcp remove: twice is a miss"        "$(mreq DELETE /live '')" 'no such MCP server'
+MCPA=$(curl -s $B/api/audit -H "Authorization: Bearer $OP")
+assert "mcp: adding is audited"             "$MCPA" 'mcp.server.added'
+refute "mcp: …without the token or the query" "$MCPA" 'hush'
+kill $MCP_PID 2>/dev/null
 assert "mcp tool"        "$(curl -s $B/api/tools -H "Authorization: Bearer $OP")" 'mcp__mock__add'
 assert "oop connected"   "$(curl -s $B/api/oop -H "Authorization: Bearer $OP")" 'notes-helper'
 assert "oop scope shown" "$(curl -s $B/api/oop -H "Authorization: Bearer $OP")" 'notes:write'

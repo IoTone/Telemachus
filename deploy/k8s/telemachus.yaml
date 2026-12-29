@@ -95,7 +95,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: telemachus
-          image: telemachus:0.18.2
+          image: telemachus:0.18.3
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

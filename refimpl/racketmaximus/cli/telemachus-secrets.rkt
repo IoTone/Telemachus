@@ -50,6 +50,8 @@
         ;; #114: a feed's API token, replayed against somebody else's source.
         ;; Nullable — a public feed has none — and `rows-of` filters NULLs out.
         (list "feeds"             "secret"      "id" "feeds.secret")
+        ;; #358: an MCP server's login token. Nullable, like a feed's.
+        (list "mcp_servers"       "token"       "id" "mcp_servers.token")
         ;; #91: a redaction's token -> value map. NOT a credential, and here
         ;; nonetheless, because what `#:credential` really names is "seal whenever
         ;; a key is configured" and this column needs that more than anything else

@@ -322,6 +322,11 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | PUT | `/api/org/features` | bearer | `org:manage` | role | — | Turn a feature off for the caller's own company; its teams cannot turn it back on. |
 | GET | `/api/plugins` | bearer | — | — | — | The loaded plugins with their tools and workflows. |
 | GET | `/api/mcp` | bearer | — | — | — | The configured MCP servers with their status and the tools that are on. With `instance:read`, also every tool each one offers, what it costs the model's context, and why a server failed. |
+| POST | `/api/mcp` | bearer | `instance:manage` | role | — | Add an MCP server reached by URL and connect to it now. The token is stored sealed and never returned. A local program cannot be added here, only in the config file. Its tools start off. |
+| POST | `/api/mcp/test` | bearer | `instance:manage` | role | — | Try an MCP server's address and token without saving them. `ok` says whether it connected, with the tools it offers or the reason it failed. |
+| PATCH | `/api/mcp/:server` | bearer | `instance:manage` | role | — | Change an MCP server that was added here, and connect again. A token left out is kept, and null removes it; a new address on another host needs the token again. |
+| DELETE | `/api/mcp/:server` | bearer | `instance:manage` | role | — | Remove an MCP server that was added here. Its tools are gone at once. |
+| POST | `/api/mcp/:server/reconnect` | bearer | `instance:manage` | role | — | Connect to an MCP server again and read its tool list, for a server from the config file too. No restart is needed for one that was not available at start. |
 | PUT | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | Choose which of an MCP server's tools are on for the whole instance: a list of its tool names, or "all". It applies at once and wins over the config file. |
 | DELETE | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | Forget the choice made here. The server's entry in the config file decides again, and with nothing there its tools are off. |
 | GET | `/api/oop` | bearer | — | — | — | Connected sandboxed (out-of-process) plugins and the capabilities they may ask for. |
