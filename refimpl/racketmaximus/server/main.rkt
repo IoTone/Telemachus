@@ -106,6 +106,7 @@
          ;; #121: a plugin's tables go through the platform's own runner
          (only-in db-kit/migrate migrate!)
          (only-in "../domain/mcp/connect.rkt" connect-mcp-servers!)
+         (only-in "../domain/mcp/choice.rkt" mcp-tool-choice mcp-remember-existing!)
          (only-in "../domain/oop/host.rkt" connect-oop-plugins!)
          (only-in "../domain/i18n/i18n.rkt" current-localizer t)
          (only-in "../surface/messages.rkt" msg-forbidden)
@@ -434,7 +435,7 @@
    'workflow-get ep-workflow-get 'runs-list ep-runs-list 'run-cancel ep-run-cancel 'run-get ep-run-get
    'kg-entities ep-kg-entities 'kg-entity ep-kg-entity 'kg-graph ep-kg-graph 'kg-overview ep-kg-overview 'kg-extract ep-kg-extract 'kg-guidance-get ep-kg-guidance-get 'kg-guidance-put ep-kg-guidance-put
    'admin-seed ep-admin-seed 'metrics ep-metrics 'features ep-features 'feature-toggle ep-feature-toggle
-   'plugins ep-plugins 'mcp ep-mcp 'oop ep-oop 'tool-toggle ep-tool-toggle))
+   'plugins ep-plugins 'mcp ep-mcp 'mcp-tools-put ep-mcp-tools-put 'mcp-tools-delete ep-mcp-tools-delete 'oop ep-oop 'tool-toggle ep-tool-toggle))
 
 ;; every declared route has a handler, and every handler is declared
 (let ([declared (remove-duplicates (map rt-handler ROUTES))])
@@ -833,7 +834,9 @@
   ;; agent's window on a default 4,096-token model. They are `*.example.json`
   ;; now; an operator who wants either creates the file or names one.
   (define mcp-config (let ([e (tmach-env "MCP")]) (if e (string->path e) (build-path impl-root "mcp.json"))))
-  (define mcps (connect-mcp-servers! mcp-config #:log (lambda (s) (printf "  mcp: ~a\n" s))))
+  (define mcps (connect-mcp-servers! mcp-config #:log (lambda (s) (printf "  mcp: ~a\n" s))
+                                     #:before (lambda (names) (when (pair? names) (mcp-remember-existing! db-conn names)))
+                                     #:choose (lambda (name cfg) (mcp-tool-choice db-conn name cfg))))
   (define mcp-failed (filter (lambda (s) (equal? (hash-ref s 'status) "failed")) mcps))
   (when (pair? mcps) (printf "connected ~a MCP server(s)\n" (- (length mcps) (length mcp-failed))))
   (when (pair? mcp-failed)

@@ -321,7 +321,9 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | GET | `/api/org/features` | bearer | `org:read` | role | — | Which features the caller's own company allows. |
 | PUT | `/api/org/features` | bearer | `org:manage` | role | — | Turn a feature off for the caller's own company; its teams cannot turn it back on. |
 | GET | `/api/plugins` | bearer | — | — | — | The loaded plugins with their tools and workflows. |
-| GET | `/api/mcp` | bearer | — | — | — | Connected MCP servers. |
+| GET | `/api/mcp` | bearer | — | — | — | The configured MCP servers with their status and the tools that are on. With `instance:read`, also every tool each one offers, what it costs the model's context, and why a server failed. |
+| PUT | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | Choose which of an MCP server's tools are on for the whole instance: a list of its tool names, or "all". It applies at once and wins over the config file. |
+| DELETE | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | Forget the choice made here. The server's entry in the config file decides again, and with nothing there its tools are off. |
 | GET | `/api/oop` | bearer | — | — | — | Connected sandboxed (out-of-process) plugins and the capabilities they may ask for. |
 | POST | `/api/tools/:name` | bearer | `settings:manage` | role | — | Enable or disable a tool for the team. |
 

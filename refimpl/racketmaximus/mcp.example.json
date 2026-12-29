@@ -1,5 +1,5 @@
 {
   "servers": [
-    { "name": "mock", "command": "racket", "args": ["test/mock-mcp.rkt"] }
+    { "name": "mock", "command": "racket", "args": ["test/mock-mcp.rkt"], "tools": "all" }
   ]
 }

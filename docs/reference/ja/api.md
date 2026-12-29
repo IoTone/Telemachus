@@ -321,7 +321,9 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | GET | `/api/org/features` | bearer | `org:read` | role | — | 呼び出し元の会社がどの機能を許可しているか。 |
 | PUT | `/api/org/features` | bearer | `org:manage` | role | — | 呼び出し元の会社で機能を無効にする。その配下のチームは再び有効にはできない。 |
 | GET | `/api/plugins` | bearer | — | — | — | 読み込まれたプラグインと、そのツールおよびワークフロー。 |
-| GET | `/api/mcp` | bearer | — | — | — | 接続されたMCPサーバー |
+| GET | `/api/mcp` | bearer | — | — | — | 設定済みのMCPサーバーと、その状態、有効なツール。`instance:read` があれば、各サーバーが提供するすべてのツール、モデルのコンテキストに占める量、接続に失敗した理由も返す。 |
+| PUT | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | MCPサーバーのツールのうち、インスタンス全体で有効にするものを選ぶ。ツール名のリスト、または "all" を指定する。すぐに適用され、設定ファイルより優先される。 |
+| DELETE | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | ここで行った選択を取り消す。以後は設定ファイルのサーバー項目に従い、指定がなければツールは無効になる。 |
 | GET | `/api/oop` | bearer | — | — | — | 接続済みのサンドボックス化（プロセス外）プラグインと、それらが要求できる機能。 |
 | POST | `/api/tools/:name` | bearer | `settings:manage` | role | — | チーム用のツールを有効にする/無効にする |
 
