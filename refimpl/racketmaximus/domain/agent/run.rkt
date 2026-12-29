@@ -20,7 +20,9 @@
          "../exec/federation.rkt")      ; executor-exists? — is a name a push backend?
 (require (only-in "../ai/content.rkt" content->text))
 
-(provide run-agent-flow agent-configured? make-exec parse-agent-response dispatch-tool
+(require (only-in "../ai/prompt-fit.rkt" prompt-token-estimate cut-to-tokens))
+
+(provide run-agent-flow agent-configured? make-exec result-room fit-result parse-agent-response dispatch-tool
          ;; exported FOR test/agent-tools-tests.rkt: every caller of the flow
          ;; needs a live model, so the fitting rule is only reachable directly.
          ;; An export with a test behind it is not an over-wide export (#110 r4).
@@ -222,16 +224,46 @@
            [(artifact? r) (values (artifact->text r) (artifact-of r))]
            [else (values (jsexpr->string r) #f)])]))
 
-(define (make-exec conn p on-event)
+;; ---- A TOOL RESULT HAS TO FIT THE WINDOW TOO (#358) ----------------------------
+;; `fit-tools` bounds the tool LIST. A result had no bound, and one 25,000-character
+;; page is past an 8,192-token window by itself: llama.cpp refuses the next request
+;; and the run ends, and ollama drops the oldest text, which is the instructions.
+;;
+;; `result-room` is what is left for results over the whole run, after the tool
+;; list, the question and room for replies. Each result may use half of what remains,
+;; so several fit and the sum never passes it.
+(define REPLY-ROOM 768)
+(define RESULT-FLOOR 100)                      ; tokens; enough to read a short answer
+(define (result-room tools user-text)
+  (max 0 (- (model-context) REPLY-ROOM
+            (prompt-token-estimate SYSTEM) (prompt-token-estimate user-text)
+            (if (null? tools) 0 (prompt-token-estimate (jsexpr->string tools))))))
+
+;; -> the text the model gets, and it says when it is only a part
+(define (fit-result text room)
+  (define allowed (max RESULT-FLOOR (quotient room 2)))
+  (cond
+    [(<= (prompt-token-estimate text) allowed) text]
+    [else
+     (define kept (cut-to-tokens text allowed))
+     (format "~a\n[This result was cut to fit the model: the first ~a of ~a characters are shown.]"
+             kept (string-length kept) (string-length text))]))
+
+;; #:room — tokens for tool results over the run; #f for no limit
+(define (make-exec conn p on-event #:room [room #f])
+  (define left (box room))
   (lambda (tb)
     (define name (tool-block-type tb))
     (define args (parse-args (tool-block-content tb)))
     (on-event (hasheq 'type "tool" 'name name 'args args))
     (define-values (result art) (dispatch-tool/artifact conn p name args))
-    (on-event (if art
-                  (hasheq 'type "tool_result" 'name name 'result result 'artifact art)
-                  (hasheq 'type "tool_result" 'name name 'result result)))
-    result))
+    (define given (if (unbox left) (fit-result result (unbox left)) result))
+    (when (unbox left) (set-box! left (max 0 (- (unbox left) (prompt-token-estimate given)))))
+    ;; the person gets the whole result, and is told when the model did not
+    (let* ([ev (hasheq 'type "tool_result" 'name name 'result result)]
+           [ev (if art (hash-set ev 'artifact art) ev)])
+      (on-event (if (string=? given result) ev (hash-set ev 'cut_for_model #t))))
+    given))
 
 ;; ---- the flow ---------------------------------------------------------------
 (define (last-assistant-text result)
@@ -266,7 +298,7 @@
       m))
   (define result (run-agent (list (hasheq 'role "system" 'content SYSTEM)
                                    (hasheq 'role "user" 'content user-text))
-                            #:llm llm #:exec (make-exec conn p on-event) #:max-rounds max-rounds))
+                            #:llm llm #:exec (make-exec conn p on-event #:room (result-room tools user-text)) #:max-rounds max-rounds))
   (on-event (hasheq 'type "done" 'reply (last-assistant-text result)
                     'rounds (agent-result-rounds result)
                     'tokens_used (unbox usage)

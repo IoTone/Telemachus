@@ -14,7 +14,7 @@
 (require db-kit/portable
          web-kit
          web-server/http
-         (only-in "../../domain/authz/authz.rkt" audit! audit-list principal-team-id principal-user-id require-perm)
+         (only-in "../../domain/authz/authz.rkt" audit! audit-list can? principal-team-id principal-user-id require-perm)
          (only-in "../../domain/samples/samples.rkt" seed-samples!)
          (only-in "../../domain/agent/registry.rkt" set-tool-enabled!)
          (only-in "../../domain/agent/plugins.rkt" loaded-plugins plugin-failures)
@@ -78,7 +78,12 @@
                                                     'failed (plugin-failures))))))
 
 (define (ep-mcp req)
-  (with-auth req (lambda (p) (json-response (hasheq 'servers (mcp-servers))))))
+  ;; `error` can name a path or a host on the operator's side, so it is for a reader
+  ;; of the instance. Every signed-in user sees which servers are up.
+  (with-auth req (lambda (p)
+    (define full? (can? db-conn p "instance:read"))
+    (json-response
+     (hasheq 'servers (for/list ([s (in-list (mcp-servers))]) (if full? s (hash-remove s 'error))))))))
 
 (define (ep-oop req)
   (with-auth req (lambda (p) (json-response (hasheq 'plugins (loaded-oop-plugins)

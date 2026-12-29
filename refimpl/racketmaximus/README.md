@@ -122,6 +122,7 @@ refimpl/racketmaximus/
   servers at startup, lists their tools, and registers each as `mcp__<server>__<tool>`
   — so **any MCP server's tools become agent tools**, with the same RBAC + activation.
   Configure in `mcp.json` — a `command`+`args` entry (stdio) or a `url` entry (HTTP);
+  see `docs/ops/mcp-servers.md` for tokens, timeouts and what a local server can see.
   `TMACH_MCP` names another file; `GET /api/mcp`. Ships Racket mock MCP servers
   (`test/mock-mcp{,-http}.rkt`). `mcp.example.json` wires the stdio one; nothing is
   connected unless you copy it to `mcp.json` or point `TMACH_MCP` at it.

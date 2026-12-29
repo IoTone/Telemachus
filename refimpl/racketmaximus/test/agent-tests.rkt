@@ -48,6 +48,21 @@
   (check-true (regexp-match? #rx"Permission denied"
                              (exec2 (tool-block "create_note" "{\"title\":\"x\",\"body\":\"y\"}")))))
 
+(test-case "make-exec cuts a result the model has no room for, and tells the person"
+  (register-tool! "x_big" (hasheq 'type "function" 'function (hasheq 'name "x_big")) #f
+                  (lambda (_c _p _a) (make-string 30000 #\a)))
+  (define c (fresh))
+  (define-values (uid tid) (bootstrap! c #:username "alice"))
+  (define events '())
+  (define exec (make-exec c (user-principal c uid tid) (lambda (e) (set! events (cons e events))) #:room 2000))
+  (define sizes (for/list ([_ 5]) (string-length (exec (tool-block "x_big" "{}")))))
+  (check-true (< (apply + sizes) 10000) (format "the whole run stays near its room: ~a" sizes))
+  (check-true (> (car sizes) (cadr sizes)) "a later result gets less")
+  (define r (car events))
+  (check-equal? (string-length (hash-ref r 'result)) 30000 "the person sees all of it")
+  (check-equal? (hash-ref r 'cut_for_model #f) #t)
+  (check-equal? (string-length ((make-exec c (user-principal c uid tid) void) (tool-block "x_big" "{}"))) 30000))
+
 (test-case "tool activation: disabling a tool blocks dispatch, re-enabling restores"
   (define c (fresh))
   (define-values (uid tid) (bootstrap! c #:username "alice"))
