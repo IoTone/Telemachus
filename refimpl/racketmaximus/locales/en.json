@@ -3859,6 +3859,10 @@
       "text": "stopped",
       "hash": "5acf4111241386b9b6b6926c05df8453f376eb04"
     },
+    "ui.toolcut": {
+      "text": "The model was given only the start of this result, because all of it does not fit.",
+      "hash": "d5d4be17346d8935ae0d9b9d3ef89e055e9a3871"
+    },
     "doc.route.get.api.repo-obj.id.derivations": {
       "text": "Provenance: what the document was derived from, by which run and step.",
       "hash": "a4913e813c9302f167c7e1c642e6851205f040f9"

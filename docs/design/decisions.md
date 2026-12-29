@@ -6970,3 +6970,13 @@ challenge hashes). These are the items that needed a decision rather than a fix.
 Still open and tracked rather than decided: two critical CVEs in the Nix closure,
 libssh2 1.11.1 and perl 5.42.3, have no fixed release. Re-scan the closure SBOM
 (`scripts/sbom-nix.sh`, from #326) after each `flake.lock` bump.
+
+## MCP — the client survives a bad server (built 29 Dec 2026, #358)
+
+| # | Decision | Recommendation · alternatives | Why it matters |
+|---|---|---|---|
+| **MCP‑1** | What a local server's environment holds | **A short list plus what the config names** · vs inheriting TMach's | It is somebody else's program, and TMach's environment holds the secret key and the database password. A server that relied on an inherited variable must now list it. |
+| **MCP‑2** | Where a server's token lives | **In the environment, named by `token_env`** · vs written in `mcp.json` · vs a sealed column now | The file then carries no secret. A sealed column belongs with the admin screen, which is the first thing that would write one. |
+| **MCP‑3** | When a call is sent again | **Only when the server refused it before acting on it** (an ended session, a process that had already exited) · vs retrying any failure | A tool can have side effects. |
+| **MCP‑4** | Who owns a reconnected connection | **The server's record, not the request that needed it** | A web request's custodian closes everything opened under it, so the new connection would end with that one request. |
+| **MCP‑5** | A result larger than the model's room | **Cut, and say so to the model and the person** · vs refusing · vs sending it whole | llama.cpp refuses the oversized request and ends the run; ollama drops the oldest text, which is the instructions. |

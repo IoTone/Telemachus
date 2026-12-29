@@ -454,6 +454,7 @@ assert "a plugin's migration is reported" \
 assert "…and its table exists, prefixed with the plugin's id" \
   "$(curl -s $B/api/admin/status -H "Authorization: Bearer $OP")" '"ok":true'
 assert "mcp connected"   "$(curl -s $B/api/mcp -H "Authorization: Bearer $OP")" '"name":"mock"'
+assert "mcp status"      "$(curl -s $B/api/mcp -H "Authorization: Bearer $OP")" '"status":"connected"'
 assert "mcp tool"        "$(curl -s $B/api/tools -H "Authorization: Bearer $OP")" 'mcp__mock__add'
 assert "oop connected"   "$(curl -s $B/api/oop -H "Authorization: Bearer $OP")" 'notes-helper'
 assert "oop scope shown" "$(curl -s $B/api/oop -H "Authorization: Bearer $OP")" 'notes:write'

@@ -245,7 +245,7 @@ Read by the staging script, never by the server. See
 | `TMACH_PLUGINS` | the built-in directory | A `:`-separated **list** of extra plugin directories, searched after the built-ins. A literal `-` entry drops the built-ins. It used to name the one directory to load, which silently removed every shipped plugin. |
 | `TMACH_PLUGINS_LINKS` | off | Boolean. Load **symlinked** plugin directories. Off by default so a developer's local link can never join a test run or a generated document. |
 | `TMACH_PLUGINS_STRICT` | off | Boolean. Refuse to start if any plugin failed to load, rather than starting without it. |
-| `TMACH_MCP` | `<impl>/mcp.json` | MCP server config file. The repository does not ship one, so nothing connects unless you create it; `mcp.example.json` wires the test mock server. |
+| `TMACH_MCP` | `<impl>/mcp.json` | MCP server config file. The repository does not ship one, so nothing connects unless you create it; `mcp.example.json` wires the test mock server. See [Connecting MCP servers](mcp-servers.md). |
 | `TMACH_OOP` | `<impl>/oop.json` | Out-of-process (sandboxed) plugin config file. Not shipped either; `oop.example.json` registers the two example plugins. |
 | `TMACH_LOCALES` | `locales` | Directory of `*.json` catalogs. The export **writes** here, so point it at a writable copy in a test. |
 | `TMACH_ZONEINFO` | `$TZDIR`, else `/usr/share/zoneinfo` | Directory of the IANA zone database (#137). Only for a deployment that ships its own copy; the packaged wrapper and the devShell both set `TZDIR` from the pinned `tzdata`, so this is normally unset. With no database found, every zone resolves to UTC — which is what the platform did before timezones existed, so nothing breaks, and nothing is in local time either. |

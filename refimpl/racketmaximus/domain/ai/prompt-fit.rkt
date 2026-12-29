@@ -17,7 +17,7 @@
 ;; No dependencies beyond racket/base, so the knowledge-graph tools, a plugin and
 ;; a research module can all require it without pulling in each other.
 
-(provide cjk-char? prompt-token-estimate fit-to-window)
+(provide cjk-char? prompt-token-estimate fit-to-window cut-to-tokens)
 
 ;; Hiragana, katakana, CJK ideographs, hangul and full-width forms: the scripts
 ;; that run near one token per character.
@@ -31,6 +31,16 @@
 (define (prompt-token-estimate s)
   (define cjk (for/sum ([c (in-string s)]) (if (cjk-char? c) 1 0)))
   (+ cjk (quotient (+ (- (string-length s) cjk) 3) 4)))
+
+;; The longest start of `s` that costs at most `n` tokens by the same estimate.
+(define (cut-to-tokens s n)
+  (define limit (* 4 n))                       ; in quarter tokens
+  (let loop ([i 0] [cost 0])
+    (cond
+      [(= i (string-length s)) s]
+      [else
+       (define c (+ cost (if (cjk-char? (string-ref s i)) 4 1)))
+       (if (> c limit) (substring s 0 i) (loop (add1 i) c))])))
 
 ;; `items`  — in the order to keep them (best first).
 ;; `fixed`  — the tokens the rest of the request already costs: the system

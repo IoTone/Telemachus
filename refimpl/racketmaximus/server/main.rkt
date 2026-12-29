@@ -834,7 +834,11 @@
   ;; now; an operator who wants either creates the file or names one.
   (define mcp-config (let ([e (tmach-env "MCP")]) (if e (string->path e) (build-path impl-root "mcp.json"))))
   (define mcps (connect-mcp-servers! mcp-config #:log (lambda (s) (printf "  mcp: ~a\n" s))))
-  (when (pair? mcps) (printf "connected ~a MCP server(s)\n" (length mcps)))
+  (define mcp-failed (filter (lambda (s) (equal? (hash-ref s 'status) "failed")) mcps))
+  (when (pair? mcps) (printf "connected ~a MCP server(s)\n" (- (length mcps) (length mcp-failed))))
+  (when (pair? mcp-failed)
+    (printf "WARNING: ~a MCP server(s) did not connect; their tools are missing until this server restarts\n"
+            (length mcp-failed)))
   (define oop-config (let ([e (tmach-env "OOP")]) (if e (string->path e) (build-path impl-root "oop.json"))))
   (define oops (connect-oop-plugins! oop-config #:log (lambda (s) (printf "  oop: ~a\n" s))))
   (when (pair? oops) (printf "connected ~a sandboxed plugin(s)\n" (length oops)))
