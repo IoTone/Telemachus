@@ -4083,6 +4083,26 @@
       "text": "The configured MCP servers with their status and the tools that are on. With `instance:read`, also every tool each one offers, what it costs the model's context, and why a server failed.",
       "hash": "193e2924a6f2d0b58786d2a6df990319c6a4c4de"
     },
+    "doc.route.post.api.mcp": {
+      "text": "Add an MCP server reached by URL and connect to it now. The token is stored sealed and never returned. A local program cannot be added here, only in the config file. Its tools start off.",
+      "hash": "b1a367519e31ca2c5d76e7b90103fc7b324db102"
+    },
+    "doc.route.post.api.mcp.test": {
+      "text": "Try an MCP server's address and token without saving them. `ok` says whether it connected, with the tools it offers or the reason it failed.",
+      "hash": "edc7a5cdad56c407e2c8a02c7b387cbf3721985b"
+    },
+    "doc.route.patch.api.mcp.server": {
+      "text": "Change an MCP server that was added here, and connect again. A token left out is kept, and null removes it; a new address on another host needs the token again.",
+      "hash": "e12a7c3560dc33a27e7a2396815fa638b87e837c"
+    },
+    "doc.route.delete.api.mcp.server": {
+      "text": "Remove an MCP server that was added here. Its tools are gone at once.",
+      "hash": "000af38fb50e634af20b7e8b63ea7f60de6c3fd5"
+    },
+    "doc.route.post.api.mcp.server.reconnect": {
+      "text": "Connect to an MCP server again and read its tool list, for a server from the config file too. No restart is needed for one that was not available at start.",
+      "hash": "75ad2f4960146652c3afec8763c6bf3a20d474d2"
+    },
     "doc.route.put.api.mcp.server.tools": {
       "text": "Choose which of an MCP server's tools are on for the whole instance: a list of its tool names, or \"all\". It applies at once and wins over the config file.",
       "hash": "b5cef5b78e1085ab4dd87e424d1efb17fe003a75"

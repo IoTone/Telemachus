@@ -4,8 +4,16 @@ An MCP server offers tools that TMach's agent can use. TMach is the client: it
 makes the calls itself, so the model server needs tool calling and does not need
 MCP support.
 
-Servers are listed in a JSON file, `mcp.json` in the implementation directory or
-the file `TMACH_MCP` names. It is read once, when TMach starts.
+There are two ways to add one:
+
+- **A server reached by URL** can be added while TMach is running: see
+  [Adding a server while TMach is running](#adding-a-server-while-tmach-is-running).
+- **A local program** can only be added in the config file. Adding one means
+  running a command on this machine, which should take a shell here and not only a
+  sign-in.
+
+The config file is `mcp.json` in the implementation directory, or the file
+`TMACH_MCP` names. It can hold both kinds and is read once, when TMach starts.
 
 ```json
 { "servers": [
@@ -30,6 +38,38 @@ the file `TMACH_MCP` names. It is read once, when TMach starts.
 
 **Secrets are named here, never written here.** `env_from` and `token_env` hold
 variable names. If the variable is not set, that server is reported as failed.
+
+## Adding a server while TMach is running
+
+Every change here needs `instance:manage`, applies at once and is audited.
+
+```sh
+AUTH="Authorization: Bearer $TOKEN"; JSON='Content-Type: application/json'
+M=http://127.0.0.1:8835/api/mcp
+
+# try it first: says whether it connected, and lists its tools
+curl -H "$AUTH" -H "$JSON" -d '{"url":"https://docs.example.com/mcp","token":"…"}' $M/test
+
+# add it; its tools start off
+curl -H "$AUTH" -H "$JSON" \
+  -d '{"name":"docs","url":"https://docs.example.com/mcp","token":"…"}' $M
+
+curl -X PATCH  -H "$AUTH" -H "$JSON" -d '{"enabled":false}' $M/docs   # switch off
+curl -X POST   -H "$AUTH" $M/docs/reconnect                           # try again
+curl -X DELETE -H "$AUTH" $M/docs                                     # remove
+```
+
+- **The token is stored encrypted when `TMACH_SECRET_KEY` is set**, and is never
+  returned. Without a key it is stored as typed, like TMach's other stored
+  secrets. `telemachus-secrets rewrap` rotates it.
+- In a change, a `token` left out is kept and `null` removes it. Moving a server to
+  another host needs the token again.
+- `token_in_clear` in the listing means the token travels over plain `http` to
+  another machine, where it can be read on the way.
+- The config file owns its names. Its servers can be reconnected here, and not
+  changed or removed.
+
+With several TMach processes, a change reaches the others when they restart.
 
 ## Choosing which tools are on
 
@@ -83,7 +123,8 @@ The boot log and `GET /api/mcp` give each server's status:
 |---|---|
 | `connected` | Working |
 | `down` | It was working and stopped. The next call to one of its tools connects again; after a failed attempt, TMach waits 10 seconds before another |
-| `failed` | It never connected, so its tools are unknown until TMach restarts |
+| `failed` | It never connected, so its tools are unknown. `POST /api/mcp/<name>/reconnect` tries again |
+| `off` | An operator switched it off. Nothing is sent to it |
 
 `error` gives the reason, for a caller with `instance:read`. For a local program
 that is what it printed when it stopped.

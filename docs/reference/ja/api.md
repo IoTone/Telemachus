@@ -322,6 +322,11 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | PUT | `/api/org/features` | bearer | `org:manage` | role | — | 呼び出し元の会社で機能を無効にする。その配下のチームは再び有効にはできない。 |
 | GET | `/api/plugins` | bearer | — | — | — | 読み込まれたプラグインと、そのツールおよびワークフロー。 |
 | GET | `/api/mcp` | bearer | — | — | — | 設定済みのMCPサーバーと、その状態、有効なツール。`instance:read` があれば、各サーバーが提供するすべてのツール、モデルのコンテキストに占める量、接続に失敗した理由も返す。 |
+| POST | `/api/mcp` | bearer | `instance:manage` | role | — | URLで接続するMCPサーバーを追加し、すぐに接続する。トークンは暗号化して保存され、返されることはない。ローカルプログラムはここでは追加できず、設定ファイルでのみ追加できる。ツールは最初は無効。 |
+| POST | `/api/mcp/test` | bearer | `instance:manage` | role | — | MCPサーバーのアドレスとトークンを、保存せずに試す。`ok` は接続できたかどうかを示し、提供されるツールまたは失敗の理由も返す。 |
+| PATCH | `/api/mcp/:server` | bearer | `instance:manage` | role | — | ここで追加したMCPサーバーを変更し、再接続する。トークンを省略すると維持され、nullで削除される。別のホストに変更する場合は、トークンを再入力する必要がある。 |
+| DELETE | `/api/mcp/:server` | bearer | `instance:manage` | role | — | ここで追加したMCPサーバーを削除する。そのツールはすぐに使えなくなる。 |
+| POST | `/api/mcp/:server/reconnect` | bearer | `instance:manage` | role | — | MCPサーバーに再接続し、ツール一覧を読み直す。設定ファイルのサーバーにも使える。起動時に利用できなかったサーバーでも、再起動は不要。 |
 | PUT | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | MCPサーバーのツールのうち、インスタンス全体で有効にするものを選ぶ。ツール名のリスト、または "all" を指定する。すぐに適用され、設定ファイルより優先される。 |
 | DELETE | `/api/mcp/:server/tools` | bearer | `instance:manage` | role | — | ここで行った選択を取り消す。以後は設定ファイルのサーバー項目に従い、指定がなければツールは無効になる。 |
 | GET | `/api/oop` | bearer | — | — | — | 接続済みのサンドボックス化（プロセス外）プラグインと、それらが要求できる機能。 |

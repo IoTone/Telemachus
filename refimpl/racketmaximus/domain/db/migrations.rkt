@@ -2874,6 +2874,24 @@
       (exec* conn "ALTER TABLE anchor_receipts ADD COLUMN pq_signature TEXT")
       (exec* conn "ALTER TABLE anchor_receipts ADD COLUMN pq_public_key TEXT"))))
 
+;; 0085 — MCP servers added while TMach is running (#358). There is no `command`
+;; column on purpose: a local program is added in the config file only. `token` is
+;; sealed (domain/mcp/stored.rkt) and is NULL for a server that needs none.
+(define m-0085-mcp-servers
+  (migration "0085-mcp-servers"
+    (lambda (conn)
+      (exec* conn (string-append
+                   "CREATE TABLE mcp_servers ("
+                   "  id TEXT PRIMARY KEY,"
+                   "  name TEXT NOT NULL UNIQUE,"
+                   "  url TEXT NOT NULL,"
+                   "  token TEXT,"
+                   "  timeout_seconds INTEGER NOT NULL,"
+                   "  enabled INTEGER NOT NULL DEFAULT 1,"
+                   "  created_by TEXT NOT NULL,"
+                   "  created_epoch BIGINT NOT NULL,"
+                   "  updated_epoch BIGINT NOT NULL)")))))
+
 (define all-migrations (list m-0001-core m-0002-notes m-0003-quota m-0004-tools m-0005-translate m-0006-saas m-0007-features m-0008-documents m-0009-jobs m-0010-prospects m-0011-prospect-signals m-0012-prospect-company m-0013-prospect-attributes m-0014-onboarding-experiences m-0015-onboarding-assets m-0016-orgs
                              m-0017-workflows m-0018-user-locale m-0019-repo m-0020-s3 m-0021-repo-text m-0022-fold-documents
                              m-0023-instance-settings m-0024-l10n m-0025-sharing m-0026-doc-triggers m-0027-kg m-0028-executors m-0029-org-domain m-0030-recovery-codes m-0031-claim-token m-0032-session-policy m-0033-audit-seq m-0034-reviews m-0035-quota-bigint m-0036-object-metadata m-0037-review-chain m-0038-job-runtime m-0039-upload-age
@@ -2888,4 +2906,5 @@
                              m-0074-note-links m-0075-job-progress m-0076-plugin-seals
                              m-0077-email-contacts m-0078-email-external
                              m-0079-inbound-mailbox m-0080-dkim m-0081-inbound-messages
-                             m-0082-note-template m-0083-anchor-pq m-0084-bundle-tickets))
+                             m-0082-note-template m-0083-anchor-pq m-0084-bundle-tickets
+                             m-0085-mcp-servers))

@@ -29,28 +29,51 @@
          "../agent/registry.rkt")
 
 (provide connect-mcp-servers! mcp-servers mcp-server-problem RETRY-SECONDS
-         mcp-choose! mcp-server-known mcp-config-tools mcp-picked-tools)
+         mcp-choose! mcp-server-known mcp-config-tools mcp-picked-tools
+         mcp-start-stored! mcp-stop! mcp-reconnect! mcp-server-source mcp-server-status)
 
 ;; conn: mcp-conn or #f · error: the last failure, or #f · retry-at: epoch ms before
 ;; which a failed reconnect is not tried again · custodian: who owns connections
 ;; known: what the server offered, as it sent it · tools: the registered names
 ;; choice: 'all or a list of the server's own names · by: who chose (choice.rkt)
+;; source: "config" or "stored" · info: kind, url, has_token, timeout for a listing
+;; off?: stored and switched off; it is listed and never connected
 (struct server (name open timeout config-tools [conn #:mutable] [error #:mutable] [known #:mutable]
                      [tools #:mutable] [choice #:mutable] [by #:mutable]
-                     [retry-at #:mutable] lock custodian))
+                     [retry-at #:mutable] lock custodian source info off?))
 
 (define RETRY-SECONDS 10)
 (define *servers* (box '()))
 
+;; What the servers belong to, whoever adds them: a request's own custodian closes
+;; everything opened under it when the request ends.
+(define ROOT (current-custodian))
+(define (update-servers! f)
+  (let loop () (define old (unbox *servers*)) (unless (box-cas! *servers* old (f old)) (loop))))
+
+;; Finished even if the request that asked for it goes away.
+(define (owned thunk)
+  (define result (box #f))
+  (sync (parameterize ([current-custodian ROOT])
+          (thread (lambda ()
+                    (set-box! result (with-handlers ([exn:fail? values])
+                                       (list (thunk))))))))
+  (define r (unbox result))
+ (if (pair? r) (car r) (raise r)))
+
+;; One change to the set, or to what is registered, at a time. Nothing that waits for
+;; a server runs inside it: one that does not answer would hold up every other change.
+(define edit-lock (make-semaphore 1))
+(define (editing thunk) (owned (lambda () (call-with-semaphore edit-lock thunk))))
+
 ;; `status`: "connected" | "down" (it was connected; the next call tries again) |
-;; "failed" (it never connected, so its tools are unknown until TMach restarts)
+;; "failed" (it never connected, so its tools are unknown until it is reconnected) |
+;; "off" (switched off by an operator)
 (define (up? s) (let ([c (server-conn s)]) (and c ((mcp-conn-alive? c)))))
 (define (mcp-servers)
   (for/list ([s (in-list (unbox *servers*))])
     (define h (hasheq 'name (server-name s) 'tools (server-tools s)
-                      'status (cond [(up? s) "connected"]
-                                    [(pair? (server-known s)) "down"]
-                                    [else "failed"])
+                      'status (status-of s) 'source (server-source s) 'info (server-info s)
                       'chosen_by (server-by s)
                       'available (for/list ([t (in-list (server-known s))])
                                    (hasheq 'name (hash-ref t 'name) 'on (on? s t)
@@ -62,6 +85,10 @@
                                    (filter (lambda (n) (not (member n (known-names s)))) (server-choice s)))))
     (if (server-error s) (hash-set h 'error (server-error s)) h)))
 
+(define (status-of s)
+  (cond [(server-off? s) "off"] [(up? s) "connected"] [(pair? (server-known s)) "down"] [else "failed"]))
+(define (mcp-server-status name) (let ([s (find-server name)]) (and s (status-of s))))
+(define (mcp-server-source name) (let ([s (find-server name)]) (and s (server-source s))))
 (define (full-name s t) (string-append "mcp__" (server-name s) "__" (hash-ref t 'name)))
 (define (known-names s) (map (lambda (t) (hash-ref t 'name)) (server-known s)))
 (define (on? s t) (or (eq? (server-choice s) 'all) (and (member (hash-ref t 'name) (server-choice s)) #t)))
@@ -143,6 +170,8 @@
                (lambda ()
                  (cond
                    [(server-conn s) => values]
+                   ;; a call that was already running when an operator took it away
+                   [(not (memq s (unbox *servers*))) (error 'mcp "~a was changed or removed" (server-name s))]
                    [(< (now-ms) (server-retry-at s))
                     (error 'mcp "~a is not available: ~a" (server-name s) (or (server-error s) "it stopped"))]
                    [else
@@ -193,37 +222,93 @@
 ;; Make `choice` the set of this server's tools that are on, now. #f: no such server.
 (define (mcp-choose! name choice by)
   (define s (find-server name))
-  (and s (begin (set-server-choice! s choice) (set-server-by! s by) (register-tools! s) #t)))
+  (and s (editing (lambda ()
+                    (set-server-choice! s choice) (set-server-by! s by)
+                    (when (memq s (unbox *servers*)) (register-tools! s))
+                    #t))))
+
+;; Connect, learn the tools and register the chosen ones. Failure is kept on the record.
+(define (bring-up! s)
+  (with-handlers ([exn:fail? (lambda (e) (note-down! s e))])
+    (set-server-retry-at! s 0)
+    (set-server-known! s (filter (lambda (t) (and (hash? t) (string? (hash-ref t 'name #f))))
+                                 (mcp-list-tools (connection! s)))))
+  (editing (lambda () (when (memq s (unbox *servers*)) (register-tools! s)))))
+
+(define (drop! s)
+  (update-servers! (lambda (l) (remq s l)))
+  (replace-source-tools! (string-append "mcp:" (server-name s)) '())
+  (let ([c (server-conn s)])
+    (set-server-conn! s #f)
+    (when c (with-handlers ([exn:fail? void]) (mcp-close c)))))
+
+;; ---- servers an operator manages while TMach runs (stored.rkt) --------------------
+;; Start it, or start it again with what is given now.
+(define (mcp-start-stored! name url token timeout #:enabled? on? #:choice choice #:by by #:problem [problem #f])
+  (owned
+   (lambda ()
+     (define s (server name (lambda () (if problem (error 'mcp "~a" problem) (mcp-connect-http url #:token token))) timeout #f #f problem '() '()
+                       choice by 0 (make-semaphore 1) ROOT "stored"
+                       (hasheq 'kind "url" 'url url 'has_token (and (or token problem) #t) 'timeout timeout)
+                       (not on?)))
+     (editing (lambda ()
+                (let ([old (find-server name)]) (when old (drop! old)))
+                (update-servers! (lambda (l) (append l (list s))))))
+     (when (and on? (not problem)) (bring-up! s)))))
+
+(define (mcp-stop! name)
+  (editing (lambda () (let ([s (find-server name)]) (when s (drop! s))))))
+
+;; Drop the connection, make a new one and read the tool list again. This is also how
+;; a server that was not there at boot is brought in without a restart.
+(define (mcp-reconnect! name)
+  (owned
+   (lambda ()
+     (define s (find-server name))
+     (when (and s (not (server-off? s)))
+       (define c (server-conn s))
+       (set-server-conn! s #f)
+       (when c (with-handlers ([exn:fail? void]) (mcp-close c)))
+       (set-server-error! s #f)
+       (bring-up! s)))))
 
 ;; #:choose  (server-name config-tools) -> (cons choice who); config-tools is 'all, a
 ;;           list, or #f. #:before  gets every configured name first.
 (define (connect-mcp-servers! config-path #:log [log void] #:before [before void]
                               #:choose [choose (lambda (_name cfg) (cons (or cfg 'all) "config"))])
   (set-box! *servers* '())
-  (when (file-exists? config-path)
-    (define cfg (with-handlers ([exn:fail? (lambda (e)
-                                             (log (format "~a is not valid JSON: ~a" config-path (exn-message e)))
-                                             (hasheq))])
-                  (call-with-input-file config-path read-json)))
-    (define entries (filter hash? (let ([ss (if (hash? cfg) (hash-ref cfg 'servers '()) '())])
-                                    (if (list? ss) ss '()))))
-    (define (entry-name s) (format "~a" (hash-ref s 'name "mcp")))
-    (before (map entry-name entries))
-    (for ([s (in-list entries)])
+  (define cfg
+    (if (file-exists? config-path)
+        (with-handlers ([exn:fail? (lambda (e)
+                                     (log (format "~a is not valid JSON: ~a" config-path (exn-message e)))
+                                     (hasheq))])
+          (call-with-input-file config-path read-json))
+        (hasheq)))
+  (define entries (filter hash? (let ([ss (if (hash? cfg) (hash-ref cfg 'servers '()) '())])
+                                  (if (list? ss) ss '()))))
+  (define (entry-name s) (format "~a" (hash-ref s 'name "mcp")))
+  ;; Asked with no names too: "nothing was configured here" is what makes the first
+  ;; server somebody adds later a new one.
+  (before (map entry-name entries))
+  (for ([s (in-list entries)])
       (define name (entry-name s))
       (define problem (mcp-server-problem s))
       (define cfg-tools (let ([v (hash-ref s 'tools #f)])
                           (cond [problem #f] [(equal? v "all") 'all] [else v])))
       (define choice (choose name cfg-tools))
-      (define srv (server name (if problem void (opener s)) (hash-ref s 'timeout MCP-CALL-SECONDS)
-                          cfg-tools #f problem '() '() (car choice) (cdr choice)
-                          0 (make-semaphore 1) (current-custodian)))
-      (set-box! *servers* (append (unbox *servers*) (list srv)))
-      (with-handlers ([exn:fail? (lambda (e) (unless problem (note-down! srv e)))])
-        (when problem (error 'mcp problem))
-        (set-server-known! srv (filter (lambda (t) (and (hash? t) (string? (hash-ref t 'name #f))))
-                                       (mcp-list-tools (connection! srv))))
-        (register-tools! srv))
+      (define secs (hash-ref s 'timeout MCP-CALL-SECONDS))
+      (define url (nonblank (hash-ref s 'url #f)))
+      (define srv (server name
+                          ;; a mistake in the entry fails the same way each time it is tried
+                          (if problem (lambda () (error 'mcp "~a" problem)) (opener s)) secs
+                          cfg-tools #f #f '() '() (car choice) (cdr choice)
+                          0 (make-semaphore 1) (current-custodian) "config"
+                          (if url
+                              (hasheq 'kind "url" 'url url 'has_token (and (hash-ref s 'token_env #f) #t) 'timeout secs)
+                              (hasheq 'kind "program" 'timeout secs))
+                          #f))
+      (update-servers! (lambda (l) (append l (list srv))))
+      (bring-up! srv)
       (log (cond
              [(server-error srv) (format "~a: failed — ~a" name (server-error srv))]
              [else
@@ -231,5 +316,5 @@
                       (if (and (equal? (server-by srv) "new") (pair? (server-known srv)))
                           (string-append ". It is new: turn some on with `tools` in the config, or PUT /api/mcp/"
                                          name "/tools")
-                          ""))]))))
+                          ""))])))
   (mcp-servers))

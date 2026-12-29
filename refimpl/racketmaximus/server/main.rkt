@@ -107,6 +107,7 @@
          (only-in db-kit/migrate migrate!)
          (only-in "../domain/mcp/connect.rkt" connect-mcp-servers!)
          (only-in "../domain/mcp/choice.rkt" mcp-tool-choice mcp-remember-existing!)
+         (only-in "../domain/mcp/stored.rkt" mcp-connect-stored!)
          (only-in "../domain/oop/host.rkt" connect-oop-plugins!)
          (only-in "../domain/i18n/i18n.rkt" current-localizer t)
          (only-in "../surface/messages.rkt" msg-forbidden)
@@ -145,6 +146,7 @@
 ;; route table, the dispatcher and the boot sequence.
 (require "api/accounts.rkt"
          "api/admin.rkt"
+         "api/mcp.rkt"
          "api/ai.rkt"
          ;; #183: in-product help. Its own module because it is one route over a
          ;; corpus that belongs to no team — the AI area is the team's own model
@@ -435,7 +437,9 @@
    'workflow-get ep-workflow-get 'runs-list ep-runs-list 'run-cancel ep-run-cancel 'run-get ep-run-get
    'kg-entities ep-kg-entities 'kg-entity ep-kg-entity 'kg-graph ep-kg-graph 'kg-overview ep-kg-overview 'kg-extract ep-kg-extract 'kg-guidance-get ep-kg-guidance-get 'kg-guidance-put ep-kg-guidance-put
    'admin-seed ep-admin-seed 'metrics ep-metrics 'features ep-features 'feature-toggle ep-feature-toggle
-   'plugins ep-plugins 'mcp ep-mcp 'mcp-tools-put ep-mcp-tools-put 'mcp-tools-delete ep-mcp-tools-delete 'oop ep-oop 'tool-toggle ep-tool-toggle))
+   'plugins ep-plugins 'mcp ep-mcp 'mcp-tools-put ep-mcp-tools-put 'mcp-tools-delete ep-mcp-tools-delete
+   'mcp-create ep-mcp-create 'mcp-test ep-mcp-test 'mcp-update ep-mcp-update
+   'mcp-delete ep-mcp-delete 'mcp-reconnect ep-mcp-reconnect 'oop ep-oop 'tool-toggle ep-tool-toggle))
 
 ;; every declared route has a handler, and every handler is declared
 (let ([declared (remove-duplicates (map rt-handler ROUTES))])
@@ -835,12 +839,13 @@
   ;; now; an operator who wants either creates the file or names one.
   (define mcp-config (let ([e (tmach-env "MCP")]) (if e (string->path e) (build-path impl-root "mcp.json"))))
   (define mcps (connect-mcp-servers! mcp-config #:log (lambda (s) (printf "  mcp: ~a\n" s))
-                                     #:before (lambda (names) (when (pair? names) (mcp-remember-existing! db-conn names)))
+                                     #:before (lambda (names) (mcp-remember-existing! db-conn names))
                                      #:choose (lambda (name cfg) (mcp-tool-choice db-conn name cfg))))
   (define mcp-failed (filter (lambda (s) (equal? (hash-ref s 'status) "failed")) mcps))
+  (mcp-connect-stored! db-conn #:log (lambda (s) (printf "  mcp: ~a\n" s)))
   (when (pair? mcps) (printf "connected ~a MCP server(s)\n" (- (length mcps) (length mcp-failed))))
   (when (pair? mcp-failed)
-    (printf "WARNING: ~a MCP server(s) did not connect; their tools are missing until this server restarts\n"
+    (printf "WARNING: ~a MCP server(s) did not connect; their tools are missing until they are reconnected\n"
             (length mcp-failed)))
   (define oop-config (let ([e (tmach-env "OOP")]) (if e (string->path e) (build-path impl-root "oop.json"))))
   (define oops (connect-oop-plugins! oop-config #:log (lambda (s) (printf "  oop: ~a\n" s))))
