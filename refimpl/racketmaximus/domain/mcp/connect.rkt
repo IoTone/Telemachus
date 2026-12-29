@@ -152,7 +152,7 @@
 (define (note-down! s e)
   (define c (server-conn s))
   (set-server-conn! s #f)
-  (set-server-error! s (remote-detail (exn-message e)))
+  (set-server-error! s (remote-detail (regexp-replace #rx"^mcp: " (exn-message e) "")))
   (when c (with-handlers ([exn:fail? void]) (mcp-close c))))
 
 ;; The live connection, opening one if there is none. The new connection belongs to

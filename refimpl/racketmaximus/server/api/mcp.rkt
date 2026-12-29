@@ -148,7 +148,7 @@
       [(mcp-stored-problem #:url url #:token tok) => (lambda (m) (err m 400))]
       [else
        (json-response
-        (with-handlers ([exn:fail? (lambda (e) (hasheq 'ok #f 'error (remote-detail (exn-message e))))])
+        (with-handlers ([exn:fail? (lambda (e) (hasheq 'ok #f 'error (remote-detail (regexp-replace #rx"^mcp: " (exn-message e) ""))))])
           (define tools (mcp-probe url tok 20))
           (hasheq 'ok #t
                   'tools (for/list ([t (in-list tools)] #:when (and (hash? t) (string? (hash-ref t 'name #f))))

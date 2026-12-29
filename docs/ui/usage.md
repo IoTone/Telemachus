@@ -62,3 +62,7 @@ figure is the only place a team learns it has stopped sending notifications.
 Every registered tool, and whether this team has it switched on. Switching one
 off takes it away from the [Agent](agent.md) and from any workflow step that
 calls it.
+
+Operators also get a link to the **MCP servers** screen in the list of plugins on
+this card. It adds servers the agent can use and chooses which of their tools are
+on. See [Connecting MCP servers](../ops/mcp-servers.md).

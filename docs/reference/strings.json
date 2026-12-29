@@ -70,6 +70,7 @@
   "doc.plugin.integrator-demo": "The worked example for docs/integrators-guide.md: a tool, an authenticated route, a background job kind and a themed screen.",
   "doc.plugin.knowledge-graph": "A workflow that extracts entities and relations from the team's indexed documents into the knowledge graph, every fact traceable to the document and version it came from. Re-run it any time; it only touches what changed.",
   "doc.plugin.matrix": "Sends the platform's own events to a Matrix room on a homeserver the operator runs. Optional: with no homeserver configured it registers nothing.",
+  "doc.plugin.mcp-admin": "A screen for the operator: add, test, edit and remove MCP servers, and choose which of their tools are on.",
   "doc.plugin.ocr": "Reads text out of photographs and scanned PDFs with Tesseract, with per-word page and region provenance.",
   "doc.plugin.public-diana": "Publishes ONE corpus of a team's documents (a key prefix) to Diana's voice page without a session: a stranger may ask, and she answers only from documents under that prefix that are not private. Loading this plugin is the decision to have a public door; an instance that does not want one does not load it.",
   "doc.plugin.research": "A workflow that distils bookmarked pages: find the archives that are still behind, extract their text for search, then take facts out of them into the knowledge graph. Re-run it any time; it only touches what is behind.",

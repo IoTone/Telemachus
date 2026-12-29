@@ -1,0 +1,7 @@
+{
+  "id": "mcp-admin",
+  "name": "MCP servers",
+  "version": "0.1.0",
+  "description": "A screen for the operator: add, test, edit and remove MCP servers, and choose which of their tools are on.",
+  "entry": "main.rkt"
+}
