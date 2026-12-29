@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP servers</title>
+<link rel="stylesheet" href="./style.css">
+<main>
+  <header><h1 data-t="title"></h1><p class="muted" data-t="intro"></p></header>
+  <p id="note" class="note" role="status" hidden></p>
+
+  <section id="room" class="card" hidden>
+    <h2 data-t="room"></h2>
+    <div class="bar" aria-hidden="true"><span id="b-other"></span><span id="b-mcp"></span></div>
+    <p id="room-text"></p>
+    <p class="muted" data-t="roomhint"></p>
+  </section>
+
+  <div id="servers"></div>
+
+  <section id="add" class="card" hidden>
+    <h2 id="form-title"></h2>
+    <p class="muted" data-t="addhint"></p>
+    <form id="form" autocomplete="off">
+      <div class="fields">
+        <label><span data-t="name"></span><input id="f-name" maxlength="32" placeholder="docs" required></label>
+        <label class="wide"><span data-t="url"></span><input id="f-url" type="url" placeholder="https://docs.example.com/mcp" required></label>
+        <label class="wide"><span data-t="token"></span><input id="f-token" type="password" autocomplete="new-password"></label>
+        <label><span data-t="timeout"></span><input id="f-timeout" type="number" min="1" max="600" value="60"></label>
+      </div>
+      <label id="f-clear-row" class="check" hidden><input id="f-clear" type="checkbox"><span data-t="cleartoken"></span></label>
+      <p id="f-sealed" class="note" data-t="notsealed" hidden></p>
+      <div class="actions">
+        <button type="submit" id="save" class="main"></button>
+        <button type="button" id="test" data-t="test"></button>
+        <button type="button" id="cancel" data-t="cancel" hidden></button>
+      </div>
+      <div id="result" role="status"></div>
+    </form>
+  </section>
+</main>
+<script src="./app.js"></script>
+</html>

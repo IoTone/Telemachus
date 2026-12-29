@@ -2951,6 +2951,10 @@
       "text": "What do you want to know about this platform?",
       "hash": "5e4470110c19c7268a814d0b9efdfde5b3637a92"
     },
+    "doc.plugin.mcp-admin": {
+      "text": "A screen for the operator: add, test, edit and remove MCP servers, and choose which of their tools are on.",
+      "hash": "89b5467eab7955eba1d10ede6540443f70d3ba9b"
+    },
     "doc.plugin.integrator-demo": {
       "text": "The worked example for docs/integrators-guide.md: a tool, an authenticated route, a background job kind and a themed screen.",
       "hash": "1eaa93b3ee6e704763e6cbd6bcba1604728514e7"

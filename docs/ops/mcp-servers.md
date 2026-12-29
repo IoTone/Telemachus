@@ -41,7 +41,14 @@ variable names. If the variable is not set, that server is reported as failed.
 
 ## Adding a server while TMach is running
 
-Every change here needs `instance:manage`, applies at once and is audited.
+**On the screen:** sign in as an operator, open the **Usage** tab, and choose **MCP
+servers** in the list of plugins. You can test an address, add it, choose its tools,
+switch it off, reconnect it or remove it. Servers from the config file are listed
+too, and you can choose their tools and reconnect them. The page also shows how much
+of the model's room for tools is used.
+
+**Over HTTP**, the same things. Every change needs `instance:manage`, applies at once
+and is audited.
 
 ```sh
 AUTH="Authorization: Bearer $TOKEN"; JSON='Content-Type: application/json'
@@ -75,7 +82,7 @@ With several TMach processes, a change reaches the others when they restart.
 
 A server can offer dozens of tools and the model has room for a few, so **a new
 server starts with none of its tools on**. The boot log says so. Turn on the ones
-you need, either in the config with `tools`, or while TMach is running:
+you need on the MCP servers screen, in the config with `tools`, or over HTTP:
 
 ```sh
 # what each server offers, what is on, and what it costs

@@ -300,7 +300,9 @@
           (with-handlers ([exn:fail? (lambda (e)
                                        (if (tls-certificate-failure? (exn-message e))
                                            (error 'mcp "~a" (tls-refusal-message host (exn-message e)))
-                                           (error 'mcp "cannot reach the server: ~a" (exn-message e))))])
+                                           (error 'mcp "cannot reach the server: ~a"
+                                                  ;; Racket's own message is several lines
+                                                  (string-join (string-split (exn-message e))))))])
             (http-conn-open host #:ssl? (and ssl? (tls-client-context)) #:port port)))
         (dynamic-wind
           void

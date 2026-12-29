@@ -2771,6 +2771,69 @@ try {
   ok('…and none is escaped twice',
     bad2.length === 0, JSON.stringify(bad2));
 
+  // ── the MCP servers screen (#358), a plugin page ────────────────────────────
+  // It needs an MCP server the instance can reach, so only when both are here.
+  if (/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(BASE + '/')) {
+    step('MCP servers: the admin plugin');
+    const http = await import('node:http');
+    const HOSTILE = '<img src=x onerror="window.__mcp=1"> reads a file';
+    const asked = [];
+    const mcp = http.createServer((q, r) => {
+      let b = ''; q.on('data', d => { b += d; }); q.on('end', () => {
+        const m = JSON.parse(b || '{}'); asked.push([m.method, q.headers.authorization]);
+        const ok = q.headers.authorization === 'Bearer e2e-token';
+        r.writeHead(ok ? 200 : 401, { 'Content-Type': 'application/json' });
+        r.end(!ok ? '{}' : JSON.stringify({ jsonrpc: '2.0', id: m.id ?? null, result:
+          m.method === 'tools/list' ? { tools: [{ name: 'alpha', description: HOSTILE }, { name: 'beta' }] } : {} }));
+      });
+    });
+    await new Promise(r => mcp.listen(0, '127.0.0.1', r));
+    const MURL = `http://127.0.0.1:${mcp.address().port}/mcp`;
+    const listed = async () => ((await apiCall(page, '/api/mcp')).json.servers || []).find(x => x.name === 'e2e');
+    try {
+      const ticket = await apiCall(page, '/api/x/mcp-admin/bundle-ticket', { method: 'POST', body: {} });
+      await page.goto(new URL(ticket.json.url, BASE).href, { waitUntil: 'networkidle' });
+      const card = page.locator('[data-server="e2e"]');
+      ok('the page lists the configured servers and the room for tools',
+        await until(page, () => document.querySelector('[data-server]') && document.querySelector('#room-text').textContent.length > 20)
+        || await until(page, () => !!document.querySelector('#servers p')));
+      await page.fill('#f-url', MURL);
+      await page.click('#test');
+      await page.locator('#result.err').waitFor({ timeout: 15000 });
+      ok('a test without the token says what is wrong', /token/i.test(await page.innerText('#result')), await page.innerText('#result'));
+      await page.fill('#f-token', 'e2e-token');
+      await page.click('#test');
+      await page.locator('#result.good').waitFor({ timeout: 15000 });
+      ok('…with it, lists the tools', (await page.innerText('#result')).includes('alpha, beta'));
+      ok('…and saves nothing', !(await listed()));
+      await page.fill('#f-name', 'e2e');
+      await page.press('#f-name', 'Enter');
+      await card.waitFor({ timeout: 15000 });
+      eq('Enter adds the server, connected', await card.locator('.pill').getAttribute('class'), 'pill connected');
+      eq('the token is gone from the page', await page.inputValue('#f-token'), '');
+      ok('its tools are unfolded, ready to choose', await card.locator('details').evaluate(d => d.open));
+      eq('…and start off', await card.locator('input:checked').count(), 0);
+      ok('a hostile description is shown as text',
+        (await card.innerText()).includes('<img src=x') && await card.locator('img').count() === 0
+        && await page.evaluate(() => window.__mcp === undefined));
+      await card.locator('input[type=checkbox]').first().check();
+      await card.locator('button.main').click();
+      ok('a chosen tool is on', await until(page, () => /Saved|保存しました/.test(document.querySelector('#note').textContent)));
+      eq('…on the server too', JSON.stringify((await listed()).tools), '["mcp__e2e__alpha"]');
+      page.once('dialog', d => d.accept());
+      await card.locator('button.danger').click();
+      await card.waitFor({ state: 'detached', timeout: 15000 });
+      ok('removed', !(await listed()));
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+      ok('the page does not scroll sideways', !wide);
+    } finally {
+      mcp.close();
+      if (await listed().catch(() => null)) await apiCall(page, '/api/mcp/e2e', { method: 'DELETE' });
+      await page.goto(BASE + '/', { waitUntil: 'networkidle' });
+      await page.waitForSelector('nav.tabs', { timeout: 20000 });
+    }
+  }
+
   step('sign out and sign back in');
   await page.evaluate(() => window.logout());
   ok('signed out to the sign-in screen',

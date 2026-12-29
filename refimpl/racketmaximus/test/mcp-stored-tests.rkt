@@ -123,6 +123,7 @@
   (set-box! up? #f)
   (mcp-create! c #:name "late" #:url url #:by u)
   (check-equal? (status "late") "failed")
+  (check-equal? (hash-ref (srv "late") 'error) "the server answered HTTP 503")
   (set-box! up? #t)
   (mcp-reconnect! "late")
   (check-equal? (status "late") "connected")
