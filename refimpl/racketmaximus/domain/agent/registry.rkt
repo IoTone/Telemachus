@@ -14,7 +14,7 @@
 (require db-kit/portable "../db/id.rkt")
 
 (provide (struct-out tool)
-         register-tool! all-tools tool-by-name
+         register-tool! replace-source-tools! all-tools tool-by-name
          tool-enabled? set-tool-enabled!
          enabled-tool-schemas agent-tool-schemas tool-settings-for)
 
@@ -50,8 +50,23 @@
 ;; register (or replace) a tool by name; preserves declaration order.
 ;; `source` is "built-in" for core tools, or a plugin id for loaded plugins.
 (define (register-tool! name schema perm handler #:source [source "built-in"] #:agent? [agent? #t])
-  (define without (filter (lambda (t) (not (string=? (tool-name t) name))) (unbox *registry*)))
-  (set-box! *registry* (append without (list (tool name schema perm handler source agent?)))))
+  (update-registry!
+   (lambda (ts)
+     (append (filter (lambda (t) (not (string=? (tool-name t) name))) ts)
+             (list (tool name schema perm handler source agent?))))))
+
+;; Every tool from `source` becomes exactly `tools`, in one step, so an agent run
+;; reading the registry sees the old set or the new one and never a gap.
+(define (replace-source-tools! source tools)
+  (update-registry!
+   (lambda (ts) (append (filter (lambda (t) (not (equal? (tool-source t) source))) ts) tools))))
+
+;; The registry changes while requests are running, so a change is made against the
+;; value it read or made again.
+(define (update-registry! f)
+  (let loop ()
+    (define old (unbox *registry*))
+    (unless (box-cas! *registry* old (f old)) (loop))))
 
 (define (all-tools) (unbox *registry*))
 (define (tool-by-name name) (findf (lambda (t) (string=? (tool-name t) name)) (all-tools)))

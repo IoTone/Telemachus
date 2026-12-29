@@ -20,7 +20,8 @@
          "../exec/federation.rkt")      ; executor-exists? — is a name a push backend?
 (require (only-in "../ai/content.rkt" content->text))
 
-(require (only-in "../ai/prompt-fit.rkt" prompt-token-estimate cut-to-tokens))
+(require (only-in "../ai/prompt-fit.rkt" prompt-token-estimate cut-to-tokens)
+         (only-in "../mcp/connect.rkt" mcp-picked-tools))
 
 (provide run-agent-flow agent-configured? make-exec result-room fit-result parse-agent-response dispatch-tool
          ;; exported FOR test/agent-tools-tests.rkt: every caller of the flow
@@ -284,7 +285,12 @@
            (string-append "the agent runs on a push backend; ~a is not one. A pull executor "
                           "answers infer.chat, which carries a reply rather than tool calls.")
            executor))
-  (define-values (tools withheld) (fit-tools (agent-tool-schemas conn (principal-team-id p))))
+  ;; An MCP tool an operator picked by name goes ahead of the other built-in tools
+  ;; (MCP-9): on a default window those fill the list by themselves, so a picked tool
+  ;; was never offered. The core tools were registered first and stay in front.
+  (define-values (tools withheld)
+    (fit-tools (agent-tool-schemas conn (principal-team-id p))
+               #:first (append CORE-TOOLS (mcp-picked-tools))))
   (unless (null? withheld)
     (on-event (hasheq 'type "tools_withheld" 'names withheld
                       'message (withheld-tools-message withheld))))

@@ -4080,8 +4080,16 @@
       "hash": "903e836f36524408adbe4a6fa765d560621c9765"
     },
     "doc.route.get.api.mcp": {
-      "text": "Connected MCP servers.",
-      "hash": "ee2175d19262c5c0d8e0ded042d864a035929822"
+      "text": "The configured MCP servers with their status and the tools that are on. With `instance:read`, also every tool each one offers, what it costs the model's context, and why a server failed.",
+      "hash": "193e2924a6f2d0b58786d2a6df990319c6a4c4de"
+    },
+    "doc.route.put.api.mcp.server.tools": {
+      "text": "Choose which of an MCP server's tools are on for the whole instance: a list of its tool names, or \"all\". It applies at once and wins over the config file.",
+      "hash": "b5cef5b78e1085ab4dd87e424d1efb17fe003a75"
+    },
+    "doc.route.delete.api.mcp.server.tools": {
+      "text": "Forget the choice made here. The server's entry in the config file decides again, and with nothing there its tools are off.",
+      "hash": "a1cf79c19e9870df4ab0d07032e78f6dea51ddcb"
     },
     "ui.prsending": {
       "text": "Sending…",

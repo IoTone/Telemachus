@@ -9,10 +9,15 @@
 ;;   { "servers": [
 ;;       { "name": "fs", "command": "npx", "args": ["-y", "@…/server"],
 ;;         "env": {"MODE": "ro"}, "env_from": ["GITHUB_TOKEN"] },
-;;       { "name": "docs", "url": "https://…/mcp", "token_env": "DOCS_TOKEN", "timeout": 120 } ] }
+;;       { "name": "docs", "url": "https://…/mcp", "token_env": "DOCS_TOKEN", "timeout": 120,
+;;         "tools": ["search"] } ] }
 ;;
 ;; A CREDENTIAL IS NAMED, NOT WRITTEN: `token_env` and `env_from` hold the names of
 ;; variables in TMach's own environment, so the file carries no secret.
+;;
+;; ONLY THE CHOSEN TOOLS ARE REGISTERED (`tools`, or an operator's choice: see
+;; choice.rkt). One that is off is not in the registry at all, so no team, agent or
+;; workflow can reach it.
 ;;
 ;; A tool `t` on server `s` registers as `mcp__<s>__<t>`. Its handler goes through
 ;; the server's record rather than a connection, so a server that stopped is
@@ -23,11 +28,15 @@
          (only-in "../net/remote-detail.rkt" remote-detail)
          "../agent/registry.rkt")
 
-(provide connect-mcp-servers! mcp-servers mcp-server-problem RETRY-SECONDS)
+(provide connect-mcp-servers! mcp-servers mcp-server-problem RETRY-SECONDS
+         mcp-choose! mcp-server-known mcp-config-tools mcp-picked-tools)
 
 ;; conn: mcp-conn or #f · error: the last failure, or #f · retry-at: epoch ms before
 ;; which a failed reconnect is not tried again · custodian: who owns connections
-(struct server (name open timeout [conn #:mutable] [error #:mutable] [tools #:mutable]
+;; known: what the server offered, as it sent it · tools: the registered names
+;; choice: 'all or a list of the server's own names · by: who chose (choice.rkt)
+(struct server (name open timeout config-tools [conn #:mutable] [error #:mutable] [known #:mutable]
+                     [tools #:mutable] [choice #:mutable] [by #:mutable]
                      [retry-at #:mutable] lock custodian))
 
 (define RETRY-SECONDS 10)
@@ -40,9 +49,26 @@
   (for/list ([s (in-list (unbox *servers*))])
     (define h (hasheq 'name (server-name s) 'tools (server-tools s)
                       'status (cond [(up? s) "connected"]
-                                    [(pair? (server-tools s)) "down"]
-                                    [else "failed"])))
+                                    [(pair? (server-known s)) "down"]
+                                    [else "failed"])
+                      'chosen_by (server-by s)
+                      'available (for/list ([t (in-list (server-known s))])
+                                   (hasheq 'name (hash-ref t 'name) 'on (on? s t)
+                                           'description (format "~a" (hash-ref t 'description ""))
+                                           ;; what it costs the model's context when it is on
+                                           'chars (string-length (jsexpr->string (mcp-tool->schema (full-name s t) t)))))
+                      ;; chosen, and not something this server has: a typo, or a tool it dropped
+                      'missing (if (or (eq? (server-choice s) 'all) (null? (server-known s))) '()
+                                   (filter (lambda (n) (not (member n (known-names s)))) (server-choice s)))))
     (if (server-error s) (hash-set h 'error (server-error s)) h)))
+
+(define (full-name s t) (string-append "mcp__" (server-name s) "__" (hash-ref t 'name)))
+(define (known-names s) (map (lambda (t) (hash-ref t 'name)) (server-known s)))
+(define (on? s t) (or (eq? (server-choice s) 'all) (and (member (hash-ref t 'name) (server-choice s)) #t)))
+(define (find-server name) (for/first ([s (in-list (unbox *servers*))] #:when (equal? (server-name s) name)) s))
+;; the names this server offers, '() when it never connected, #f when there is no such server
+(define (mcp-server-known name) (let ([s (find-server name)]) (and s (known-names s))))
+(define (mcp-config-tools name) (let ([s (find-server name)]) (and s (server-config-tools s))))
 
 (define (mcp-tool->schema full-name t)
   (hasheq 'type "function"
@@ -74,6 +100,8 @@
     [(and tok (not (nonblank (getenv tok)))) (format "`token_env` names ~a, which is not set" tok)]
     [(and tok (not (hash-ref s 'url #f)))
      "`token_env` is for a `url` server; give a local program its variables with `env_from`"]
+    [(not (or (not (hash-has-key? s 'tools)) (equal? (hash-ref s 'tools) "all") (strings? (hash-ref s 'tools))))
+     "`tools` must be a list of the server's tool names, or \"all\""]
     [(not (and (real? secs) (<= 1 secs 600))) "`timeout` must be between 1 and 600 seconds"]
     [else #f]))
 
@@ -147,35 +175,61 @@
                      (raise e))])
     (go c)))
 
-(define (register-tools! s tools)
-  (define names
-    (for/list ([t (in-list tools)] #:when (and (hash? t) (string? (hash-ref t 'name #f))))
+(define (register-tools! s)
+  (define source (string-append "mcp:" (server-name s)))
+  (define on
+    (for/list ([t (in-list (server-known s))] #:when (on? s t))
       (define orig (hash-ref t 'name))
-      (define full (string-append "mcp__" (server-name s) "__" orig))
-      (register-tool! full (mcp-tool->schema full t) "tools:invoke"
-                      (lambda (_conn _p args) (call! s orig args))
-                      #:source (string-append "mcp:" (server-name s)))
-      full))
-  (set-server-tools! s names))
+      (tool (full-name s t) (mcp-tool->schema (full-name s t) t) "tools:invoke"
+            (lambda (_conn _p args) (call! s orig args)) source #t)))
+  (replace-source-tools! source on)
+  (set-server-tools! s (map tool-name on)))
 
-(define (connect-mcp-servers! config-path #:log [log void])
+;; The registered names of the tools somebody picked one by one. "all" is not a pick.
+(define (mcp-picked-tools)
+  (for*/list ([s (in-list (unbox *servers*))] #:when (list? (server-choice s))
+              [n (in-list (server-tools s))]) n))
+
+;; Make `choice` the set of this server's tools that are on, now. #f: no such server.
+(define (mcp-choose! name choice by)
+  (define s (find-server name))
+  (and s (begin (set-server-choice! s choice) (set-server-by! s by) (register-tools! s) #t)))
+
+;; #:choose  (server-name config-tools) -> (cons choice who); config-tools is 'all, a
+;;           list, or #f. #:before  gets every configured name first.
+(define (connect-mcp-servers! config-path #:log [log void] #:before [before void]
+                              #:choose [choose (lambda (_name cfg) (cons (or cfg 'all) "config"))])
   (set-box! *servers* '())
   (when (file-exists? config-path)
     (define cfg (with-handlers ([exn:fail? (lambda (e)
                                              (log (format "~a is not valid JSON: ~a" config-path (exn-message e)))
                                              (hasheq))])
                   (call-with-input-file config-path read-json)))
-    (for ([s (in-list (let ([ss (if (hash? cfg) (hash-ref cfg 'servers '()) '())]) (if (list? ss) ss '())))]
-          #:when (hash? s))
-      (define name (format "~a" (hash-ref s 'name "mcp")))
+    (define entries (filter hash? (let ([ss (if (hash? cfg) (hash-ref cfg 'servers '()) '())])
+                                    (if (list? ss) ss '()))))
+    (define (entry-name s) (format "~a" (hash-ref s 'name "mcp")))
+    (before (map entry-name entries))
+    (for ([s (in-list entries)])
+      (define name (entry-name s))
       (define problem (mcp-server-problem s))
+      (define cfg-tools (let ([v (hash-ref s 'tools #f)])
+                          (cond [problem #f] [(equal? v "all") 'all] [else v])))
+      (define choice (choose name cfg-tools))
       (define srv (server name (if problem void (opener s)) (hash-ref s 'timeout MCP-CALL-SECONDS)
-                          #f problem '() 0 (make-semaphore 1) (current-custodian)))
+                          cfg-tools #f problem '() '() (car choice) (cdr choice)
+                          0 (make-semaphore 1) (current-custodian)))
       (set-box! *servers* (append (unbox *servers*) (list srv)))
       (with-handlers ([exn:fail? (lambda (e) (unless problem (note-down! srv e)))])
         (when problem (error 'mcp problem))
-        (register-tools! srv (mcp-list-tools (connection! srv))))
-      (log (if (server-error srv)
-               (format "~a: failed — ~a" name (server-error srv))
-               (format "~a — ~a tool(s)" name (length (server-tools srv)))))))
+        (set-server-known! srv (filter (lambda (t) (and (hash? t) (string? (hash-ref t 'name #f))))
+                                       (mcp-list-tools (connection! srv))))
+        (register-tools! srv))
+      (log (cond
+             [(server-error srv) (format "~a: failed — ~a" name (server-error srv))]
+             [else
+              (format "~a — ~a of ~a tool(s) on~a" name (length (server-tools srv)) (length (server-known srv))
+                      (if (and (equal? (server-by srv) "new") (pair? (server-known srv)))
+                          (string-append ". It is new: turn some on with `tools` in the config, or PUT /api/mcp/"
+                                         name "/tools")
+                          ""))]))))
   (mcp-servers))

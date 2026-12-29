@@ -532,7 +532,9 @@
    (R "GET" "/api/org/features" 'org-features #:perm "org:read" #:feature #f #:doc "Which features the caller's own company allows.")
    (R "PUT" "/api/org/features" 'org-features-put #:perm "org:manage" #:doc "Turn a feature off for the caller's own company; its teams cannot turn it back on.")
    (R "GET" "/api/plugins" 'plugins #:doc "The loaded plugins with their tools and workflows.")
-   (R "GET" "/api/mcp" 'mcp #:doc "Connected MCP servers.")
+   (R "GET" "/api/mcp" 'mcp #:doc "The configured MCP servers with their status and the tools that are on. With `instance:read`, also every tool each one offers, what it costs the model's context, and why a server failed.")
+   (R "PUT" "/api/mcp/:server/tools" 'mcp-tools-put #:perm "instance:manage" #:body (body-object (hasheq 'tools (hash-set (of "array" "string") 'items (of "string"))) #:required '("tools")) #:doc "Choose which of an MCP server's tools are on for the whole instance: a list of its tool names, or \"all\". It applies at once and wins over the config file.")
+   (R "DELETE" "/api/mcp/:server/tools" 'mcp-tools-delete #:perm "instance:manage" #:doc "Forget the choice made here. The server's entry in the config file decides again, and with nothing there its tools are off.")
    (R "GET" "/api/oop" 'oop #:doc "Connected sandboxed (out-of-process) plugins and the capabilities they may ask for.")
    (R "POST" "/api/tools/:name" 'tool-toggle #:perm "settings:manage" #:doc "Enable or disable a tool for the team.")))
 

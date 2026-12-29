@@ -4081,8 +4081,16 @@
       "hash": "903e836f36524408adbe4a6fa765d560621c9765"
     },
     "doc.route.get.api.mcp": {
-      "text": "接続されたMCPサーバー",
-      "hash": "ee2175d19262c5c0d8e0ded042d864a035929822"
+      "text": "設定済みのMCPサーバーと、その状態、有効なツール。`instance:read` があれば、各サーバーが提供するすべてのツール、モデルのコンテキストに占める量、接続に失敗した理由も返す。",
+      "hash": "193e2924a6f2d0b58786d2a6df990319c6a4c4de"
+    },
+    "doc.route.put.api.mcp.server.tools": {
+      "text": "MCPサーバーのツールのうち、インスタンス全体で有効にするものを選ぶ。ツール名のリスト、または \"all\" を指定する。すぐに適用され、設定ファイルより優先される。",
+      "hash": "b5cef5b78e1085ab4dd87e424d1efb17fe003a75"
+    },
+    "doc.route.delete.api.mcp.server.tools": {
+      "text": "ここで行った選択を取り消す。以後は設定ファイルのサーバー項目に従い、指定がなければツールは無効になる。",
+      "hash": "a1cf79c19e9870df4ab0d07032e78f6dea51ddcb"
     },
     "ui.prsending": {
       "text": "送信中…",
