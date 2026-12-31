@@ -31,6 +31,8 @@ Without `TMACH_MODEL_URL` the platform runs a simulated model that echoes its in
 
 `POST /api/bootstrap` with a username and password creates the operator, the first organization and the first team, and returns the operator’s token. It works exactly once. After that, sign in at `/` or with `POST /api/login`.
 
+Once you are signed in, `/docs` lists every route this server has, with examples to copy (*Using the API from code and from agents*).
+
 ## Files to open
 
 `CLAUDE.md` at the repository root is the working notebook: every gotcha that cost an afternoon is written there, by subsystem. `flake.nix` is the toolchain. `refimpl/racketmaximus/config.rkt` is the environment.

@@ -55,18 +55,13 @@ allowlist rots into a list of excuses.
 
 Adding an endpoint is therefore: one entry in the table, one handler in the map, one render, one commit. Forgetting the render fails CI; forgetting either half refuses to boot.
 
-The same model also emits `openapi.json`, so a viewer or a client generator can read
-the surface. **It carries no request or response schemas and says so in its own
-description**, because they are declared nowhere: they are read out of the
-handler bodies one at a time, so emitting them is not a generation problem but a
-decision about where a shape should live, with every route in the table behind it. A reference that
-implied completeness would be worse than no reference, so the absence is stated in the
-document and a test pins both halves — the note must be there, and no operation may
-carry a body or a response. The response field is omitted entirely rather than stubbed:
-a fabricated “200: OK” on every operation is the generator asserting a status code it
-has not read, wrong for every 202, 204 and 302, and the one claim a code generator
-would act on.
+The same table also becomes `openapi.json`, which is committed beside the Markdown and
+served by every running instance at `/api/openapi.json`. An entry may describe its query
+options, its body and its answer; the next chapter shows how, and what keeps each of
+them true. A route that describes no answer has no `responses` field at all. A generated
+"200: OK" on every operation would state a status code nobody had read, and a client
+generator would act on it.
 
 ## Files to open
 
-`server/routes.rkt`, `server/main.rkt` (the dispatcher), `cli/telemachus-docs.rkt`, `docs/reference/`, `test/route-perm-gate-tests.rkt`, `test/openapi-tests.rkt`.
+`server/routes.rkt`, `server/main.rkt` (the dispatcher), `server/openapi.rkt`, `cli/telemachus-docs.rkt`, `docs/reference/`, `test/route-perm-gate-tests.rkt`, `test/openapi-tests.rkt`.

@@ -9,7 +9,7 @@
 
 - Refuse loudly rather than degrade quietly. An unreadable reply, an unknown theme token, a secret that will not decrypt and a schema the model did not honour are all errors that name themselves — never an empty string, a dropped field or a silent default. Most of the bugs this project has had to hunt were something failing politely.
 
-- Adding a route, a tool, a workflow or a permission changes the generated reference: regenerate and commit it in the same change.
+- Adding a route, a tool, a workflow or a permission changes the generated reference: regenerate and commit it in the same change. Give a new route its query options, body and answer while you still remember them.
 
 - New user-facing strings go into the right home of the three, then through the extractor. English is required by the gate; other locales are coverage.
 
