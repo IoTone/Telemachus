@@ -102,7 +102,9 @@
    "Delivery" (shape "id webhook_id event status attempts:integer last_status_code:integer|null last_error:string|null last_latency_ms:integer|null created_epoch:integer delivered_epoch:integer|null next_attempt_epoch:integer|null")
    "Glossary" (shape "id term translation target_lang")
    "Feature" (shape "feature enabled:boolean disabled_by?")
-   "Executor" (shape "id name mode model:string|null url:string|null status worker_state:string|null admin_state capabilities:object source created_by:string|null org_id:string|null last_seen_at:integer|null"
+   ;; one from executors.json has no row, so only what the file says about it
+   "Executor" (shape "name source model:string|null url:string|null capabilities:object id? mode? status? worker_state?:string|null admin_state? created_by?:string|null org_id?:string|null last_seen_at?:integer|null"
+                     'source "db, or config for one from the config file, which has no `id` or `status`"
                      'status "active, stale, never-seen or retired" 'worker_state "What the host last said: ready, busy or paused")))
 
 ;; ---- references ------------------------------------------------------------------------

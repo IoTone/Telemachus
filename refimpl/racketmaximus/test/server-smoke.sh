@@ -13,6 +13,7 @@ unset TMACH_PLUGINS TMACH_PLUGINS_LINKS TELEMACHUS_PLUGINS TELEMACHUS_PLUGINS_LI
 # The MCP and sandboxed-plugin FIXTURES are opt-in (they used to load from
 # mcp.json/oop.json by default, on every instance), and this suite asserts on
 # them, so it names them.
+export TMACH_EXECUTORS="$(pwd)/test/e2e/executors.example.json"   # a config-file backend, whose listing differs
 export TMACH_MCP="$(pwd)/mcp.example.json" TMACH_OOP="$(pwd)/oop.example.json"
 # every answer is held to what its route declares; see the end of this file
 export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"
@@ -4637,6 +4638,7 @@ assert "redeem: …and the activation endpoint shares that one bound" \
   "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/activate \
       -H 'Content-Type: application/json' -d '{"token":"nope","password":"irrelevant1"}')" '429'
 
+assert "a config-file backend is listed beside the database's" "$(curl -s $B/api/executors -H "Authorization: Bearer $OP")" '"source":"config"'
 # -- a pass over described answers that nothing above reads --
 echo '== described answers nothing above reads =='
 sj(){ curl -s -X "$1" "$B$2" -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' ${3:+-d "$3"}; }

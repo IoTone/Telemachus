@@ -446,6 +446,7 @@
             ]
           },
           "source": {
+            "description": "db, or config for one from the config file, which has no `id` or `status`",
             "type": "string"
           },
           "status": {
@@ -467,19 +468,11 @@
           }
         },
         "required": [
-          "id",
           "name",
-          "mode",
+          "source",
           "model",
           "url",
-          "status",
-          "worker_state",
-          "admin_state",
-          "capabilities",
-          "source",
-          "created_by",
-          "org_id",
-          "last_seen_at"
+          "capabilities"
         ],
         "type": "object"
       },
