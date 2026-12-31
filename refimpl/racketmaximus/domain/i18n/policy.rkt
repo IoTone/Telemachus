@@ -138,7 +138,7 @@
     [(not requested) dflt]
     [else
      (define avail (hash-ref p 'available))
-     (define base (car (string-split requested "-")))
+     (define base (car (regexp-match #rx"^[^-]*" requested)))
      (cond
        [(member requested avail) requested]
        ;; `ja-JP` should reach the `ja` catalog; the localizer's own chain would

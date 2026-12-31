@@ -14,6 +14,9 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | GET | `/activate` | public | — | — | — | マジックリンク認証画面（ホストモード）のコンソール. |
 | GET | `/health` | public | — | — | — | 死活確認：{ok, multitenant} のみ — バージョン、KDF、TLS の状態は GET /api/admin/status にあります。 |
 | GET | `/beta-sdk.js` | public | — | — | — | Tier-B オンボーディングバンドルが読み込むブラウザ SDK（window.Telemachus.beta）。 |
+| GET | `/api/openapi.json` | bearer | — | — | — | このサーバー自身のAPIをOpenAPI 3.1で返す。プラグインのルートも含む。`?tag=` で1つの領域だけを返すので、コンテキストの小さいエージェントはこれを使うとよい。 |
+| GET | `/llms.txt` | bearer | — | — | — | AIエージェント向けの、このAPIの短い案内。サインインの方法、拒否の意味、よくある作業、領域の一覧を含む。 |
+| GET | `/docs/*path` | public | — | — | — | APIリファレンスのページとそのファイル。ページ自体は何も含まず、閲覧者自身のセッションで説明を取得する。 |
 | GET | `/console/*path` | public | — | — | — | コンソール自身のスクリプトファイル（static/console/*.js）。同一オリジンで配信されるため、コンソールの `script-src 'self'` ポリシーがインラインブロックも nonce もなしに許可する。 |
 | GET | `/beta/bundle/:plugin/*path` | public | — | — | — | Tier-B オンボーディングプラグインの公開ランディングバンドル（plugins/<id>/landing/）内のファイル。見込み客がサインイン前に見るファネルです。 |
 | POST | `/api/x/:plugin/bundle-ticket` | bearer | — | — | — | このプラグインの認証付きバンドル用に、短命のチケットを発行します。ブラウザでページを開けるようにするためです（issue #43）。最初の応答で、そのバンドルのパスに限定したクッキーとして設定されます。 |

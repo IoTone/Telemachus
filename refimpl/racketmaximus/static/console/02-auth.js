@@ -263,6 +263,7 @@ function buildFooter(){
     <span>${esc(S.brand.title||'TMach')} <span class="mono">${esc(b.version||'')}</span></span>
     ${commit?`<span class="mono" title="${esc(b.commit)}${started?' \u00b7 '+t('buildstarted')+' '+esc(started):''}">${
         dev ? t('builddev') : esc(commit)}</span>`:''}
+    <a href="/docs" target="_blank" rel="noopener">${t('apidocs')}</a>
     ${b.source?`<a href="${esc(b.source)}" target="_blank" rel="noopener noreferrer">${t('buildsource')}</a>`:''}
   </footer>`;
 }

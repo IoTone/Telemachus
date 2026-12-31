@@ -13,6 +13,7 @@
          json
          "icu.rkt")
 
+(provide language-tag)
 (provide (struct-out localizer)
          current-localizer
          empty-localizer load-localizer locale-chain
@@ -157,3 +158,10 @@
 ;; out are the same representation even though the files moved.
 (define (ui-catalog-etag body)
   (string-append "\"" (sha1 (open-input-string body)) "\""))
+
+;; The first language a header or a `?locale=` asks for, or #f. A header is a
+;; stranger's text and is read before anything catches a failure, so nothing it can
+;; hold may raise: an empty value, "," or "-" used to, on every route of the server.
+(define (language-tag h)
+  (define m (and (string? h) (regexp-match #px"^\\s*([A-Za-z0-9]{1,8}(?:-[A-Za-z0-9]{1,8}){0,4})\\s*(?:[,;]|$)" h)))
+  (and m (cadr m)))

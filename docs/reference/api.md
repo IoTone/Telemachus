@@ -14,6 +14,9 @@ A machine-readable form of this same table is [openapi.json](openapi.json) (Open
 | GET | `/activate` | public | — | — | — | The console, on the magic-link activation screen (hosted mode). |
 | GET | `/health` | public | — | — | — | Liveness: {ok, multitenant} and nothing else — version, KDF and TLS state are on GET /api/admin/status. |
 | GET | `/beta-sdk.js` | public | — | — | — | The browser SDK a Tier-B onboarding bundle loads (window.Telemachus.beta). |
+| GET | `/api/openapi.json` | bearer | — | — | — | This server's own API as OpenAPI 3.1, its plugins' routes included. `?tag=` answers one area, which is what an agent with a small context should ask for. |
+| GET | `/llms.txt` | bearer | — | — | — | A short guide to this API for an AI agent: how to sign in, what a refusal means, the common tasks and the list of areas. |
+| GET | `/docs/*path` | public | — | — | — | The API reference page and its files. The page itself holds nothing: it asks for the description with the reader's own session. |
 | GET | `/console/*path` | public | — | — | — | One of the console's own script files (static/console/*.js), served same-origin so the console's `script-src 'self'` policy admits it with no inline block and no nonce. |
 | GET | `/beta/bundle/:plugin/*path` | public | — | — | — | A file from a Tier-B onboarding plugin's PUBLIC landing bundle (plugins/<id>/landing/) — the funnel a prospect sees before signing in. |
 | POST | `/api/x/:plugin/bundle-ticket` | bearer | — | — | — | Mint a short-lived ticket for this plugin's authenticated bundle, so its pages can be OPENED in a browser (issue #43); the first response sets it as a cookie scoped to that bundle path. |

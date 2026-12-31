@@ -18,6 +18,8 @@
 (require rackunit racket/list racket/string racket/port json
          "../cli/telemachus-docs.rkt"
          "../server/routes.rkt"
+         "../server/openapi.rkt"
+         racket/file racket/runtime-path
          (only-in "../config.rkt" app-version))
 
 ;; one model for the whole file: `describe` loads the plugins
@@ -299,3 +301,57 @@
   (check-equal? (oa-tag "/health") "console")
   (check-equal? (oa-tag "/api") "api")
   (check-true (string-contains? OPENAPI-NOTE "nothing in the source declares them")))
+
+;; ---------------------------------------------------------------------------
+;; the copy a running instance serves, and the guide for an agent
+(define-runtime-path docs-dir "../static/docs")
+(define L0 (lambda (id en) en))
+
+(test-case "the served copy describes the same operations and names this instance"
+  (define d (string->jsexpr (render-openapi model L0 #:served? #t)))
+  (check-equal? (hash-ref d 'paths) (hash-ref doc 'paths))
+  (check-equal? (hash-ref (car (hash-ref d 'servers)) 'url) "/")
+  (check-equal? (hash-ref (car (hash-ref doc 'servers)) 'url) "{instance}" "the committed copy has no origin"))
+
+(test-case "one area is that area whole, and nothing else"
+  (define d (string->jsexpr (render-openapi model L0 #:served? #t #:tag "notes")))
+  (define want (sort (for/list ([r (in-list routes)] #:when (string=? (oa-tag (hash-ref r 'path)) "notes")) (route-key r)) string<?))
+  (check-true (> (length want) 5))
+  (check-equal? (sort (for*/list ([(_p v) (in-hash (hash-ref d 'paths))] [(_m o) (in-hash v)]) (hash-ref o 'operationId)) string<?) want)
+  (check-equal? (map (lambda (t) (hash-ref t 'name)) (hash-ref d 'tags)) '("notes")))
+
+(test-case "every route the guide names exists, and every area is listed"
+  (define guide (render-guide model))
+  (define real (for/list ([r (in-list routes)]) (string-append (hash-ref r 'method) " " (hash-ref r 'path))))
+  (define named
+    (remove-duplicates
+     (for/list ([m (in-list (regexp-match* #px"`(GET|POST|PUT|PATCH|DELETE) (/[^`? ]*)" guide #:match-select values))])
+       (string-append (cadr m) " " (caddr m)))))
+  (check-true (> (length named) 15))
+  (for ([n (in-list named)]) (check-true (and (member n real) #t) (format "the guide names ~a, which is not a route" n)))
+  (for ([r (in-list routes)])
+    (check-true (string-contains? guide (format "?tag=~a)" (oa-tag (hash-ref r 'path))))))
+  ;; short enough to be read first by a model with an 8,192-token window
+  (check-true (< (string-length guide) 12000) (format "~a characters" (string-length guide))))
+
+(test-case "a locale with no catalog is answered in English"
+  (check-equal? ((prose-for "xx" docs-dir) "doc.route.get.health" "text") "text"))
+
+(test-case "the page: both languages, only strings that exist, and nothing drawn as markup"
+  (define strings (string->jsexpr (file->string (build-path docs-dir "strings.json"))))
+  (define en (hash-ref strings 'en))
+  (define (holes s) (sort (regexp-match* #rx"{[a-z]+}" s) string<?))
+  (check-equal? (sort (hash-keys en) symbol<?) (sort (hash-keys (hash-ref strings 'ja)) symbol<?))
+  (for ([(k v) (in-hash en)]) (check-equal? (holes v) (holes (hash-ref (hash-ref strings 'ja) k)) (format "~a" k)))
+  (define code (string-join (filter (lambda (l) (not (regexp-match? #px"^\\s*//" l)))
+                                    (string-split (file->string (build-path docs-dir "app.js")) "\n")) "\n"))
+  (define html (file->string (build-path docs-dir "index.html")))
+  (define asked (append (map cadr (regexp-match* #px"\\bt\\('(\\w+)'" code #:match-select values))
+                        (map cadr (regexp-match* #px"data-t=\"(\\w+)\"" html #:match-select values))
+                        '("field" "type" "about")))
+  (for ([k (in-list asked)]) (check-true (hash-has-key? en (string->symbol k)) k))
+  (for ([k (in-list (hash-keys en))]) (check-true (and (member (symbol->string k) asked) #t) (format "nothing uses ~a" k)))
+  (check-false (regexp-match? #rx"innerHTML|outerHTML|insertAdjacentHTML|document[.]write" code))
+  (check-false (regexp-match? #rx"<style|style=| on[a-z]+=\"" html))
+  ;; the page is public, so it must not carry what #11 keeps from strangers
+  (check-false (regexp-match? (regexp-quote app-version) (string-append html code))))
