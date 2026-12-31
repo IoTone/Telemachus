@@ -72,33 +72,48 @@
     "title": "The route table and the generated reference"
   },
   {
-    "file": "14-queue",
-    "art": "ch-14-queue",
+    "file": "14-api",
+    "art": "ch-14-api",
+    "title": "Using the API from code and from agents"
+  },
+  {
+    "file": "15-mcp",
+    "art": "ch-15-mcp",
+    "title": "Tools from MCP servers"
+  },
+  {
+    "file": "16-notify",
+    "art": "ch-16-notify",
+    "title": "Telling people and programs"
+  },
+  {
+    "file": "17-queue",
+    "art": "ch-17-queue",
     "title": "The job queue"
   },
   {
-    "file": "15-secrets",
-    "art": "ch-15-secrets",
+    "file": "18-secrets",
+    "art": "ch-18-secrets",
     "title": "Secrets and the front door"
   },
   {
-    "file": "16-extending",
-    "art": "ch-16-extending",
+    "file": "19-extending",
+    "art": "ch-19-extending",
     "title": "Extending TMach"
   },
   {
-    "file": "17-tests",
-    "art": "ch-17-tests",
+    "file": "20-tests",
+    "art": "ch-20-tests",
     "title": "Testing TMach"
   },
   {
-    "file": "18-operating",
-    "art": "ch-18-operating",
+    "file": "21-operating",
+    "art": "ch-21-operating",
     "title": "Operating notes"
   },
   {
-    "file": "19-contributing",
-    "art": "ch-19-contributing",
+    "file": "22-contributing",
+    "art": "ch-22-contributing",
     "title": "Contributing"
   }
 ]

@@ -9,7 +9,7 @@ Uploads are a raw `PUT` body, never base64 in JSON. Every download is served as 
 
 ## The S3 endpoint
 
-A second listener speaks enough S3 that `aws`, `rclone`, `boto3` and Cyberduck work: SigV4 verified from the specification and pinned to AWS’s published vectors, path-style buckets named by team slug, ranged GETs (mandatory — the CLI downloads large objects in parallel ranges), multipart uploads. Access keys are ordinary credentials with scopes; the secret is stored in the clear because SigV4 needs it to verify. Unimplemented sub-resources answer 501, never a silent success. Presigned links are signed with the caller’s own newest key, so revoking the key kills the link.
+A second listener speaks enough S3 that `aws`, `rclone`, `boto3` and Cyberduck work: SigV4 verified from the specification and pinned to AWS’s published vectors, path-style buckets named by team slug, ranged GETs (mandatory — the CLI downloads large objects in parallel ranges), multipart uploads. Access keys are ordinary credentials with scopes; the secret cannot be stored as a hash, because SigV4 needs it to verify, so it is encrypted when the instance has a secret key. Unimplemented sub-resources answer 501, never a silent success. Presigned links are signed with the caller’s own newest key, so revoking the key kills the link.
 
 ## Sharing and provenance
 

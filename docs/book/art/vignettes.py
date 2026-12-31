@@ -326,8 +326,34 @@ def build():
 <path d="M660 560 h90 v50 h-90 z" fill="PAPER"/><path d="M660 560 h90 v50 h-90 z M672 576 h60 M672 592 h40" stroke-width="2"/>''',
         '<path d="M20 262 h330"/>', "translate(-50 8) scale(0.36)", owl_pose=(640, 640, 0.8, "wings-down"))
 
-    # 14 The job queue — a claimed job in hand, the lease clock, more waiting on the rail
-    scenes["ch-14-queue"] = scene_with_prop("bust", "focus", "R_up", "L_hold_front",
+    # 14 The API — a scroll of questions, answered line by line
+    scenes["ch-14-api"] = scene_with_prop("bust", "smile", "R_hold_side", "L_point",
+        '<path d="M510 190 h170 v270 h-170 z" fill="WASH" fill-opacity="0.4"/>',
+        '''<path d="M510 190 h170 v270 h-170 z" stroke-width="3"/><path d="M500 176 h190 v16 h-190 z M500 460 h190 v16 h-190 z" stroke-width="2.4"/>
+<g stroke-width="2.2"><path d="M530 226 l14 10 l-14 10 M556 246 h34"/><path d="M530 286 l14 10 l-14 10 M556 306 h60"/><path d="M530 346 l14 10 l-14 10 M556 366 h46"/></g>
+<g stroke-width="1.7" stroke-opacity="0.6"><path d="M556 266 h100 M556 326 h84 M556 386 h100 M556 404 h70 M556 422 h90"/></g>''',
+        '<path d="M300 40 h40"/>', "translate(-30 -40) scale(0.55)", owl_pose=(420, 200, 0.9, "perched"))
+
+    # 15 MCP — borrowed tools, hung on a rack with their own tags
+    scenes["ch-15-mcp"] = scene_with_prop("bust", "grin", "R_up", "L_hold_front",
+        '<path d="M500 200 h200 v26 h-200 z" fill="WASH" fill-opacity="0.5"/>',
+        '''<path d="M500 200 h200 v26 h-200 z" stroke-width="2.8"/>
+<g stroke-width="2.4"><path d="M530 226 v40 M530 266 l-16 30 h32 z M530 296 v120"/><path d="M600 226 v40 M584 266 h32 v24 h-32 z M600 290 v126"/><path d="M670 226 v40 M670 280 a16 16 0 1 1 0.1 0 M670 296 v120"/></g>
+<g stroke-width="1.8" fill="GOLD" fill-opacity="0.45"><path d="M516 430 h28 v18 h-28 z M586 430 h28 v18 h-28 z"/></g>
+<path d="M656 430 h28 v18 h-28 z" stroke-width="1.8" stroke-dasharray="4 4"/>''',
+        '<path d="M300 40 h40"/>', "translate(-30 -40) scale(0.55)", owl_pose=(420, 190, 0.9, "flying"))
+
+    # 16 Telling people — the owl leaves with a sealed letter
+    scenes["ch-16-notify"] = scene_with_prop("bust", "smile", "R_hold_side", "L_up",
+        '<path d="M520 300 h160 v104 h-160 z" fill="PAPER"/>',
+        '''<path d="M520 300 h160 v104 h-160 z M520 300 l80 60 l80 -60" stroke-width="2.8"/>
+<circle cx="600" cy="366" r="13" stroke-width="2.2" fill="GOLD"/>
+<path d="M540 440 h120 M556 458 h88" stroke-width="1.7" stroke-opacity="0.6"/>
+<path d="M600 280 q-10 -40 -50 -56" stroke-width="1.8" stroke-opacity="0.5" stroke-dasharray="5 5"/>''',
+        '<path d="M300 40 h40"/>', "translate(-30 -40) scale(0.55)", owl_pose=(520, 140, 1.0, "flying"))
+
+    # 17 The job queue — a claimed job in hand, the lease clock, more waiting on the rail
+    scenes["ch-17-queue"] = scene_with_prop("bust", "focus", "R_up", "L_hold_front",
         '<g fill="WASH" fill-opacity="0.5"><path d="M470 330 h64 v50 h-64 z"/><path d="M553 330 h64 v50 h-64 z"/><path d="M636 330 h64 v50 h-64 z"/></g>',
         '''<path d="M460 398 h250" stroke-width="3"/>
 <g stroke-width="2.4"><path d="M470 330 h64 v50 h-64 z"/><path d="M553 330 h64 v50 h-64 z"/><path d="M636 330 h64 v50 h-64 z"/></g>
@@ -338,8 +364,8 @@ def build():
 <g stroke-width="1.6" stroke-opacity="0.55"><path d="M415 226 v-8 M451 262 h8 M415 298 v8 M379 262 h-8"/></g>''',
         '<path d="M260 60 h60"/>', "translate(-30 -40) scale(0.55)", owl_pose=(420, 470, 0.85, "perched"))
 
-    # 15 Secrets and the front door — a strongbox shut, its key hanging beside it
-    scenes["ch-15-secrets"] = scene_with_prop("bust", "focus", "R_hold_side", "L_hold_front",
+    # 18 Secrets and the front door — a strongbox shut, its key hanging beside it
+    scenes["ch-18-secrets"] = scene_with_prop("bust", "focus", "R_hold_side", "L_hold_front",
         '<path d="M500 300 h190 v170 h-190 z" fill="WASH" fill-opacity="0.45"/>',
         '''<path d="M500 300 h190 v170 h-190 z M500 352 h190" stroke-width="3"/>
 <path d="M500 352 q95 -62 190 0" stroke-width="2.6" fill="PAPER" fill-opacity="0.5"/>
@@ -352,8 +378,8 @@ def build():
 <g stroke-width="2" stroke-opacity="0.7"><path d="M126 116 h26 M162 116 h26 M198 116 h26 M126 134 h60"/></g>''',
         '<path d="M300 40 h40"/>', "translate(-30 -40) scale(0.55)", owl_pose=(416, 286, 1.0, "perched"))
 
-    # 16 Extending TMach — a new block, cut to fit, going into a frame of three
-    scenes["ch-16-extending"] = scene_with_prop("bust", "grin", "R_up", "L_hold_front",
+    # 19 Extending TMach — a new block, cut to fit, going into a frame of three
+    scenes["ch-19-extending"] = scene_with_prop("bust", "grin", "R_up", "L_hold_front",
         '<g fill="WASH" fill-opacity="0.5"><path d="M510 320 h80 v80 h-80 z"/><path d="M600 320 h80 v80 h-80 z"/><path d="M510 410 h80 v80 h-80 z"/></g>',
         '''<path d="M500 310 h190 v190 h-190 z" stroke-width="3"/>
 <g stroke-width="2.4"><path d="M510 320 h80 v80 h-80 z"/><path d="M600 320 h80 v80 h-80 z"/><path d="M510 410 h80 v80 h-80 z"/></g>
@@ -364,8 +390,8 @@ def build():
 <path d="M236 254 q60 90 190 150" stroke-width="1.8" stroke-opacity="0.5" stroke-dasharray="5 5"/>''',
         '<path d="M260 60 h60"/>', "translate(-30 -40) scale(0.55)", owl_pose=(430, 200, 0.9, "flying"))
 
-    # 17 Testing TMach — stringing the bow (the test of the suitors)
-    scenes["ch-17-tests"] = scene_with_prop("full", "focus", "R_up", "L_hold_front",
+    # 20 Testing TMach — stringing the bow (the test of the suitors)
+    scenes["ch-20-tests"] = scene_with_prop("full", "focus", "R_up", "L_hold_front",
         "",
         '''<path d="M150 140 q-90 200 0 400" stroke-width="4"/>
 <path d="M150 140 q-60 200 0 400" stroke-width="1.5" stroke-opacity="0.5"/>
@@ -374,8 +400,8 @@ def build():
 <path d="M340 420 l180 0 M520 420 l-14 -8 M520 420 l-14 8" stroke-width="2.2"/>''',
         '<path d="M20 262 h330"/>', "translate(-40 8) scale(0.36)", owl_pose=(560, 300, 0.85, "perched"))
 
-    # 18 Operating notes — at the tiller, steering
-    scenes["ch-18-operating"] = scene_with_prop("bust", "focus", "R_hold_side", "L_hold_front",
+    # 21 Operating notes — at the tiller, steering
+    scenes["ch-21-operating"] = scene_with_prop("bust", "focus", "R_hold_side", "L_hold_front",
         '<circle cx="470" cy="420" r="70" fill="WASH" fill-opacity="0.35"/>',
         '''<circle cx="470" cy="420" r="70" stroke-width="3"/><circle cx="470" cy="420" r="14" stroke-width="2.4" fill="GOLD"/>
 <path d="M470 350 v140 M400 420 h140 M420 370 l100 100 M520 370 l-100 100" stroke-width="2.4"/>
@@ -383,8 +409,8 @@ def build():
 <path d="M560 520 q30 -14 60 0 q30 14 60 0" stroke-width="2" stroke-opacity="0.8"/>''',
         '<path d="M300 40 h40"/>', "translate(-30 -40) scale(0.55)", owl_pose=(416, 286, 1.0, "perched"))
 
-    # 19 Contributing — handing the owl a new scroll for the shelf
-    scenes["ch-19-contributing"] = scene_with_prop("bust", "grin", "R_hold_side", "L_up",
+    # 22 Contributing — handing the owl a new scroll for the shelf
+    scenes["ch-22-contributing"] = scene_with_prop("bust", "grin", "R_hold_side", "L_up",
         '<path d="M430 180 h60 v18 h-60 z" fill="PAPER"/>',
         '''<path d="M430 180 h60 M430 198 h60" stroke-width="2.4"/><ellipse cx="430" cy="189" rx="5" ry="9" stroke-width="2.2"/><ellipse cx="490" cy="189" rx="5" ry="9" stroke-width="2.2"/>
 <path d="M560 300 h150 v120 h-150 z M560 360 h150" stroke-width="2.4"/>
