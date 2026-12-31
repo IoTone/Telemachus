@@ -37,9 +37,20 @@ usually fits.
 
 ## What it does and does not describe
 
-Every route has its address, what it does, the permission it needs and how to sign
-in. A request body is described only where the server checks it, so a missing one
-means "not described yet", never "send nothing".
+Every route has its address, what it does, the permission it needs, how to sign in,
+and every `?option=` it reads.
+
+About 140 of the most used ones also describe what to send and what comes back:
+notes, documents, files, search, AI, jobs, workflows, schedules, reviews, people and
+MCP servers. The rest do not yet, so a missing description means "not described",
+never "send nothing".
+
+- **What you send is checked.** A body that does not match is refused with a 400 that
+  names the field.
+- **What comes back is described for success**, and TMach's own test suites check
+  every answer against its description. New fields can appear in an answer, so ignore
+  ones you do not know.
+- Field explanations are in English only.
 
 The same document is committed as `docs/reference/openapi.json`, without the
 plugins you added yourself.

@@ -67,7 +67,9 @@
 (define (well-formed? s path)
   ;; a field with no type is a field the validator ACCEPTS ANYTHING for, which
   ;; is a declaration that enforces nothing — #113's shape inside a schema
-  (check-true (pair? (types-of s)) (format "~a names no type" path))
+  (define alts (hash-ref s 'anyOf #f))
+  (when alts (for ([a (in-list alts)]) (well-formed? a path)))
+  (check-true (or (pair? alts) (pair? (types-of s))) (format "~a names no type" path))
   (for ([t (in-list (types-of s))])
     (check-not-false (member t KNOWN-TYPES) (format "~a: unknown type ~s" path t)))
   (when (member "array" (types-of s))
@@ -75,13 +77,14 @@
     (well-formed? (hash-ref s 'items) (string-append path "[]")))
   (when (member "object" (types-of s))
     (define props (hash-ref s 'properties #f))
-    (check-true (hash? props) (format "~a declares no properties" path))
+    ;; an object whose fields are the caller's own (a workflow's input) SAYS it is open
+    (check-true (or (hash? props) (eq? (hash-ref s 'additionalProperties #f) #t)) (format "~a declares no properties" path))
     (check-true (boolean? (hash-ref s 'additionalProperties 'missing))
                 (format "~a does not SAY whether it is open" path))
     (for ([r (in-list (hash-ref s 'required '()))])
       (check-true (hash-has-key? props (string->symbol r))
                   (format "~a requires '~a', which it does not declare" path r)))
-    (for ([(k v) (in-hash props)])
+    (for ([(k v) (in-hash (or props (hasheq)))])
       (well-formed? v (format "~a.~a" path k)))))
 
 (test-case "every declared body is an object that names a type for every field"

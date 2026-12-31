@@ -64,6 +64,7 @@ for port in "$PORT" "$((PORT+1))"; do
   fi
 done
 
+export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"   # answers are held to their declared shape
 racket server/main.rkt >/tmp/tmx-mt.log 2>&1 &
 SRV=$!
 trap 'kill $SRV $SRV2 2>/dev/null; rm -rf "$TMACH_DATA_DIR" "$DIR2"' EXIT

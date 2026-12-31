@@ -55,6 +55,7 @@ export TMACH_BIND=127.0.0.1
 export TMACH_SECRET_KEY="${TMACH_SECRET_KEY-2b7e151628aed2a6abf7158809cf4f3c762e7160f38b4da56a784d9045190cfe}"
 [ -n "$TMACH_SECRET_KEY" ] && echo "s3-smoke: secrets sealed (key set)" || echo "s3-smoke: secrets in the clear"
 export TMACH_S3_PORT="$S3_PORT"
+export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"   # answers are held to their declared shape
 racket server/main.rkt >"$TMP/server.log" 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$TMP"' EXIT

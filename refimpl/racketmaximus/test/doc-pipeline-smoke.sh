@@ -81,6 +81,7 @@ refute(){ if printf '%s' "$2" | grep -qF -- "$3"; then echo "  FAIL $1 — must 
 differ(){ if [ "$2" != "$3" ]; then echo "  ok   $1"; else echo "  FAIL $1 — both were: $2"; fail=1; fi; }
 jq_(){ python3 -c 'import sys,json;print(eval(sys.argv[1],{"d":json.load(sys.stdin)}))' "$1"; }
 
+export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"   # answers are held to their declared shape
 racket server/main.rkt >"$TMACH_DATA_DIR/server.log" 2>&1 &
 SRV=$!
 cleanup(){ kill $SRV 2>/dev/null; [ -n "$MOCK" ] && kill $MOCK 2>/dev/null; rm -rf "$TMACH_DATA_DIR"; }

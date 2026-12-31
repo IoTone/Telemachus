@@ -23,7 +23,7 @@
 ;;   headers}) and nothing there promises an object, so a downstream route that
 ;;   takes an array must still receive one. Malformed JSON is still `{}`.
 
-(require json racket/string "../domain/tools/jsonschema.rkt")
+(require json racket/string "shapes.rkt")
 
 (provide json-body-object json-body-value body-problems)
 
@@ -61,4 +61,4 @@
       [else (with-handlers ([exn:fail? (lambda (_) 'malformed)]) (bytes->jsexpr raw))]))
   (if (eq? v 'malformed)
       (list "$: the body is not JSON")
-      (validate-json schema v)))
+      (shape-problems schema v)))

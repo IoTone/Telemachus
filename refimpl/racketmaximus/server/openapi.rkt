@@ -9,7 +9,7 @@
 ;; No database and no server in here, so the CLI can require it.
 
 (require racket/list racket/string json
-         "routes.rkt"
+         "routes.rkt" "shapes.rkt"
          "../domain/i18n/catalog.rkt")
 
 (provide json-out json-string route-key route-id ROUTE-ID-PREFIX
@@ -31,7 +31,11 @@
               'feature (or (rt-feature r) 'null) 'description (rt-doc r)))
     ;; #227 slice 2b: the declared request shape, or ABSENT — never a null,
     ;; which would read as "declared to take nothing" (PULL-11e)
-    (if (rt-body r) (hash-set row 'body (rt-body r)) row)))
+    (let* ([row (if (rt-body r) (hash-set row 'body (rt-body r)) row)]
+           [row (if (rt-raw r) (hash-set row 'raw (rt-raw r)) row)]
+           [row (if (null? (rt-query r)) row (hash-set row 'query (rt-query r)))]
+           [row (if (rt-returns r) (hash-set row 'returns (rt-returns r)) row)])
+      row)))
 
 (define (plugin-route-rows prs)
   (for/list ([r (in-list prs)])
@@ -82,6 +86,22 @@
           (json-out x out (+ indent 2))
           (write-string (if (< i (sub1 (length v))) ",\n" "\n") out))
         (write-string pad out) (write-string "]" out)])]
+    [else (write-json v out)]))
+
+;; The same, on one line: what a running server sends. Its reader is a program or a model
+;; that pays for every space, and nothing compares it with a committed file.
+(define (json-line v out)
+  (cond
+    [(hash? v)
+     (write-string "{" out)
+     (for ([k (in-list (sort (hash-keys v) symbol<?))] [i (in-naturals)])
+       (unless (zero? i) (write-string "," out))
+       (write-json (symbol->string k) out) (write-string ":" out) (json-line (hash-ref v k) out))
+     (write-string "}" out)]
+    [(list? v)
+     (write-string "[" out)
+     (for ([x (in-list v)] [i (in-naturals)]) (unless (zero? i) (write-string "," out)) (json-line x out))
+     (write-string "]" out)]
     [else (write-json v out)]))
 
 (define (json-string v) (let ([o (open-output-string)]) (json-out v o) (write-string "\n" o) (get-output-string o)))
@@ -153,13 +173,22 @@
    "answers them. `GET /llms.txt` is a short guide to start from, `?tag=` on this "
    "address answers one area only, and `/docs` is a page for reading it.\n\n"))
 
+;; One area is asked for by a reader with little room, so it carries only what is needed
+;; to read it.
+(define AREA-NOTE
+  (string-append
+   "One area of this server's API. `GET /llms.txt` explains signing in, refusals and the other "
+   "areas. An operation with no `requestBody` or `responses` is not described yet, which does not "
+   "mean it takes or answers nothing. `x-tmach-permission` is what the caller needs; where it is "
+   "checked by `resource`, being given access to that one item is enough."))
+
 (define OPENAPI-NOTE
   (string-append
-   "**Request schemas are declared route by route, and most routes do not have "
-   "one yet; no operation carries `responses`.** It describes what the route table "
+   "**Request bodies and answers are described route by route, and not every route is "
+   "yet; the query options are complete.** It describes what the route table "
    "declares — the path, how the route authenticates, the permission it enforces, "
    "the feature flag it sits behind, and, where the route declares it, the shape "
-   "of its request body. An operation WITH a `requestBody` is one whose shape the "
+   "of its request body and of its answer. An operation WITH a `requestBody` is one whose shape the "
    "server enforces: a body that contradicts it is refused with a 400 naming the "
    "JSON path, before the handler runs. An operation WITHOUT one is undeclared — "
    "treat a missing body as unknown, never as absent. A declared object is open "
@@ -167,7 +196,8 @@
    "was declared on already ignored fields they did not read. A schema states a "
    "field's TYPE and whether it is required; which values are allowed (a "
    "visibility, a note format) is the server's, and a wrong value is refused by "
-   "name after the shape has passed. Response shapes are not declared anywhere yet.\n\n"
+   "name after the shape has passed. An answer is described for success only. Every "
+   "refusal is JSON with an `error`; `GET /llms.txt` on an instance explains them.\n\n"
    "What the table does declare rides in `x-tmach-*` on each operation. "
    "`x-tmach-auth` is how the route authenticates: `public` needs no credential, "
    "`bearer` a session or API token, `provision` the hosted-mode provisioning "
@@ -236,11 +266,26 @@
     [(string=? auth "handler") (list (hasheq 'bearerAuth '()) (hasheq))]
     [else (list (hasheq 'bearerAuth '()))]))
 
+;; What JSON Schema already assumes is left out of what is published: an open object, and
+;; an empty list of required fields.
+(define (terse s)
+  (for/fold ([o (hasheq)]) ([(k v) (in-hash s)])
+    (cond
+      [(and (eq? k 'additionalProperties) (eq? v #t)) o]
+      [(and (eq? k 'required) (null? v)) o]
+      [(eq? k 'properties) (hash-set o k (for/hasheq ([(n p) (in-hash v)]) (values n (terse p))))]
+      [(eq? k 'items) (hash-set o k (terse v))]
+      [(eq? k 'anyOf) (hash-set o k (map terse v))]
+      [else (hash-set o k v)])))
+
 (define (oa-operation r L)
   (define perm (hash-ref r 'permission))
   (define feat (hash-ref r 'feature))
   (define plug (hash-ref r 'plugin #f))
-  (define params (oa-parameters (hash-ref r 'path)))
+  (define params
+    (append (oa-parameters (hash-ref r 'path))
+            (for/list ([q (in-list (hash-ref r 'query '()))])
+              (hasheq 'name (car q) 'in "query" 'required #f 'schema (hasheq 'type (cadr q)) 'description (caddr q)))))
   (let* ([op (hasheq 'operationId (route-key r)
                      'description (L (route-id r) (hash-ref r 'description))
                      'tags (list (oa-tag (hash-ref r 'path)))
@@ -257,6 +302,18 @@
                              (hasheq 'required (pair? (hash-ref b 'required '()))
                                      'content (hasheq (string->symbol "application/json")
                                                       (hasheq 'schema b))))
+                   op))]
+         [op (let ([m (hash-ref r 'raw #f)])
+               (if m
+                   (hash-set op 'requestBody
+                             (hasheq 'required #t 'content (hasheq (string->symbol m) (hasheq 'schema (hasheq 'type "string" 'format "binary")))))
+                   op))]
+         [op (let ([a (hash-ref r 'returns #f)])
+               (if a
+                   (hash-set op 'responses
+                             (hasheq (string->symbol (number->string (car a)))
+                                     (hasheq 'description "The request succeeded."
+                                             'content (hasheq (string->symbol "application/json") (hasheq 'schema (terse (cadr a)))))))
                    op))]
          [op (if (string? perm)
                  (hash-set* op 'x-tmach-permission perm
@@ -296,12 +353,12 @@
             (append (hash-ref model 'routes) (hash-ref model 'plugin_routes '()))))
   (define tags (sort (remove-duplicates (for/list ([r (in-list routes)]) (oa-tag (hash-ref r 'path))))
                      string<?))
-  (json-string
+  ((if served? (lambda (v) (let ([o (open-output-string)]) (json-line v o) (get-output-string o))) json-string)
    (hasheq
     'openapi OPENAPI-VERSION
     'info (hasheq 'title "TMach HTTP API"
                   'version (hash-ref model 'version)
-                  'description (string-append (if served? SERVED-HEAD COMMITTED-HEAD) OPENAPI-NOTE))
+                  'description (if tag AREA-NOTE (string-append (if served? SERVED-HEAD COMMITTED-HEAD) OPENAPI-NOTE)))
     ;; A TEMPLATED URL, NOT A RELATIVE `/`, and the comment I first wrote here —
     ;; "relative, because this document is served from the instance it describes"
     ;; — was false twice over. No route serves it: it is committed in the
@@ -326,7 +383,10 @@
                                        "published with the documentation, so there is no origin "
                                        "to infer."))))))
     'tags (for/list ([t (in-list tags)]) (hasheq 'name t))
-    'components (hasheq 'securitySchemes
+    'components (hasheq 'schemas (for/hasheq ([n (in-list (shape-refs (hasheq 'anyOf (for/list ([r (in-list routes)] #:when (hash-ref r 'returns #f))
+                                                                                      (cadr (hash-ref r 'returns))))))])
+                                   (values (string->symbol n) (terse (hash-ref SHAPES n))))
+                        'securitySchemes
                         (hasheq 'bearerAuth
                                 (hasheq 'type "http" 'scheme "bearer"
                                         'description
