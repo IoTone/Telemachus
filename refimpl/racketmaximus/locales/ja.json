@@ -4084,6 +4084,22 @@
       "text": "各区間に終了したジョブ数（結果は問いません）。",
       "hash": "903e836f36524408adbe4a6fa765d560621c9765"
     },
+    "doc.route.get.api.openapi.json": {
+      "text": "このサーバー自身のAPIをOpenAPI 3.1で返す。プラグインのルートも含む。`?tag=` で1つの領域だけを返すので、コンテキストの小さいエージェントはこれを使うとよい。",
+      "hash": "e6028ed2f6fae9544eb7e1d85c9d327cdaf66116"
+    },
+    "doc.route.get.llms.txt": {
+      "text": "AIエージェント向けの、このAPIの短い案内。サインインの方法、拒否の意味、よくある作業、領域の一覧を含む。",
+      "hash": "aaeef176bcbc0c6e174b2a8fe270bee4faac0428"
+    },
+    "doc.route.get.docs.path": {
+      "text": "APIリファレンスのページとそのファイル。ページ自体は何も含まず、閲覧者自身のセッションで説明を取得する。",
+      "hash": "cd31cea205c211c1601f82ebe3adf8614ab30f06"
+    },
+    "ui.apidocs": {
+      "text": "APIドキュメント",
+      "hash": "95781fd38372a294fc4507081f7f19aedb1d1bee"
+    },
     "doc.route.get.api.mcp": {
       "text": "設定済みのMCPサーバーと、その状態、有効なツール。`instance:read` があれば、各サーバーが提供するすべてのツール、モデルのコンテキストに占める量、接続に失敗した理由も返す。",
       "hash": "193e2924a6f2d0b58786d2a6df990319c6a4c4de"

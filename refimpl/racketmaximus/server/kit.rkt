@@ -123,9 +123,8 @@
 ;; locale: an explicit X-Telemachus-Locale header (the UI sets this — browsers
 ;; forbid setting Accept-Language from fetch) wins, else Accept-Language.
 (define (accept-language req)
-  (define h (or (req-header req #"x-telemachus-locale") (req-header req #"accept-language")))
-  (and h (let ([tag (string-trim (car (string-split (car (string-split h ",")) ";")))])
-           (and (not (string=? tag "")) tag))))
+  (or (language-tag (req-header req #"x-telemachus-locale"))
+      (language-tag (req-header req #"accept-language"))))
 
 ;; Honours TELEMACHUS_LOCALES, as the CLI does. The reason is the test suites:
 ;; export writes catalogs INTO this directory, and with it hardcoded to the

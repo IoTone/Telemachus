@@ -116,6 +116,9 @@
    (R "GET" "/activate"    'ui #:auth 'public #:doc "The console, on the magic-link activation screen (hosted mode).")
    (R "GET" "/health"      'health #:auth 'public #:doc "Liveness: {ok, multitenant} and nothing else — version, KDF and TLS state are on GET /api/admin/status.")
    (R "GET" "/beta-sdk.js" 'beta-sdk #:auth 'public #:doc "The browser SDK a Tier-B onboarding bundle loads (window.Telemachus.beta).")
+   (R "GET" "/api/openapi.json" 'openapi #:doc "This server's own API as OpenAPI 3.1, its plugins' routes included. `?tag=` answers one area, which is what an agent with a small context should ask for.")
+   (R "GET" "/llms.txt" 'llms #:doc "A short guide to this API for an AI agent: how to sign in, what a refusal means, the common tasks and the list of areas.")
+   (R "GET" "/docs/*path" 'docs-page #:auth 'public #:doc "The API reference page and its files. The page itself holds nothing: it asks for the description with the reader's own session.")
    (R "GET" "/console/*path" 'console-file #:auth 'public #:doc "One of the console's own script files (static/console/*.js), served same-origin so the console's `script-src 'self'` policy admits it with no inline block and no nonce.")
    (R "GET" "/beta/bundle/:plugin/*path" 'bundle-file #:auth 'public #:doc "A file from a Tier-B onboarding plugin's PUBLIC landing bundle (plugins/<id>/landing/) — the funnel a prospect sees before signing in.")
    ;; issue #20: the authenticated counterpart. `bundle/` is reserved by the

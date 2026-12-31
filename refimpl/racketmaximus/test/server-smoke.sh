@@ -469,6 +469,28 @@ assert "mcp: only strings"                  "$(mput mock '{"tools":[1]}')" 'expe
 assert "mcp: the full name works too"       "$(mput mock '{"tools":["mcp__mock__add"]}')" '"tools":["mcp__mock__add"]'
 assert "mcp: forgetting the choice goes back to the config" "$(curl -s -X DELETE $B/api/mcp/mock/tools -H "Authorization: Bearer $OP")" '"chosen_by":"config"'
 assert "mcp: the change is audited"         "$(curl -s $B/api/audit -H "Authorization: Bearer $OP")" 'mcp.tools'
+# a language header is read before anything catches a failure, so none may raise
+for LH in 'X-Telemachus-Locale;' 'X-Telemachus-Locale: ,' 'X-Telemachus-Locale: -' 'Accept-Language: ;' 'Accept-Language;'; do
+  assert "language header [$LH] is survivable" "$(curl -s -o /dev/null -w '%{http_code}' -H "$LH" $B/health)" '200'
+done
+assert "?locale=- is survivable" "$(curl -s -o /dev/null -w '%{http_code}' "$B/api/i18n/catalog?locale=-")" '200'
+# -- the API described by the server itself (#227) --
+code(){ curl -s -o /dev/null -w '%{http_code}' "$@"; }
+assert "api docs: the description needs a session" "$(code $B/api/openapi.json)" '401'
+assert "api docs: so does the agent guide"         "$(code $B/llms.txt)" '401'
+assert "api docs: the page is reachable"           "$(curl -s $B/docs)" '/docs/app.js'
+assert "api docs: …under the strict policy"        "$(curl -s -D - -o /dev/null $B/docs/app.js)" "script-src 'self';"
+assert "api docs: …and does not serve its neighbours" "$(code --path-as-is $B/docs/../ui-strings.json)" '404'
+assert "api docs: …however it is spelled"          "$(code --path-as-is $B/docs/%2e%2e/ui-strings.json)" '404'
+APID=$(curl -s $B/api/openapi.json -H "Authorization: Bearer $BOB")
+assert "api docs: a member reads it"               "$APID" '"openapi": "3.1.0"'
+assert "api docs: a plugin's routes are in it"     "$APID" '/api/x/integrator-demo/eta'
+APIN=$(curl -s "$B/api/openapi.json?tag=notes" -H "Authorization: Bearer $BOB")
+assert "api docs: one area"                        "$APIN" '"/api/notes"'
+refute "api docs: …and only that one"              "$APIN" '"/api/jobs"'
+assert "api docs: an unknown area lists the real ones" "$(curl -s "$B/api/openapi.json?tag=nope" -H "Authorization: Bearer $BOB")" '"tags":'
+assert "api docs: in the reader's language"        "$(curl -s "$B/api/openapi.json?tag=mcp" -H "Authorization: Bearer $BOB" -H 'X-Telemachus-Locale: ja')" '設定済みのMCPサーバー'
+assert "api docs: the guide"                       "$(curl -s $B/llms.txt -H "Authorization: Bearer $BOB")" '## Signing in'
 # -- servers added while running (#358) --
 MCP_PORT=8959; racket test/mock-mcp-http.rkt $MCP_PORT >/dev/null 2>&1 & MCP_PID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$MCP_PORT) 2>/dev/null && break; sleep 0.1; done

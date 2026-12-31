@@ -1,0 +1,38 @@
+{
+  "en": {
+    "title": "API reference", "version": "TMach {v} · {n} routes on this server",
+    "find": "Search by address, word or permission",
+    "signin": "Sign in to TMach first, then open this page again.", "opentmach": "Open TMach",
+    "failed": "The description could not be loaded: {error}",
+    "start": "Getting started",
+    "s1": "Send your token with every request, as an Authorization: Bearer header.",
+    "s2": "For a program, make a token of its own with only the scopes it needs: POST /api/tokens. It is shown once.",
+    "s3": "For an AI agent, give it a token and this address to read first:",
+    "s4": "The same description for tools, as OpenAPI 3.1:",
+    "all": "Everything", "count": "{n} routes", "none": "No route matches.",
+    "needs": "Needs", "public": "No sign-in needed", "anyuser": "Any signed-in user",
+    "byobject": "or being given access to that one item",
+    "plugin": "From the plugin {id}", "feature": "Off when the feature {id} is switched off",
+    "params": "Parameters", "body": "Request body", "field": "Field", "type": "Type", "about": "About",
+    "required": "required", "openbody": "The shape of this request is not described yet. The text above says what is known.",
+    "response": "Response", "example": "Example", "copy": "Copy", "copied": "Copied", "rest": "The rest of the address, slashes included"
+  },
+  "ja": {
+    "title": "APIリファレンス", "version": "TMach {v} ・ このサーバーのルート {n} 件",
+    "find": "アドレス、語句、権限で検索",
+    "signin": "先にTMachにサインインしてから、このページをもう一度開いてください。", "opentmach": "TMachを開く",
+    "failed": "説明を読み込めませんでした: {error}",
+    "start": "はじめに",
+    "s1": "すべてのリクエストに、Authorization: Bearer ヘッダーでトークンを付けてください。",
+    "s2": "プログラムには、必要なスコープだけを持つ専用のトークンを作成します: POST /api/tokens。トークンは一度だけ表示されます。",
+    "s3": "AIエージェントには、トークンと、最初に読む次のアドレスを渡してください:",
+    "s4": "ツール向けの同じ説明（OpenAPI 3.1）:",
+    "all": "すべて", "count": "{n} 件のルート", "none": "一致するルートはありません。",
+    "needs": "必要な権限", "public": "サインイン不要", "anyuser": "サインインしているユーザー全員",
+    "byobject": "または、その項目へのアクセスを共有されていること",
+    "plugin": "プラグイン {id} のルート", "feature": "機能 {id} がオフのときは使えません",
+    "params": "パラメーター", "body": "リクエスト本文", "field": "フィールド", "type": "型", "about": "説明",
+    "required": "必須", "openbody": "このリクエストの形式はまだ記述されていません。分かっていることは上の説明にあります。",
+    "response": "レスポンス", "example": "例", "copy": "コピー", "copied": "コピーしました", "rest": "アドレスの残りの部分（スラッシュを含む）"
+  }
+}

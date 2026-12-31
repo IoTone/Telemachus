@@ -596,6 +596,7 @@
   "ui.stepsused": "steps used",
   "ui.stop": "Stop",
   "ui.stopped": "stopped",
+  "ui.apidocs": "API docs",
   "ui.toolcut": "The model was given only the start of this result, because all of it does not fit.",
   "ui.store": "Store",
   "ui.submit": "Submit",

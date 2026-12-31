@@ -38,7 +38,7 @@
         string<?))
 
 ;; ---- surface 1: what an unauthenticated stranger can reach ------------------------
-;; 25 routes. Every one of them is reachable by anybody who can open a socket to
+;; 26 routes. Every one of them is reachable by anybody who can open a socket to
 ;; the instance, so each needs an answer to "what does this cost me if a stranger
 ;; calls it a million times" and "what does it tell them".
 (define PUBLIC
@@ -49,6 +49,7 @@
           "GET /health"
           "GET /beta-sdk.js"
           "GET /console/*path"
+          "GET /docs/*path"
           "GET /beta/bundle/:plugin/*path"
           "GET /beta/template"
           "GET /api/config"

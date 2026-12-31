@@ -147,6 +147,7 @@
 (require "api/accounts.rkt"
          "api/admin.rkt"
          "api/mcp.rkt"
+         "api/docs.rkt"
          "api/ai.rkt"
          ;; #183: in-product help. Its own module because it is one route over a
          ;; corpus that belongs to no team — the AI area is the team's own model
@@ -193,6 +194,7 @@
                                                        (string->bytes/utf-8 (console-csp))))
                           (lambda (out) (write-string (ui-html-branded req) out))))
    'health (lambda (req) (ep-health))
+   'openapi ep-openapi 'llms ep-llms 'docs-page ep-docs-page
    'beta-sdk (lambda (req) (serve-file (build-path impl-root "static" "beta-sdk.js")))
    ;; #110 r6: the console's own script, one file per area. `safe-seg?` on every
    ;; segment is what keeps this from climbing out of static/console — `..` and a

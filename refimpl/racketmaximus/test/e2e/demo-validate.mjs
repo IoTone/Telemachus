@@ -2834,6 +2834,31 @@ try {
     }
   }
 
+  // ── the API reference the server serves about itself (#227) ─────────────────
+  step('API reference: /docs');
+  try {
+    await page.goto(BASE + '/docs', { waitUntil: 'networkidle' });
+    await page.locator('#ops details').first().waitFor({ timeout: 15000 });
+    ok('every route is listed', await page.locator('#ops details').count() > 300);
+    await page.click('#tags a[data-tag="notes"]');
+    await page.locator('#tags a[data-tag="notes"][aria-current]').waitFor({ timeout: 5000 });
+    const notes = await page.locator('#ops details').count();
+    ok('an area shows only its own routes', notes > 5 && notes < 40, String(notes));
+    const one = page.locator('details[id="op-post.api.notes"]');
+    await one.locator('summary').click();
+    await one.locator('pre').waitFor({ timeout: 5000 });
+    ok('a route opens to its fields, its permission and an example',
+      /visibility/.test(await one.innerText()) && /notes:write/.test(await one.innerText()) && /curl -X POST/.test(await one.innerText()));
+    await page.fill('#q', 'legal hold');
+    ok('search looks across areas', await until(page, () => { const n = document.querySelectorAll('#ops details').length; return n > 0 && n < 10; }));
+    await page.goto(BASE + '/docs#op-get.api.whoami'); await page.reload({ waitUntil: 'networkidle' });
+    ok('a link to one route opens it', await until(page, () => { const d = document.getElementById('op-get.api.whoami'); return d && d.open; }));
+    ok('the page does not scroll sideways', !await page.evaluate(() => document.documentElement.scrollWidth > innerWidth));
+  } finally {
+    await page.goto(BASE + '/', { waitUntil: 'networkidle' });
+    await page.waitForSelector('nav.tabs', { timeout: 20000 });
+  }
+
   step('sign out and sign back in');
   await page.evaluate(() => window.logout());
   ok('signed out to the sign-in screen',

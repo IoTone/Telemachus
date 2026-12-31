@@ -186,3 +186,10 @@
           (define b (ui-catalog-json dir-b "ja"))
           (check-false (equal? a b))
           (check-true (string-contains? b "別の文字列")))))))
+
+(test-case "no language header can stop a request, whatever it holds"
+  (for ([h (in-list '("" " " "," ";" "-" "--" ",ja" ";q=1" "*" "\u0000" "ja/../x" "abcdefghij"))])
+    (check-false (language-tag h) (format "~s" h)))
+  (check-false (language-tag #f))
+  (for ([p (in-list '(("ja" "ja") ("ja-JP,en;q=0.8" "ja-JP") (" es-419 ;q=1" "es-419") ("en" "en") ("zh-Hant-TW" "zh-Hant-TW")))])
+    (check-equal? (language-tag (car p)) (cadr p))))
