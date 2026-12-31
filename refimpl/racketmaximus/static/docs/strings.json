@@ -14,7 +14,8 @@
     "byobject": "or being given access to that one item",
     "plugin": "From the plugin {id}", "feature": "Off when the feature {id} is switched off",
     "params": "Parameters", "body": "Request body", "field": "Field", "type": "Type", "about": "About",
-    "required": "required", "openbody": "The shape of this request is not described yet. The text above says what is known.",
+    "required": "required", "maybe": "may be missing", "rawbody": "Not JSON: the bytes themselves, as {type}.",
+    "openbody": "The shape of this request is not described yet. The text above says what is known.",
     "response": "Response", "example": "Example", "copy": "Copy", "copied": "Copied", "rest": "The rest of the address, slashes included"
   },
   "ja": {
@@ -32,7 +33,8 @@
     "byobject": "または、その項目へのアクセスを共有されていること",
     "plugin": "プラグイン {id} のルート", "feature": "機能 {id} がオフのときは使えません",
     "params": "パラメーター", "body": "リクエスト本文", "field": "フィールド", "type": "型", "about": "説明",
-    "required": "必須", "openbody": "このリクエストの形式はまだ記述されていません。分かっていることは上の説明にあります。",
+    "required": "必須", "maybe": "ない場合あり", "rawbody": "JSONではなく、内容のバイト列をそのまま {type} として送ります。",
+    "openbody": "このリクエストの形式はまだ記述されていません。分かっていることは上の説明にあります。",
     "response": "レスポンス", "example": "例", "copy": "コピー", "copied": "コピーしました", "rest": "アドレスの残りの部分（スラッシュを含む）"
   }
 }

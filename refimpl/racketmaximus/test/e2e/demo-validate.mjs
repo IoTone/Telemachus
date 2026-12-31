@@ -2848,7 +2848,7 @@ try {
     await one.locator('summary').click();
     await one.locator('pre').waitFor({ timeout: 5000 });
     ok('a route opens to its fields, its permission and an example',
-      /visibility/.test(await one.innerText()) && /notes:write/.test(await one.innerText()) && /curl -X POST/.test(await one.innerText()));
+      /visibility/.test(await one.innerText()) && /Response 201/.test(await one.innerText()) && /updated_at/.test(await one.innerText()) && /notes:write/.test(await one.innerText()) && /curl -X POST/.test(await one.innerText()));
     await page.fill('#q', 'legal hold');
     ok('search looks across areas', await until(page, () => { const n = document.querySelectorAll('#ops details').length; return n > 0 && n < 10; }));
     await page.goto(BASE + '/docs#op-get.api.whoami'); await page.reload({ waitUntil: 'networkidle' });

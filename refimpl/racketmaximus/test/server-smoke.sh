@@ -13,7 +13,10 @@ unset TMACH_PLUGINS TMACH_PLUGINS_LINKS TELEMACHUS_PLUGINS TELEMACHUS_PLUGINS_LI
 # The MCP and sandboxed-plugin FIXTURES are opt-in (they used to load from
 # mcp.json/oop.json by default, on every instance), and this suite asserts on
 # them, so it names them.
+export TMACH_EXECUTORS="$(pwd)/test/e2e/executors.example.json"   # a config-file backend, whose listing differs
 export TMACH_MCP="$(pwd)/mcp.example.json" TMACH_OOP="$(pwd)/oop.example.json"
+# every answer is held to what its route declares; see the end of this file
+export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"
 export PORT="${PORT:-8835}"   # must be exported — the server reads it from the environment
 
 # Refuse to start if the port is taken — BEFORE creating the temp dir, so a refusal
@@ -483,7 +486,7 @@ assert "api docs: …under the strict policy"        "$(curl -s -D - -o /dev/nul
 assert "api docs: …and does not serve its neighbours" "$(code --path-as-is $B/docs/../ui-strings.json)" '404'
 assert "api docs: …however it is spelled"          "$(code --path-as-is $B/docs/%2e%2e/ui-strings.json)" '404'
 APID=$(curl -s $B/api/openapi.json -H "Authorization: Bearer $BOB")
-assert "api docs: a member reads it"               "$APID" '"openapi": "3.1.0"'
+assert "api docs: a member reads it"               "$APID" '"openapi":"3.1.0"'
 assert "api docs: a plugin's routes are in it"     "$APID" '/api/x/integrator-demo/eta'
 APIN=$(curl -s "$B/api/openapi.json?tag=notes" -H "Authorization: Bearer $BOB")
 assert "api docs: one area"                        "$APIN" '"/api/notes"'
@@ -2890,7 +2893,7 @@ assert "help: an empty question is a 400" \
       -d '{"question":"   "}')" 'question required'
 assert "help: a missing question is a 400" \
   "$(curl -s -X POST "$B/api/help" -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' -d '{}')" \
-  'question required'
+  "missing required field 'question'"
 # `vera` is the VIEWER minted by the streamed-capture block above — the one
 # built-in role that separates `files:read` from `chat:use`, which is what both
 # of these blocks need. bob is a MEMBER and holds both; asserting against him
@@ -4580,10 +4583,10 @@ RS7="$(curl -s -w '\n%{http_code}' -X POST $B/api/login -H 'Content-Type: applic
 assert "shape: a numeric password is a 400 naming it"        "$RS7" '$.password: expected string, got integer'
 RS8="$(curl -s -w '\n%{http_code}' -X POST $B/api/login -H 'Content-Type: application/json' -d '[1]')"
 assert "shape: an array body on a declared route says so"    "$RS8" '$: expected object, got array'
-# AN UNDECLARED ROUTE IS UNTOUCHED: the share route declares nothing, so a
+# AN UNDECLARED ROUTE IS UNTOUCHED: activation declares nothing, so a
 # non-object body still reads as {} and gets the handler's own refusal
-RS9="$(rs POST /api/notes/none/share '[1]')"
-assert "shape: an undeclared route still answers with its own 400" "$RS9" 'user_id required'
+RS9="$(rs POST /api/activate '[1]')"
+refute "shape: an undeclared route still answers with its own refusal" "$RS9" 'request body'
 
 echo '== body shape: a JSON body that is not an object is never a 500 =='
 # EVERY write route in the table, read from server/routes.rkt rather than listed
@@ -4634,6 +4637,35 @@ assert "redeem: repeated reset redemptions are throttled with a 429" "$RD_CODE" 
 assert "redeem: …and the activation endpoint shares that one bound" \
   "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/activate \
       -H 'Content-Type: application/json' -d '{"token":"nope","password":"irrelevant1"}')" '429'
+
+assert "a config-file backend is listed beside the database's" "$(curl -s $B/api/executors -H "Authorization: Bearer $OP")" '"source":"config"'
+# -- a pass over described answers that nothing above reads --
+echo '== described answers nothing above reads =='
+sj(){ curl -s -X "$1" "$B$2" -H "Authorization: Bearer $OP" -H 'Content-Type: application/json' ${3:+-d "$3"}; }
+idof(){ python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("id",""))'; }
+SD=$(sj POST /api/documents '{"title":"shape probe","content":"x"}' | idof)
+assert "a document reads back"          "$(sj GET /api/documents/$SD)" '"title":"shape probe"'
+assert "…is changed"                    "$(sj PUT /api/documents/$SD '{"content":"y"}')" '"content":"y"'
+assert "…its file's visibility is set"  "$(sj POST /api/repo-obj/$SD/visibility '{"visibility":"private"}')" '"visibility":"private"'
+assert "…and it is deleted"             "$(sj DELETE /api/documents/$SD)" '"ok":true'
+SK=$(sj POST /api/schedules '{"kind":"chat","interval_seconds":3600,"paused":true,"payload":{"prompt":"x"}}' | idof)
+assert "a schedule reads back"          "$(sj GET /api/schedules/$SK)" '"cadence":"interval"'
+sj DELETE /api/schedules/$SK >/dev/null
+SW=$(sj GET /api/workflows | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["workflows"][0]["slug"])')
+assert "a workflow reads back"          "$(sj GET /api/workflows/$SW)" '"spec":'
+ST=$(sj POST /api/doc-triggers "{\"workflow_slug\":\"$SW\",\"match_prefix\":\"nothing-here/\",\"enabled\":false}" | idof)
+assert "a trigger reads back"           "$(sj GET /api/doc-triggers/$ST)" '"fires":'
+assert "…is listed"                     "$(sj GET /api/doc-triggers)" "$ST"
+assert "…takes a list of types"         "$(sj PATCH /api/doc-triggers/$ST '{"match_types":["text/html","text/csv"]}')" '"match_types":"text/html,text/csv"'
+assert "…is changed"                    "$(sj PATCH /api/doc-triggers/$ST '{"match_types":"text/plain"}')" '"match_types":"text/plain"'
+assert "…and is deleted"                "$(sj DELETE /api/doc-triggers/$ST)" '"ok":true'
+SR=$(sj GET '/api/reviews?status=decided' | python3 -I -c 'import json,sys; r=json.load(sys.stdin)["reviews"]; print(r[0]["id"] if r else "")')
+assert "a review reads back"            "$(sj GET /api/reviews/$SR)" '"status":'
+
+# The declarations that nothing here drove. A shape nobody checks goes out of date, so
+# each one left out is listed with the suite that covers it.
+UNCHECKED=$(curl -s $B/api/openapi.json -H "Authorization: Bearer $OP" | python3 -I "$(pwd)/test/unchecked-shapes.py" "$TMACH_CHECK_RESPONSES")
+assert "every declared answer was checked" "[$UNCHECKED]" '[]'
 
 if [ $fail -eq 0 ]; then echo "server-smoke: PASS"; else echo "server-smoke: FAIL"; fi
 exit $fail

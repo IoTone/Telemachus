@@ -31,4 +31,5 @@ export TMACH_EXECUTORS="${TMACH_EXECUTORS:-$PWD/test/e2e/executors.example.json}
 # The model is inherited from the environment (run.sh sets it when a local ollama
 # is reachable). With none set the server uses its deterministic fallback, so the
 # tour still passes on CI runners that have no GPU/model.
+export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"   # answers are held to their declared shape
 exec racket server/main.rkt

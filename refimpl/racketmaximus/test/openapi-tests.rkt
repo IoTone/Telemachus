@@ -143,7 +143,7 @@
 ;; cannot carry a half-declared shape while the note still disclaims everything.
 ;; When 2b lands, both halves of this case are edited deliberately — which is the
 ;; point of pinning them.
-(test-case "a requestBody exactly where a route declares one, no responses, and the note says so"
+(test-case "a requestBody and responses exactly where a route declares them, and the note says so"
   ;; #227 slice 2b edited this case DELIBERATELY, which is what pinning it was
   ;; for. The note must say bodies are partial and responses are absent, and the
   ;; document must agree with the TABLE in both directions: every route that
@@ -151,9 +151,12 @@
   ;; carries one — so an operation without a requestBody can be read as
   ;; "undeclared" and never as "takes nothing".
   (define note (hash-ref (hash-ref doc 'info) 'description))
-  (check-true (string-contains? note "most routes do not have one yet"))
+  (check-true (string-contains? note "not every route is yet"))
   (check-true (string-contains? note "never as absent"))
-  (check-true (string-contains? note "no operation carries `responses`"))
+  (check-true (string-contains? note "described for success only"))
+  (define answered (for/hash ([r (in-list routes)] #:when (hash-ref r 'returns #f)) (values (route-key r) (hash-ref r 'returns))))
+  (define raw (for/hash ([r (in-list routes)] #:when (hash-ref r 'raw #f)) (values (route-key r) (hash-ref r 'raw))))
+  (check-true (> (hash-count answered) 100))
   (define declared
     (for/hash ([r (in-list routes)] #:when (hash? (hash-ref r 'body #f)))
       (values (route-key r) (hash-ref r 'body))))
@@ -161,7 +164,8 @@
   (for ([o (in-list (ops))])
     (define op (caddr o))
     (define id (hash-ref op 'operationId))
-    (check-false (hash-has-key? op 'responses) (format "~a carries responses" id))
+    (define a (hash-ref answered id #f))
+    (check-equal? (hash-keys (hash-ref op 'responses (hasheq))) (if a (list (string->symbol (number->string (car a)))) '()) id)
     (define rb (hash-ref op 'requestBody #f))
     (cond
       [(hash-ref declared id #f)
@@ -171,7 +175,17 @@
             ;; through JSON and back, so the comparison is of what was EMITTED
             (check-equal? schema (string->jsexpr (jsexpr->string b)) id)
             (check-equal? (hash-ref rb 'required) (pair? (hash-ref b 'required '())) id))]
+      [(hash-ref raw id #f)
+       => (lambda (m) (check-equal? (hash-keys (hash-ref rb 'content)) (list (string->symbol m)) id))]
       [else (check-false rb (format "~a declares no body and the document invents one" id))])))
+
+(test-case "every named shape a document refers to is in it, and none that is not"
+  (define (refs-in text) (sort (remove-duplicates (map cadr (regexp-match* #px"#/components/schemas/(\\w+)" text #:match-select values))) string<?))
+  (define (names d) (sort (map symbol->string (hash-keys (hash-ref (hash-ref d 'components) 'schemas))) string<?))
+  (check-equal? (names doc) (refs-in doc-text))
+  (define one (render-openapi model (lambda (id en) en) #:served? #t #:tag "notes"))
+  (check-equal? (names (string->jsexpr one)) (refs-in one))
+  (check-true (< (length (refs-in one)) 6) "one area carries only the shapes it uses"))
 
 ;; ---------------------------------------------------------------------------
 ;; 7. the keys are WRITTEN in sorted order
@@ -252,15 +266,18 @@
     (define op (caddr o))
     (check-true (string? (hash-ref op 'description #f)))
     (check-true (pair? (hash-ref op 'tags '())))
-    (for ([p (in-list (hash-ref op 'parameters '()))])
-      (check-equal? (hash-ref p 'in) "path")
+    (for ([p (in-list (hash-ref op 'parameters '()))] #:when (equal? (hash-ref p 'in) "query"))
+      (check-false (hash-ref p 'required))
+      (check-true (> (string-length (hash-ref p 'description)) 5)))
+    (define path-params (filter (lambda (p) (equal? (hash-ref p 'in) "path")) (hash-ref op 'parameters '())))
+    (for ([p (in-list path-params)])
       (check-true (hash-ref p 'required))
       (check-true (string? (hash-ref p 'name #f)))
       (check-equal? (hash-ref (hash-ref p 'schema) 'type) "string"))
     ;; a template's parameters and its declared ones agree, or a viewer sends
     ;; a request to a URL with a brace still in it
     (define in-template (map (lambda (m) (cadr m)) (regexp-match* #px"\\{([^}]*)\\}" (car o) #:match-select values)))
-    (check-equal? (sort (map (lambda (p) (hash-ref p 'name)) (hash-ref op 'parameters '())) string<?)
+    (check-equal? (sort (map (lambda (p) (hash-ref p 'name)) path-params) string<?)
                   (sort in-template string<?)
                   (format "~a ~a declares different parameters from its template" (cadr o) (car o)))
     ;; a parameter is unique by (name, in), which the comparison above cannot
@@ -318,7 +335,11 @@
   (define want (sort (for/list ([r (in-list routes)] #:when (string=? (oa-tag (hash-ref r 'path)) "notes")) (route-key r)) string<?))
   (check-true (> (length want) 5))
   (check-equal? (sort (for*/list ([(_p v) (in-hash (hash-ref d 'paths))] [(_m o) (in-hash v)]) (hash-ref o 'operationId)) string<?) want)
-  (check-equal? (map (lambda (t) (hash-ref t 'name)) (hash-ref d 'tags)) '("notes")))
+  (check-equal? (map (lambda (t) (hash-ref t 'name)) (hash-ref d 'tags)) '("notes"))
+  ;; the largest area must stay readable by a model with a 16,384-token window
+  (for ([t (in-list (remove-duplicates (map (lambda (r) (oa-tag (hash-ref r 'path))) routes)))])
+    (define n (string-length (render-openapi model L0 #:served? #t #:tag t)))
+    (check-true (< n 40000) (format "~a is ~a characters" t n))))
 
 (test-case "every route the guide names exists, and every area is listed"
   (define guide (render-guide model))

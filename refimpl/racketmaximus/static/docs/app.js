@@ -12,25 +12,33 @@ function el(name, props = {}, ...kids) {
 }
 // `code` in the prose becomes a code element; nothing else is interpreted
 const prose = s => String(s).split('`').map((p, i) => (i % 2 ? el('code', { textContent: p }) : p));
-const typeOf = s => [].concat(s.type || (s.properties ? 'object' : 'any'))
-  .map(x => (x === 'array' && s.items ? typeOf(s.items) + '[]' : x)).join(' | ');
+// a named shape is written once in the document and pointed at with $ref
+let shapes = {};
+const deref = s => (s && s.$ref ? shapes[s.$ref.split('/').pop()] || {} : s || {});
+const typeOf = s => (s.$ref ? s.$ref.split('/').pop() : s.anyOf ? s.anyOf.map(typeOf).join(' | ')
+  : [].concat(s.type || (s.properties ? 'object' : 'any')).length > 5 ? 'any'
+    : [].concat(s.type || (s.properties ? 'object' : 'any')).map(x => (x === 'array' && s.items ? typeOf(s.items) + '[]' : x)).join(' | '));
 
 function table(rows) {
   return el('table', {}, el('thead', {}, el('tr', {}, ...['field', 'type', 'about'].map(k => el('th', { textContent: t(k) })))),
     el('tbody', {}, ...rows.map(r => el('tr', {}, el('td', {}, el('code', { textContent: r.name })),
-      el('td', { textContent: r.type + (r.required ? ' · ' + t('required') : '') }), el('td', {}, ...prose(r.about || ''))))));
+      el('td', { textContent: r.type + (r.required ? ' · ' + t('required') : r.maybe ? ' · ' + t('maybe') : '') }), el('td', {}, ...prose(r.about || ''))))));
 }
-const fields = (schema, prefix = '') => Object.entries(schema.properties || {}).flatMap(([k, s]) => {
-  const inner = s.properties ? s : (s.items && s.items.properties ? s.items : null);
-  const name = prefix + k + (s.items && s.items.properties ? '[]' : '');
-  return [{ name, type: typeOf(s), required: (schema.required || []).includes(k), about: s.description },
-    ...(inner && prefix.length < 60 ? fields(inner, name + '.') : [])];
-});
+// `sent` marks which fields a request must have; an answer says which may be missing
+const fields = (top, sent, prefix = '', depth = 0) => { const schema = deref(top); return Object.entries(schema.properties || {}).flatMap(([k, s]) => {
+  const one = (s.anyOf || [s]).find(x => deref(x).properties), many = (s.anyOf || [s]).find(x => x.items && deref(x.items).properties);
+  const name = prefix + k + (many ? '[]' : ''), inner = one || (many && many.items), has = (schema.required || []).includes(k);
+  return [{ name, type: typeOf(s), required: sent && has, maybe: !sent && !has, about: s.description },
+    ...(inner && depth < 2 ? fields(inner, sent, name + '.', depth + 1) : [])];
+}); };
 function sample(s, name) {
   if (s.example !== undefined) return s.example;
   const k = [].concat(s.type)[0];
-  if (s.properties) return Object.fromEntries(Object.entries(s.properties)
-    .filter(([n]) => (s.required || []).includes(n)).map(([n, v]) => [n, sample(v, n)]));
+  if (s.anyOf) return sample(s.anyOf[0], name);
+  if (s.properties) {                    // what must be sent, or the first two when nothing must
+    const all = Object.entries(s.properties), must = all.filter(([n]) => (s.required || []).includes(n));
+    return Object.fromEntries((must.length ? must : all.slice(0, 2)).map(([n, v]) => [n, sample(v, n)]));
+  }
   return { string: name || '…', integer: 1, number: 1, boolean: true, array: [], object: {} }[k] ?? null;
 }
 const quote = s => "'" + s.replace(/'/g, "'\\''") + "'";
@@ -38,6 +46,7 @@ function curl(o) {
   const path = o.path.replace(/\{(\w+)\}/g, (_, n) => '<' + n + '>');
   const lines = ['curl' + (o.method === 'get' ? '' : ' -X ' + o.method.toUpperCase()) + ' ' + quote(location.origin + path)];
   if (o.op['x-tmach-auth'] !== 'public') lines.push('-H "Authorization: Bearer $TOKEN"');
+  if (o.raw) lines.push("-H 'Content-Type: " + o.raw + "'", '--data-binary @' + (o.raw === 'text/plain' ? 'note.org' : 'file'));
   const js = o.schema && sample(o.schema);
   if (js) lines.push("-H 'Content-Type: application/json'", '-d ' + quote(JSON.stringify(js)));
   return lines.join(' \\\n  ');
@@ -59,9 +68,10 @@ function detail(o) {
     x['x-tmach-plugin'] && el('p', { className: 'muted', textContent: t('plugin', { id: x['x-tmach-plugin'] }) }),
     x['x-tmach-feature'] && el('p', { className: 'muted', textContent: t('feature', { id: x['x-tmach-feature'] }) }),
     ...(params.length ? [el('h3', { textContent: t('params') }), table(params)] : []),
-    ...(o.schema ? [el('h3', { textContent: t('body') }), table(fields(o.schema))]
+    ...(o.schema ? [el('h3', { textContent: t('body') }), table(fields(o.schema, true))]
+      : o.raw ? [el('h3', { textContent: t('body') }), el('p', { textContent: t('rawbody', { type: o.raw }) })]
       : ['post', 'put', 'patch'].includes(o.method) ? [el('p', { className: 'muted', textContent: t('openbody') })] : []),
-    ...answers.flatMap(([code, r]) => [el('h3', { textContent: t('response') + ' ' + code }), table(fields(r.content['application/json'].schema))]),
+    ...answers.flatMap(([code, r]) => [el('h3', { textContent: t('response') + ' ' + code }), table(fields(r.content['application/json'].schema, false))]),
     el('h3', { textContent: t('example') }), ...copyable(curl(o)));
 }
 function row(o) {
@@ -108,7 +118,9 @@ async function start() {
     if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(String(th[k] || ''))) document.documentElement.style.setProperty(v, th[k]);
   if (doc.status === 401) { say(t('signin') + ' ', el('a', { href: '/login', textContent: t('opentmach') })); return; }
   if (!doc.ok) { say(t('failed', { error: doc.json.error || doc.status })); return; }
+  shapes = (doc.json.components || {}).schemas || {};
   ops = Object.entries(doc.json.paths).flatMap(([path, ms]) => Object.entries(ms).map(([method, op]) => ({ path, method, op, id: op.operationId, tag: op.tags[0],
+    raw: op.requestBody && Object.keys(op.requestBody.content).find(k => k !== 'application/json'),
     schema: op.requestBody && op.requestBody.content && (op.requestBody.content['application/json'] || {}).schema,
     text: (method + ' ' + path + ' ' + (op.description || '') + ' ' + (op['x-tmach-permission'] || '')).toLowerCase() })));
   const n = {}; ops.forEach(o => { n[o.tag] = (n[o.tag] || 0) + 1; });

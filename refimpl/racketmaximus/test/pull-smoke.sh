@@ -45,6 +45,7 @@ MOCK_PORT="$MOCK_DELAY_PORT" MOCK_DELAY=25 MOCK_REPLY_FILE="$MOCK_REPLY_FILE" \
 MOCK_PORT="$MOCK_SLOW_PORT" MOCK_DELAY=90 MOCK_REPLY_FILE="$MOCK_REPLY_FILE" \
   racket test/mock-llm.rkt >"$TMACH_DATA_DIR/mockslow.log" 2>&1 & MOCKSLOW=$!
 unset TMACH_MODEL_URL TELEMACHUS_MODEL_URL
+export TMACH_CHECK_RESPONSES="${TMACH_CHECK_RESPONSES:-$(mktemp)}"   # answers are held to their declared shape
 racket server/main.rkt >"$TMACH_DATA_DIR/server.log" 2>&1 & SRV=$!
 WORKER=""; SRV2=""
 cleanup(){ kill $SRV $MOCK $MOCK503 $MOCK500 $MOCKDELAY $MOCKSLOW 2>/dev/null; [ -n "$WORKER" ] && kill $WORKER 2>/dev/null; [ -n "$SRV2" ] && kill $SRV2 2>/dev/null; rm -rf "$TMACH_DATA_DIR" "${ROT_DIR:-/nonexistent-rot}"; }

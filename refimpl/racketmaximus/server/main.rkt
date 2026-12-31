@@ -148,6 +148,7 @@
          "api/admin.rkt"
          "api/mcp.rkt"
          "api/docs.rkt"
+         (only-in "shapes.rkt" shape-problems)
          "api/ai.rkt"
          ;; #183: in-product help. Its own module because it is one route over a
          ;; corpus that belongs to no team — the AI area is the team's own model
@@ -573,6 +574,33 @@
 ;; change is about making the declaration authoritative, and removing 93
 ;; now-redundant lines is a separate step with its own verification — doing both
 ;; at once would leave no way to tell which half broke something.
+;; TMACH_CHECK_RESPONSES, set by the test suites and nowhere else: an answer that
+;; contradicts what its route declares is replaced by a 500 naming the field, so the
+;; suite that drove it fails. The value is a file; each operation whose answer passed is
+;; added to it, so a suite can also say which declarations nothing checked.
+(define CHECK-RESPONSES (tmach-env "CHECK_RESPONSES"))
+(define (checked entry r)
+  (define declared (rt-returns entry))
+  (cond
+    [(not (and CHECK-RESPONSES declared (response? r) (<= 200 (response-code r) 299)
+               (regexp-match? #rx#"json" (or (response-mime r) #"")))) r]
+    [else
+     (define body (let ([o (open-output-bytes)]) ((response-output r) o) (get-output-bytes o)))
+     (define op (format "~a ~a" (rt-method entry) (rt-path entry)))
+     (define problems
+       (append (if (= (response-code r) (car declared)) '()
+                   (list (format "$: answered ~a, declared ~a" (response-code r) (car declared))))
+               (shape-problems (cadr declared) (bytes->jsexpr body))))
+     (cond
+       [(null? problems)
+        (with-handlers ([exn:fail? void])
+          (call-with-output-file CHECK-RESPONSES #:exists 'append (lambda (o) (write-string (string-append op "\n") o))))
+        (response (response-code r) (response-message r) (response-seconds r) (response-mime r) (response-headers r)
+                  (lambda (out) (write-bytes body out) (void)))]
+       [else
+        (eprintf "RESPONSE SHAPE ~a: ~a\n" op (string-join problems "; "))
+        (err (format "response shape, ~a: ~a" op (string-join problems "; ")) 500)])]))
+
 (define (dispatch entry params req)
   (define h (hash-ref HANDLERS (rt-handler entry)))
   ;; #227 slice 2b: a route that DECLARES its body's shape is held to it here,
@@ -584,7 +612,7 @@
     (define shape (rt-body entry))
     (define problems (if shape (body-problems shape (request-post-data/raw req)) '()))
     (if (null? problems)
-        (apply h req params)
+        (checked entry (apply h req params))
         (json-response (hasheq 'error (string-append "request body: " (car problems))
                                'problems problems)
                        #:code 400)))

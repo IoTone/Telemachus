@@ -590,6 +590,12 @@ not look at it.
 |---|---|---|
 | `TMACH_CHROMIUM` | Playwright's own Chromium | Path to a Chromium executable for the browser tests (`test/e2e/browser.mjs`, the one place a browser is launched). Unset, Playwright uses the build it downloaded, which is right wherever that build runs. Set it on a host whose system libraries that build cannot find — NixOS has no `/usr/lib`, so the launch dies on `libnss3.so` — for example `nix shell nixpkgs#chromium -c env TMACH_CHROMIUM=$(command -v chromium) bash test/e2e/validate.sh`. |
 
+## Checking answers against their description (for test suites)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `TMACH_CHECK_RESPONSES` | unset | A file path. **For test suites, never a real instance.** Every answer whose shape is described in the API reference is checked before it is sent, and one that does not match is replaced by a 500 naming the field. Routes that passed are added to the file. |
+
 ## Startup checks
 
 Before serving, an instance checks the things an unattended deployment gets
